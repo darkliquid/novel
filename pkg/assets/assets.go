@@ -55,9 +55,14 @@ func LinkAsset(
 	ext := filepath.Ext(srcPath)
 	fileName := filepath.Base(srcPath)
 
+	assetRoot := proj.BibleRoot()
+	if slot == core.AssetSlotCover || slot == core.AssetSlotSceneIllustration {
+		assetRoot = proj.Root
+	}
+
 	if copyFile && srcPath != "" {
 		fileName = id + ext
-		dst := filepath.Join(proj.Root, "assets", fileName)
+		dst := filepath.Join(assetRoot, "assets", fileName)
 		if err := copyMediaFile(srcPath, dst); err != nil {
 			return core.AssetMeta{}, err
 		}
@@ -80,7 +85,7 @@ func LinkAsset(
 		return core.AssetMeta{}, fmt.Errorf("assets: marshal meta: %w", err)
 	}
 	raw = append(raw, '\n')
-	if err := storage.WriteFileAtomic(filepath.Join(proj.Root, "assets", id+".json"), raw, filePerm); err != nil {
+	if err := storage.WriteFileAtomic(filepath.Join(assetRoot, "assets", id+".json"), raw, filePerm); err != nil {
 		return core.AssetMeta{}, err
 	}
 
@@ -88,25 +93,32 @@ func LinkAsset(
 	return meta, nil
 }
 
-// ListAssets reads all asset metadata sidecars from assets/*.json.
+// ListAssets reads all asset metadata sidecars from assets/*.json across the
+// shared series World Bible (if linked) and the book root.
 func ListAssets(proj *storage.Project, targetID string) ([]core.AssetMeta, error) {
-	dir := filepath.Join(proj.Root, "assets")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+	byID := make(map[string]core.AssetMeta)
+	for _, root := range proj.BibleRoots() {
+		dir := filepath.Join(root, "assets")
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("assets: read dir: %w", err)
 		}
-		return nil, fmt.Errorf("assets: read dir: %w", err)
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			meta, ok := readAssetMetaFile(filepath.Join(dir, e.Name()))
+			if !ok || (targetID != "" && meta.TargetID != targetID) {
+				continue
+			}
+			byID[meta.ID] = meta
+		}
 	}
-	var out []core.AssetMeta
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		meta, ok := readAssetMetaFile(filepath.Join(dir, e.Name()))
-		if !ok || (targetID != "" && meta.TargetID != targetID) {
-			continue
-		}
+	out := make([]core.AssetMeta, 0, len(byID))
+	for _, meta := range byID {
 		out = append(out, meta)
 	}
 	slices.SortFunc(out, func(a, b core.AssetMeta) int {

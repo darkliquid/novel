@@ -26,7 +26,8 @@
    - Comments/todos anchored at `book`, `act`, `chapter`, `scene`, `paragraph`, `sentence`, `span`, or `note` granularity with fuzzy prefix/quote/suffix + SimHash re-anchoring across edits.
    - Pure-Go importers for EPUB (`META-INF/container.xml` + OPF spine XHTML), giant Markdown manuscripts, and MondoWrite projects with automatic Story Bible entity, alias, co-occurrence edge, and prose-link derivation (`novel import`, `novel note derive`, MCP `derive_bible`).
    - Embedded agent skill workflows exported cleanly via `novel skills list|show|export`.
-   - Filterable Graphviz `DOT` & Mermaid generators, Setup→Payoff graphs, and character presence matrices.
+9. **Multi-Book Series & Shared World Bible:**
+   - A series root (`series.json`) can hold shared `notes/`, `links/edges.jsonl`, and entity `assets/` alongside a shared author and series metadata. Individual books point to `novel.seriesRoot` in `book.json`, automatically resolving World Bible queries, Gazetteer linking, prompt assets, and Bible mutation locks across the series while supporting cross-book search (`series_search`) and per-book trajectory analytics (`series_stats`).
 
 ## On-Disk Project Layout
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/darkliquid/novel-mcp/pkg/core"
 	novel_mcp "github.com/darkliquid/novel-mcp/pkg/mcp"
+	"github.com/darkliquid/novel-mcp/pkg/series"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
 )
 
@@ -147,6 +148,88 @@ func TestMCPWritePoliciesAndMutations(t *testing.T) {
 	})
 	if err != nil || resCmp.IsError {
 		t.Fatalf("compare_stats failed: err=%v res=%+v", err, resCmp)
+	}
+}
+
+func TestMCPSeriesSharedBibleAndCrossBookTools(t *testing.T) {
+	t.Parallel()
+	seriesDir := filepath.Join(t.TempDir(), "test-series")
+	sr, err := series.InitSeries(seriesDir, "Lantern Cycle", "M. Author", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1, err := sr.CreateBook("book-1", "First Lantern", 1, core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := sr.CreateBook("book-2", "Second Lantern", 2, core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b1.SaveChapter(b1.Manifest.ChapterOrder[0], []core.Scene{
+		{
+			ID:          b1.Manifest.ChapterOrder[0] + "#s1",
+			ChapterID:   b1.Manifest.ChapterOrder[0],
+			ChapterNum:  1,
+			SceneInChap: 1,
+			Paragraphs: []core.Paragraph{
+				{
+					Index:     0,
+					HTML:      "<p>Brass lanterns swayed along North Pier.</p>",
+					PlainText: "Brass lanterns swayed along North Pier.",
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b2.SaveChapter(b2.Manifest.ChapterOrder[0], []core.Scene{
+		{
+			ID:          b2.Manifest.ChapterOrder[0] + "#s1",
+			ChapterID:   b2.Manifest.ChapterOrder[0],
+			ChapterNum:  1,
+			SceneInChap: 1,
+			Paragraphs: []core.Paragraph{
+				{
+					Index:     0,
+					HTML:      "<p>Cobalt lightning struck the glass observatory.</p>",
+					PlainText: "Cobalt lightning struck the glass observatory.",
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	srv, err := novel_mcp.NewServer(b1.Root, "test", core.WritePolicyAutonomous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := connectInMemory(ctx, t, srv.MCPServer())
+	defer cs.Close()
+
+	resOv, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{Name: "series_overview"})
+	if err != nil || resOv.IsError || !strings.Contains(resOv.Content[0].(*sdkmcp.TextContent).Text, "Second Lantern") {
+		t.Fatalf("series_overview failed: err=%v res=%+v", err, resOv)
+	}
+
+	resSearch, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "series_search",
+		Arguments: map[string]any{"query": "glass observatory"},
+	})
+	if err != nil || resSearch.IsError ||
+		!strings.Contains(resSearch.Content[0].(*sdkmcp.TextContent).Text, "Second Lantern") {
+		t.Fatalf("series_search failed: err=%v res=%+v", err, resSearch)
+	}
+
+	resStats, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "series_stats",
+		Arguments: map[string]any{"format": "csv"},
+	})
+	if err != nil || resStats.IsError ||
+		!strings.Contains(resStats.Content[0].(*sdkmcp.TextContent).Text, "First Lantern") {
+		t.Fatalf("series_stats failed: err=%v res=%+v", err, resStats)
 	}
 }
 

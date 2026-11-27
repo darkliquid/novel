@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,15 +37,33 @@ type SubgraphFilter struct {
 	ChapterFilter  int // if > 0, keep edges valid at this scene/chapter index when set
 }
 
-// LoadGraph loads all notes from notes/<type>/<id>.md and edges from links/edges.jsonl.
+// LoadGraph loads all notes from notes/<type>/<id>.md and edges from links/edges.jsonl
+// across the shared series World Bible (if linked) and book-local overlay.
 func LoadGraph(proj *storage.Project) (*Graph, error) {
-	notes, err := loadNotesDir(filepath.Join(proj.Root, "notes"))
-	if err != nil {
-		return nil, err
-	}
-	edges, err := loadEdgesFile(filepath.Join(proj.Root, "links", "edges.jsonl"))
-	if err != nil {
-		return nil, err
+	notes := make(map[string]core.Note)
+	var edges []core.Edge
+	edgeIdxByID := make(map[string]int)
+
+	for _, root := range proj.BibleRoots() {
+		loadedNotes, err := loadNotesDir(filepath.Join(root, "notes"))
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(notes, loadedNotes)
+		loadedEdges, err := loadEdgesFile(filepath.Join(root, "links", "edges.jsonl"))
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range loadedEdges {
+			if idx, exists := edgeIdxByID[e.ID]; exists && e.ID != "" {
+				edges[idx] = e
+				continue
+			}
+			if e.ID != "" {
+				edgeIdxByID[e.ID] = len(edges)
+			}
+			edges = append(edges, e)
+		}
 	}
 	return &Graph{Notes: notes, Edges: edges}, nil
 }
@@ -134,7 +153,11 @@ func UpsertNote(proj *storage.Project, g *Graph, note core.Note) (core.Note, err
 	if err != nil {
 		return core.Note{}, err
 	}
-	target := filepath.Join(proj.Root, "notes", string(note.Type), note.ID+".md")
+	baseRoot := proj.BibleRoot()
+	if strings.EqualFold(note.Fields["scope"], "book") {
+		baseRoot = proj.Root
+	}
+	target := filepath.Join(baseRoot, "notes", string(note.Type), note.ID+".md")
 	if prev, ok := g.Notes[note.ID]; ok && prev.FilePath != "" && prev.FilePath != target {
 		_ = os.Remove(prev.FilePath)
 	}
@@ -289,7 +312,7 @@ func SaveEdges(proj *storage.Project, edges []core.Edge) error {
 		buf.Write(b)
 		buf.WriteByte('\n')
 	}
-	return storage.WriteFileAtomic(filepath.Join(proj.Root, "links", "edges.jsonl"), buf.Bytes(), filePerm)
+	return storage.WriteFileAtomic(filepath.Join(proj.BibleRoot(), "links", "edges.jsonl"), buf.Bytes(), filePerm)
 }
 
 // Subgraph extracts a filtered neighborhood subgraph using dominikbraun/graph.

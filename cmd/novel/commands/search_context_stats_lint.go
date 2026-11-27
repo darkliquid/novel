@@ -154,7 +154,7 @@ var statsCmd = &cobra.Command{
 		}
 		units := rep.SelectUnits(gran)
 		fmtName := effectiveStatsFormat()
-		if fmtName != "text" {
+		if fmtName != formatText {
 			return emitFormattedUnits(units, rep, fmtName, statsOutFile)
 		}
 		printGranularUnitsText(rep, gran, units)
@@ -231,18 +231,18 @@ func effectiveStatsFormat() string {
 		return strings.ToLower(strings.TrimSpace(statsFormat))
 	}
 	if flagJSON {
-		return "json"
+		return formatJSON
 	}
-	return "text"
+	return formatText
 }
 
 func emitFormattedUnits(units []stats.UnitStats, rep stats.GranularStatsReport, fmtName, outFile string) error {
 	var body string
-	if fmtName == "json" && (statsGranularity == "" || statsGranularity == string(stats.GranularityAll)) {
+	if fmtName == formatJSON && (statsGranularity == "" || statsGranularity == string(stats.GranularityAll)) {
 		if outFile == "" {
 			return printJSON(rep)
 		}
-		formatted, err := stats.FormatUnits(units, "json")
+		formatted, err := stats.FormatUnits(units, formatJSON)
 		if err != nil {
 			return err
 		}
@@ -259,8 +259,8 @@ func emitFormattedUnits(units []stats.UnitStats, rep stats.GranularStatsReport, 
 
 func emitDeltasOutput(deltas []stats.MetricDelta, cmp *stats.SnapshotComparisonReport, heading string) error {
 	fmtName := effectiveStatsFormat()
-	if fmtName != "text" {
-		if fmtName == "json" && cmp != nil && statsOutFile == "" {
+	if fmtName != formatText {
+		if fmtName == formatJSON && cmp != nil && statsOutFile == "" {
 			return printJSON(cmp)
 		}
 		rows := deltas

@@ -3,6 +3,7 @@ package commands
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/darkliquid/novel-mcp/pkg/interop"
 	"github.com/darkliquid/novel-mcp/pkg/linker"
 	novelmcp "github.com/darkliquid/novel-mcp/pkg/mcp"
+	"github.com/darkliquid/novel-mcp/pkg/series"
 	"github.com/darkliquid/novel-mcp/pkg/viz"
 )
 
@@ -198,7 +200,21 @@ var (
 	importMinMentions int
 	importLinkProse   bool
 	importPopulateSh  bool
+	importSeriesDir   string
+	importBookNum     int
 )
+
+func maybeAttachImportedBook(dstDir string) error {
+	if strings.TrimSpace(importSeriesDir) == "" {
+		return nil
+	}
+	sr, err := series.OpenSeries(importSeriesDir)
+	if err != nil {
+		return err
+	}
+	_, _, _, err = sr.AttachBook(dstDir, importBookNum, importDeriveBible)
+	return err
+}
 
 var importMondoCmd = &cobra.Command{
 	Use:   "mondowrite <src-dir> <dst-dir>",
@@ -207,6 +223,9 @@ var importMondoCmd = &cobra.Command{
 	RunE: func(_ *cobra.Command, args []string) error {
 		_, res, err := interop.ImportMondoWrite(args[0], args[1])
 		if err != nil {
+			return err
+		}
+		if err := maybeAttachImportedBook(args[1]); err != nil {
 			return err
 		}
 		if flagJSON {
@@ -234,6 +253,9 @@ var importMarkdownCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if err := maybeAttachImportedBook(args[1]); err != nil {
+			return err
+		}
 		if flagJSON {
 			return printJSON(res)
 		}
@@ -257,6 +279,9 @@ var importEPUBCmd = &cobra.Command{
 			PopulateSheets: importPopulateSh,
 		})
 		if err != nil {
+			return err
+		}
+		if err := maybeAttachImportedBook(args[1]); err != nil {
 			return err
 		}
 		if flagJSON {
@@ -381,6 +406,10 @@ func init() {
 		c.Flags().
 			BoolVar(&importPopulateSh, "populate-sheets", true, "Populate derived cast, POV, and location on scene sheets")
 	}
+	importCmd.PersistentFlags().
+		StringVar(&importSeriesDir, "series", "", "Attach imported book to a series root directory")
+	importCmd.PersistentFlags().
+		IntVar(&importBookNum, "book-number", 0, "1-based book number when attaching to a series")
 	importCmd.AddCommand(importMondoCmd, importMarkdownCmd, importEPUBCmd)
 	exportCmd.AddCommand(exportMarkdownCmd, exportBibleCmd)
 

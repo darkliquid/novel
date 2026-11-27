@@ -21,6 +21,7 @@ import (
 	"github.com/darkliquid/novel-mcp/pkg/lock"
 	"github.com/darkliquid/novel-mcp/pkg/outline"
 	"github.com/darkliquid/novel-mcp/pkg/rag"
+	"github.com/darkliquid/novel-mcp/pkg/series"
 	"github.com/darkliquid/novel-mcp/pkg/snapshot"
 	"github.com/darkliquid/novel-mcp/pkg/stats"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
@@ -91,7 +92,15 @@ func (s *Server) withMutationLock(
 	resource, leaseOwner string,
 	fn func(*storage.Project) error,
 ) error {
-	lm := lock.NewManager(s.projectRoot)
+	projProbe, err := s.openProject()
+	if err != nil {
+		return err
+	}
+	lockRoot := s.projectRoot
+	if (resource == "bible" || resource == "links") && projProbe.HasSharedBible() {
+		lockRoot = projProbe.BibleRoot()
+	}
+	lm := lock.NewManager(lockRoot)
 	if _, err := lm.CheckExternalLocks(); err != nil {
 		return err
 	}
@@ -117,16 +126,35 @@ type (
 		WordCount int    `json:"wordCount"`
 	}
 	overviewOut struct {
-		Title        string       `json:"title"`
-		Author       string       `json:"author"`
-		ProseFormat  string       `json:"proseFormat"`
-		WritePolicy  string       `json:"writePolicy"`
-		TotalWords   int          `json:"totalWords"`
-		ChapterCount int          `json:"chapterCount"`
-		Scenes       []sceneBrief `json:"scenes"`
-		NotesCount   int          `json:"notesCount"`
-		EdgesCount   int          `json:"edgesCount"`
-		OpenComments int          `json:"openComments"`
+		Title           string       `json:"title"`
+		Author          string       `json:"author"`
+		Series          string       `json:"series,omitempty"`
+		BookNumber      int          `json:"bookNumber,omitempty"`
+		SharedBibleRoot string       `json:"sharedBibleRoot,omitempty"`
+		ProseFormat     string       `json:"proseFormat"`
+		WritePolicy     string       `json:"writePolicy"`
+		TotalWords      int          `json:"totalWords"`
+		ChapterCount    int          `json:"chapterCount"`
+		Scenes          []sceneBrief `json:"scenes"`
+		NotesCount      int          `json:"notesCount"`
+		EdgesCount      int          `json:"edgesCount"`
+		OpenComments    int          `json:"openComments"`
+	}
+	seriesSearchIn struct {
+		Query string `json:"query"           jsonschema:"Search query across series books and shared World Bible"`
+		Limit int    `json:"limit,omitempty"`
+		Book  string `json:"book,omitempty"  jsonschema:"Optional book number, ID, or title filter"`
+	}
+	seriesSearchOut struct {
+		Hits []series.SearchHit `json:"hits"`
+	}
+	seriesStatsIn struct {
+		Format string `json:"format,omitempty" jsonschema:"json (default) | csv | tsv | ndjson"`
+	}
+	seriesStatsOut struct {
+		Report   *series.StatsReport `json:"report,omitempty"`
+		Format   string              `json:"format"`
+		Exported string              `json:"exported,omitempty"`
 	}
 	readChapterIn struct {
 		Chapter string `json:"chapter" jsonschema:"1-based chapter number, chapter ID, or title"`
@@ -405,6 +433,18 @@ func (s *Server) registerReadTools() {
 		Name:        "list_snapshots",
 		Description: "List saved NEO-compatible project snapshots.",
 	}, s.handleListSnapshots)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "series_overview",
+		Description: "List all novels in the shared-world series, author metadata, and shared World Bible counts.",
+	}, s.handleSeriesOverview)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "series_search",
+		Description: "Cross-book hybrid search across all linked series novels and the shared World Bible.",
+	}, s.handleSeriesSearch)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "series_stats",
+		Description: "Compute per-book readability/stylometrics, book-to-book deltas, and cross-book character presence (with CSV/TSV/NDJSON export).",
+	}, s.handleSeriesStats)
 }
 
 func (s *Server) registerAnnotationTools() {
@@ -512,18 +552,85 @@ func (s *Server) handleProjectOverview(
 		notesN = len(g.Notes)
 		edgesN = len(g.Edges)
 	}
+	bookNum := 0
+	if proj.Manifest.Novel != nil {
+		bookNum = proj.Manifest.Novel.BookNumber
+	}
+	sharedBible := ""
+	if proj.HasSharedBible() {
+		sharedBible = proj.BibleRoot()
+	}
 	return nil, overviewOut{
-		Title:        proj.Manifest.Title,
-		Author:       proj.Manifest.Author,
-		ProseFormat:  string(proj.ProseFormat()),
-		WritePolicy:  string(s.policy),
-		TotalWords:   totalWords,
-		ChapterCount: len(chapters),
-		Scenes:       scenes,
-		NotesCount:   notesN,
-		EdgesCount:   edgesN,
-		OpenComments: openCmts,
+		Title:           proj.Manifest.Title,
+		Author:          proj.Manifest.Author,
+		Series:          proj.Manifest.Series,
+		BookNumber:      bookNum,
+		SharedBibleRoot: sharedBible,
+		ProseFormat:     string(proj.ProseFormat()),
+		WritePolicy:     string(s.policy),
+		TotalWords:      totalWords,
+		ChapterCount:    len(chapters),
+		Scenes:          scenes,
+		NotesCount:      notesN,
+		EdgesCount:      edgesN,
+		OpenComments:    openCmts,
 	}, nil
+}
+
+func (s *Server) handleSeriesOverview(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	_ emptyIn,
+) (*mcp.CallToolResult, series.Overview, error) {
+	sr, err := series.OpenSeries(s.projectRoot)
+	if err != nil {
+		return nil, series.Overview{}, err
+	}
+	ov, err := sr.Overview()
+	if err != nil {
+		return nil, series.Overview{}, err
+	}
+	return nil, ov, nil
+}
+
+func (s *Server) handleSeriesSearch(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in seriesSearchIn,
+) (*mcp.CallToolResult, seriesSearchOut, error) {
+	sr, err := series.OpenSeries(s.projectRoot)
+	if err != nil {
+		return nil, seriesSearchOut{}, err
+	}
+	hits, err := sr.Search(ctx, in.Query, in.Limit, in.Book)
+	if err != nil {
+		return nil, seriesSearchOut{}, err
+	}
+	return nil, seriesSearchOut{Hits: hits}, nil
+}
+
+func (s *Server) handleSeriesStats(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in seriesStatsIn,
+) (*mcp.CallToolResult, seriesStatsOut, error) {
+	sr, err := series.OpenSeries(s.projectRoot)
+	if err != nil {
+		return nil, seriesStatsOut{}, err
+	}
+	rep, err := sr.ComputeStats()
+	if err != nil {
+		return nil, seriesStatsOut{}, err
+	}
+	fmtName := strings.ToLower(strings.TrimSpace(in.Format))
+	if fmtName != "" && fmtName != statsFormatJSON {
+		exported, fErr := stats.FormatUnits(rep.BookUnits, fmtName)
+		if fErr != nil {
+			return nil, seriesStatsOut{}, fErr
+		}
+		return nil, seriesStatsOut{Format: fmtName, Exported: exported}, nil
+	}
+	return nil, seriesStatsOut{Report: &rep, Format: statsFormatJSON}, nil
 }
 
 func (s *Server) handleReadChapter(

@@ -155,9 +155,32 @@ type NovelMeta struct {
 	ProseFormat   ProseFormat `json:"proseFormat,omitempty"`
 	WritePolicy   WritePolicy `json:"writePolicy,omitempty"`
 	ActiveOutline string      `json:"activeOutline,omitempty"`
+	SeriesRoot    string      `json:"seriesRoot,omitempty"` // Relative or absolute path to shared series/world root
+	BookNumber    int         `json:"bookNumber,omitempty"` // 1-based book number within the series
 	Pitch         PitchInfo   `json:"pitch,omitzero"`
 	Goals         GoalsConfig `json:"goals,omitzero"`
 	Embed         EmbedConfig `json:"embed,omitzero"`
+}
+
+// SeriesBookEntry records one novel linked into a shared-world series.
+type SeriesBookEntry struct {
+	ID         string `json:"id"`
+	BookNumber int    `json:"bookNumber"`
+	Title      string `json:"title"`
+	Path       string `json:"path"` // Relative path from series root to book directory
+}
+
+// SeriesManifest represents series.json at the root of a shared-world series.
+type SeriesManifest struct {
+	ID          string            `json:"id"`
+	Title       string            `json:"title"`
+	Author      string            `json:"author"`
+	Description string            `json:"description,omitempty"`
+	Created     string            `json:"created"`
+	Modified    string            `json:"modified"`
+	Books       []SeriesBookEntry `json:"books"`
+	WritePolicy WritePolicy       `json:"writePolicy,omitempty"`
+	Embed       EmbedConfig       `json:"embed,omitzero"`
 }
 
 // BookManifest represents book.json in full NEO Editor compatibility.

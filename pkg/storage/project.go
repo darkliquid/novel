@@ -179,7 +179,70 @@ func OpenProject(dir string) (*Project, error) {
 	if manifest.Novel.ProseFormat == "" {
 		manifest.Novel.ProseFormat = core.ProseFormatNEOHTML
 	}
-	return &Project{Root: absDir, Manifest: manifest}, nil
+	p := &Project{Root: absDir, Manifest: manifest}
+	p.inheritSeriesMetadata()
+	return p, nil
+}
+
+// SeriesRoot returns the cleaned absolute path to the linked series directory,
+// or "" if this novel is standalone.
+func (p *Project) SeriesRoot() string {
+	if p == nil || p.Manifest.Novel == nil {
+		return ""
+	}
+	sr := strings.TrimSpace(p.Manifest.Novel.SeriesRoot)
+	if sr == "" {
+		return ""
+	}
+	if !filepath.IsAbs(sr) {
+		sr = filepath.Join(p.Root, sr)
+	}
+	return filepath.Clean(sr)
+}
+
+// HasSharedBible reports whether this project shares a World Bible with a parent series.
+func (p *Project) HasSharedBible() bool {
+	sr := p.SeriesRoot()
+	return sr != "" && sr != p.Root
+}
+
+// BibleRoot returns the primary directory holding Story Bible notes, edges, and
+// shared entity assets (the series root when linked, otherwise the book root).
+func (p *Project) BibleRoot() string {
+	if p.HasSharedBible() {
+		return p.SeriesRoot()
+	}
+	return p.Root
+}
+
+// BibleRoots returns all Bible directories in precedence order: shared World Bible
+// first (when linked), followed by book-local overlay.
+func (p *Project) BibleRoots() []string {
+	if p.HasSharedBible() {
+		return []string{p.SeriesRoot(), p.Root}
+	}
+	return []string{p.Root}
+}
+
+func (p *Project) inheritSeriesMetadata() {
+	sr := p.SeriesRoot()
+	if sr == "" {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(sr, "series.json"))
+	if err != nil {
+		return
+	}
+	var sm core.SeriesManifest
+	if err := json.Unmarshal(raw, &sm); err != nil {
+		return
+	}
+	if p.Manifest.Author == "" && sm.Author != "" {
+		p.Manifest.Author = sm.Author
+	}
+	if p.Manifest.Series == "" && sm.Title != "" {
+		p.Manifest.Series = sm.Title
+	}
 }
 
 // ProseFormat returns the configured prose format (defaulting to neo-html).

@@ -14,6 +14,7 @@
 - **Asset linking & reference-chained prompt assembly**
 - **Concurrency & safety**: `flock` + resource leases, ETag checks, paragraph-level 3-way merge, automatic snapshots, and 3-mode MCP write policy (`ask`, `comment-only`, `autonomous`)
 - **Graphviz DOT & Mermaid visualizations** and **importers** (EPUB, giant Markdown, and MondoWrite) with automatic **Story Bible entity, alias, and edge derivation**
+- **Multi-book series & shared World Bible** (`novel series init|create-book|add-book|overview|search|stats`): link novels to share one author, World Bible graph, entity portraits/location plates, cross-book RAG search, and series-level analytics
 - **Embedded Agent Skills** (`novel skills list|show|export`) for onboarding coding/writing agents directly
 
 ## Quick Start

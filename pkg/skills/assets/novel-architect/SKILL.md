@@ -31,3 +31,13 @@ Populate POV, location, cast, goal, conflict, turn, change, and polarity (`+`, `
 - Render Graphviz or Mermaid maps before drafting:
   - CLI: `novel viz graph --format dot`, `novel viz setups`, `novel viz matrix`
   - MCP: `visualize_graph`
+
+## 5. Multi-Book Series & Shared World Bible
+Link multiple novels to one author and one shared World Bible (`notes/`, `links/edges.jsonl`, entity `assets/`):
+- **CLI:**
+  - `novel series init ./my-series --title "The Quartet" --author "Author Name"`
+  - `novel series create-book -p ./my-series ./my-series/book-1 --title "Book One" --number 1`
+  - `novel series add-book -p ./my-series ./existing-book --number 2 --migrate-bible`
+  - `novel series overview`, `novel series search "<query>"`, `novel series stats --format csv`
+- **MCP:** `series_overview`, `series_search`, `series_stats`.
+- Book-local secrets/plot cards can remain isolated inside a book by setting `fields.scope = "book"`.

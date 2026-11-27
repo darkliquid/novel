@@ -6,13 +6,16 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel-mcp/pkg/series"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
 )
 
 var (
-	initTitle  string
-	initAuthor string
-	initFormat string
+	initTitle      string
+	initAuthor     string
+	initFormat     string
+	initSeries     string
+	initBookNumber int
 )
 
 var initCmd = &cobra.Command{
@@ -25,7 +28,17 @@ var initCmd = &cobra.Command{
 			dir = args[0]
 		}
 		fmtType := core.ProseFormat(initFormat)
-		proj, err := storage.InitProject(dir, initTitle, initAuthor, fmtType)
+		var proj *storage.Project
+		var err error
+		if initSeries != "" {
+			sr, sErr := series.OpenSeries(initSeries)
+			if sErr != nil {
+				return sErr
+			}
+			proj, err = sr.CreateBook(dir, initTitle, initBookNumber, fmtType)
+		} else {
+			proj, err = storage.InitProject(dir, initTitle, initAuthor, fmtType)
+		}
 		if err != nil {
 			return err
 		}
@@ -62,6 +75,14 @@ var overviewCmd = &cobra.Command{
 			proj.Manifest.WordCount,
 			len(chapters),
 		)
+		if proj.HasSharedBible() {
+			bookNum := 0
+			if proj.Manifest.Novel != nil {
+				bookNum = proj.Manifest.Novel.BookNumber
+			}
+			fmt.Printf("Series: %s (Book %d) | Shared World Bible: %s\n",
+				proj.Manifest.Series, bookNum, proj.BibleRoot())
+		}
 		for _, ch := range chapters {
 			fmt.Printf("\nChapter %d: %s (`%s`, %d words)\n", ch.Number, ch.Title, ch.ID, ch.WordCount)
 			for _, sc := range ch.Scenes {
@@ -80,5 +101,7 @@ func init() {
 	initCmd.Flags().StringVar(&initTitle, "title", "", "Book title")
 	initCmd.Flags().StringVar(&initAuthor, "author", "", "Author name")
 	initCmd.Flags().StringVar(&initFormat, "format", "neo-html", "Prose format: neo-html (default) or markdown")
+	initCmd.Flags().StringVar(&initSeries, "series", "", "Link newly initialized book to a series root directory")
+	initCmd.Flags().IntVar(&initBookNumber, "book-number", 0, "1-based book number when linking to a series")
 	rootCmd.AddCommand(initCmd, overviewCmd)
 }
