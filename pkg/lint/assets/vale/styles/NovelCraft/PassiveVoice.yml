@@ -1,0 +1,6 @@
+extends: existence
+message: "Possible passive construction '%s' — check if active voice improves immediacy."
+level: suggestion
+ignorecase: true
+tokens:
+  - '(?:was|were|is|are|been|be)\s+(?:[a-z]{3,}ed|broken|built|caught|chosen|done|drawn|driven|eaten|fallen|felt|fought|found|forgotten|forgiven|frozen|given|gone|grown|heard|held|hidden|hit|hurt|kept|known|laid|led|left|lent|lost|made|meant|met|paid|read|ridden|rung|risen|seen|sent|shaken|shot|shown|shut|sung|sunk|spoken|spent|stolen|struck|sworn|swept|taken|taught|torn|told|thought|thrown|understood|woken|worn|written)'

@@ -1,0 +1,16 @@
+extends: existence
+message: "Rhetorical AI pattern '%s' — rewrite as direct observation or specific cause and effect."
+level: warning
+ignorecase: true
+tokens:
+  - 'not\s+just\s+[^.!?\n]{1,60},\s*but'
+  - 'not\s+merely\s+[^.!?\n]{1,60},\s*but'
+  - 'not\s+[^.!?\n]{1,40}(?:—|--)\s*just\b'
+  - 'it\s+wasn''t\s+just\s+[^.!?\n]{1,60},\s*it\s+was'
+  - 'wasn''t\s+just\s+[^.!?\n]{1,60},\s*it\s+was'
+  - 'a\s+testament\s+to'
+  - 'something\s+shifted'
+  - 'in\s+that\s+moment'
+  - 'the\s+weight\s+of'
+  - 'hung\s+heavy\s+in\s+the\s+air'
+  - 'served\s+as\s+a\s+reminder'

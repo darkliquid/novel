@@ -1,0 +1,1403 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/darkliquid/novel-mcp/pkg/assets"
+	"github.com/darkliquid/novel-mcp/pkg/bible"
+	"github.com/darkliquid/novel-mcp/pkg/comments"
+	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel-mcp/pkg/index"
+	"github.com/darkliquid/novel-mcp/pkg/linker"
+	"github.com/darkliquid/novel-mcp/pkg/lint"
+	"github.com/darkliquid/novel-mcp/pkg/lock"
+	"github.com/darkliquid/novel-mcp/pkg/outline"
+	"github.com/darkliquid/novel-mcp/pkg/rag"
+	"github.com/darkliquid/novel-mcp/pkg/snapshot"
+	"github.com/darkliquid/novel-mcp/pkg/stats"
+	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel-mcp/pkg/viz"
+)
+
+const (
+	defaultLeaseTTL            = 5 * time.Minute
+	defaultUncardedMinMentions = 3
+)
+
+// Server wraps novel-mcp domain operations into an MCP server with Write Policy
+// enforcement, locking, and snapshots.
+type Server struct {
+	projectRoot string
+	policy      core.WritePolicy
+	actor       string
+	mcpServer   *mcp.Server
+}
+
+// NewServer constructs a configured MCP server for the novel project at projectRoot.
+func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*Server, error) {
+	proj, err := storage.OpenProject(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	if version == "" {
+		version = "dev"
+	}
+	pol := ResolveWritePolicy(proj, policyOverride)
+	s := &Server{
+		projectRoot: proj.Root,
+		policy:      pol,
+		actor:       "mcp-agent",
+		mcpServer: mcp.NewServer(&mcp.Implementation{
+			Name:    "novel-mcp",
+			Version: version,
+		}, nil),
+	}
+	s.registerReadTools()
+	s.registerAnnotationTools()
+	s.registerProseTools()
+	s.registerBibleAndOutlineTools()
+	return s, nil
+}
+
+// MCPServer returns the underlying SDK server (useful for in-memory testing).
+func (s *Server) MCPServer() *mcp.Server {
+	return s.mcpServer
+}
+
+// RunStdio serves the MCP protocol over stdin/stdout until ctx is cancelled.
+func (s *Server) RunStdio(ctx context.Context) error {
+	return s.mcpServer.Run(ctx, &mcp.StdioTransport{})
+}
+
+func (s *Server) openProject() (*storage.Project, error) {
+	return storage.OpenProject(s.projectRoot)
+}
+
+func (s *Server) authorize(tier ActionTier) error {
+	return CheckPolicy(s.policy, tier)
+}
+
+func (s *Server) withMutationLock(
+	ctx context.Context,
+	resource, leaseOwner string,
+	fn func(*storage.Project) error,
+) error {
+	lm := lock.NewManager(s.projectRoot)
+	if _, err := lm.CheckExternalLocks(); err != nil {
+		return err
+	}
+	if err := lm.VerifyLease(ctx, resource, leaseOwner); err != nil {
+		return err
+	}
+	return lm.WithLock(ctx, resource, func() error {
+		proj, err := s.openProject()
+		if err != nil {
+			return err
+		}
+		return fn(proj)
+	})
+}
+
+type (
+	emptyIn    struct{}
+	sceneBrief struct {
+		GlobalNum int    `json:"num"`
+		ID        string `json:"id"`
+		Chapter   string `json:"chapter"`
+		Title     string `json:"title,omitempty"`
+		WordCount int    `json:"wordCount"`
+	}
+	overviewOut struct {
+		Title        string       `json:"title"`
+		Author       string       `json:"author"`
+		ProseFormat  string       `json:"proseFormat"`
+		WritePolicy  string       `json:"writePolicy"`
+		TotalWords   int          `json:"totalWords"`
+		ChapterCount int          `json:"chapterCount"`
+		Scenes       []sceneBrief `json:"scenes"`
+		NotesCount   int          `json:"notesCount"`
+		EdgesCount   int          `json:"edgesCount"`
+		OpenComments int          `json:"openComments"`
+	}
+	readChapterIn struct {
+		Chapter string `json:"chapter" jsonschema:"1-based chapter number, chapter ID, or title"`
+	}
+	readChapterOut struct {
+		Chapter core.Chapter `json:"chapter"`
+	}
+	readSceneIn struct {
+		Scenes string `json:"scenes" jsonschema:"Scene ref or range e.g. '1', '1-3, 5', '2.1', or title"`
+	}
+	readSceneOut struct {
+		Scenes []core.Scene `json:"scenes"`
+	}
+	listNotesIn struct {
+		Type string `json:"type,omitempty" jsonschema:"Optional archetype filter: character, location, faction, object, event, rule, secret, plot, theme, idea, question"`
+	}
+	listNotesOut struct {
+		Notes []core.Note `json:"notes"`
+	}
+	readNoteIn struct {
+		Note string `json:"note" jsonschema:"Note ID, title, or alias"`
+	}
+	readNoteOut struct {
+		Note  core.Note   `json:"note"`
+		Edges []core.Edge `json:"edges,omitempty"`
+	}
+	searchIn struct {
+		Query      string `json:"query"                jsonschema:"Search query"`
+		Limit      int    `json:"limit,omitempty"      jsonschema:"Max hits (default 10)"`
+		SourceType string `json:"sourceType,omitempty" jsonschema:"Filter by 'prose' or 'note'"`
+	}
+	searchOut struct {
+		Hits []rag.SearchHit `json:"hits"`
+	}
+	contextIn struct {
+		Scene     string `json:"scene"               jsonschema:"Scene ref (number, chapter.scene, ID, or title)"`
+		TailWords int    `json:"tailWords,omitempty" jsonschema:"Trailing words from previous scene (default 300)"`
+		RAGTopK   int    `json:"ragTopK,omitempty"   jsonschema:"Number of semantic RAG passages (default 5)"`
+	}
+	lintIn struct {
+		Scene           string `json:"scene,omitempty"           jsonschema:"Optional scene ref; omit to lint full manuscript"`
+		IncludeDialogue bool   `json:"includeDialogue,omitempty" jsonschema:"Include quoted dialogue in lint rules"`
+		RunVale         bool   `json:"runVale,omitempty"         jsonschema:"Run Vale NovelCraft + AITells rules if vale is installed"`
+	}
+	auditOut struct {
+		Issues  []linker.HygieneIssue `json:"issues"`
+		Orphans []string              `json:"orphanNotes,omitempty"`
+	}
+	listCommentsIn struct {
+		Scope    string `json:"scope,omitempty"`
+		TargetID string `json:"targetId,omitempty"`
+		Status   string `json:"status,omitempty"`
+		Kind     string `json:"kind,omitempty"`
+	}
+	listCommentsOut struct {
+		Comments []core.Comment `json:"comments"`
+	}
+	vizIn struct {
+		Format         string   `json:"format,omitempty"         jsonschema:"dot (default) or mermaid"`
+		NodeTypes      []string `json:"nodeTypes,omitempty"`
+		EdgeCategories []string `json:"edgeCategories,omitempty"`
+		CenterID       string   `json:"centerId,omitempty"`
+		Depth          int      `json:"depth,omitempty"`
+		ClusterBy      string   `json:"clusterBy,omitempty"      jsonschema:"none or type"`
+	}
+	vizOut struct {
+		Format string `json:"format"`
+		Output string `json:"output"`
+	}
+	promptIn struct {
+		Target string `json:"target"          jsonschema:"Entity ID/title, scene ref, or 'cover'"`
+		Slot   string `json:"slot,omitempty"  jsonschema:"portrait | turnaround | location_plate | scene_illustration | cover"`
+		Extra  string `json:"extra,omitempty" jsonschema:"Optional framing/style instructions"`
+	}
+	snapsOut struct {
+		Snapshots []snapshot.Info `json:"snapshots"`
+	}
+	addCommentIn struct {
+		Scope            string `json:"scope,omitempty"                jsonschema:"book | act | chapter | scene | paragraph | sentence | span | note"`
+		TargetID         string `json:"targetId,omitempty"             jsonschema:"Chapter ID, scene ID, note ID, or beat ID"`
+		SceneNum         int    `json:"sceneNum,omitempty"`
+		ParagraphIdx     int    `json:"paragraphIndex,omitempty"`
+		SentenceIdx      int    `json:"sentenceIndex,omitempty"`
+		Quote            string `json:"quote,omitempty"`
+		Kind             string `json:"kind,omitempty"                 jsonschema:"todo | comment | question | continuity | pacing | line_edit | ai_review"`
+		Severity         string `json:"severity,omitempty"`
+		Author           string `json:"author,omitempty"`
+		Body             string `json:"body"`
+		SuggestedReplace string `json:"suggestedReplacement,omitempty"`
+	}
+	resolveCommentIn struct {
+		CommentID string `json:"commentId"`
+		Status    string `json:"status,omitempty" jsonschema:"resolved (default) | open | wontfix | in_progress"`
+	}
+	applyCommentIn struct {
+		CommentID string `json:"commentId"`
+	}
+	writeSceneIn struct {
+		Scene        string `json:"scene"                  jsonschema:"Scene ref (number, chapter.scene, ID, or title)"`
+		Markdown     string `json:"markdown"               jsonschema:"Scene prose in Markdown (supports [[id|alias]] links)"`
+		Mode         string `json:"mode,omitempty"         jsonschema:"replace (default) or append"`
+		ExpectedHash string `json:"expectedHash,omitempty" jsonschema:"Optional chapter contentHash for optimistic 3-way merge/conflict check"`
+		LeaseOwner   string `json:"leaseOwner,omitempty"   jsonschema:"Lease owner/token if resource is leased"`
+	}
+	writeSceneOut struct {
+		ChapterID   string `json:"chapterId"`
+		SceneID     string `json:"sceneId"`
+		ContentHash string `json:"contentHash"`
+		WordCount   int    `json:"wordCount"`
+	}
+	replacePassageIn struct {
+		Scene        string `json:"scene"`
+		Quote        string `json:"quote"                  jsonschema:"Exact passage to replace (multi-paragraph supported)"`
+		Replacement  string `json:"replacement"            jsonschema:"Replacement Markdown or plain text"`
+		ExpectedHash string `json:"expectedHash,omitempty"`
+		LeaseOwner   string `json:"leaseOwner,omitempty"`
+	}
+	setSheetIn struct {
+		Scene      string   `json:"scene"`
+		Title      string   `json:"title,omitempty"`
+		Synopsis   string   `json:"synopsis,omitempty"`
+		Status     string   `json:"status,omitempty"`
+		POV        string   `json:"pov,omitempty"`
+		LocationID string   `json:"locationId,omitempty"`
+		CastIDs    []string `json:"castIds,omitempty"`
+		Goal       string   `json:"goal,omitempty"`
+		Conflict   string   `json:"conflict,omitempty"`
+		Turn       string   `json:"turn,omitempty"`
+		Change     string   `json:"change,omitempty"`
+		Polarity   string   `json:"polarity,omitempty"`
+		CausalLink string   `json:"causalLink,omitempty"`
+	}
+	createChapterIn struct {
+		Title           string `json:"title"`
+		BeforeChapterID string `json:"beforeChapterId,omitempty"`
+	}
+	createChapterOut struct {
+		ChapterID string `json:"chapterId"`
+	}
+	upsertNoteIn struct {
+		ID                string            `json:"id,omitempty"`
+		Type              string            `json:"type"`
+		Title             string            `json:"title"`
+		Aliases           []string          `json:"aliases,omitempty"`
+		ContextualAliases []string          `json:"contextualAliases,omitempty"`
+		Fields            map[string]string `json:"fields,omitempty"`
+		InjectInContext   bool              `json:"injectInContext,omitempty"`
+		Body              string            `json:"body"`
+	}
+	linkIn struct {
+		ID           string `json:"id,omitempty"`
+		From         string `json:"from"`
+		To           string `json:"to"`
+		Category     string `json:"category,omitempty"     jsonschema:"relationship | membership | ownership | location | causal | setup_payoff | conflict"`
+		Label        string `json:"label,omitempty"`
+		History      string `json:"history,omitempty"`
+		Stakes       string `json:"stakes,omitempty"`
+		Evolution    string `json:"evolution,omitempty"`
+		SetupSceneID string `json:"setupSceneId,omitempty"`
+	}
+	assignBeatIn struct {
+		Framework string `json:"framework"`
+		SceneID   string `json:"sceneId"`
+		BeatID    string `json:"beatId"`
+	}
+	snapIn struct {
+		Kind string `json:"kind,omitempty" jsonschema:"Snapshot tag (default m)"`
+	}
+	leaseIn struct {
+		Resource string `json:"resource"`
+		Owner    string `json:"owner"`
+		TTLSec   int    `json:"ttlSeconds,omitempty"`
+	}
+	releaseIn struct {
+		Resource string `json:"resource"`
+		Token    string `json:"token"`
+	}
+	releaseOut struct {
+		Released bool `json:"released"`
+	}
+)
+
+func (s *Server) registerReadTools() {
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "project_overview",
+		Description: "Get project metadata, active write policy, ordered chapters/scenes, word counts, and Bible/comment counts.",
+	}, s.handleProjectOverview)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "read_chapter",
+		Description: "Read a chapter with its content hash (ETag) and parsed scenes/paragraphs.",
+	}, s.handleReadChapter)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "read_scene",
+		Description: "Read one or more scenes by global number, range ('1-3, 5'), chapter.scene ('2.1'), ID, or title.",
+	}, s.handleReadScene)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "list_notes",
+		Description: "List Story Bible notes, optionally filtered by archetype.",
+	}, s.handleListNotes)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "read_note",
+		Description: "Read a Story Bible note and all connected relationship edges.",
+	}, s.handleReadNote)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "search_hybrid",
+		Description: "Hybrid FTS5 BM25 + vector cosine + 1-hop entity graph search across prose and Bible notes.",
+	}, s.handleSearchHybrid)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "get_drafting_context",
+		Description: "Assemble a token-budgeted drafting context packet (sheet, previous tail, active Bible cards, open comments, RAG hits).",
+	}, s.handleGetDraftingContext)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "get_stats",
+		Description: "Compute readability scores, stylometrics (burstiness, MATTR-100, dialogue %), pacing quartiles, and character presence.",
+	}, s.handleGetStats)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "lint_prose",
+		Description: "Run native fiction/AI-tell diagnostics and optional Vale rules with dialogue masking.",
+	}, s.handleLintProse)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "audit_project",
+		Description: "Audit link hygiene, meta-card leaks, uncarded recurring proper nouns, and orphan Bible cards.",
+	}, s.handleAuditProject)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "list_comments",
+		Description: "List editorial todos, margin comments, and questions filtered by scope/target/status/kind.",
+	}, s.handleListComments)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "visualize_graph",
+		Description: "Generate filterable Graphviz DOT or Mermaid diagrams of the Story Bible graph.",
+	}, s.handleVisualizeGraph)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "assemble_asset_prompt",
+		Description: "Assemble physical anchors, tone constraints, and reference asset paths for image generation.",
+	}, s.handleAssembleAssetPrompt)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "list_snapshots",
+		Description: "List saved NEO-compatible project snapshots.",
+	}, s.handleListSnapshots)
+}
+
+func (s *Server) registerAnnotationTools() {
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "add_comment",
+		Description: "Add a non-destructive todo, margin comment, or editorial question at any structural scope.",
+	}, s.handleAddComment)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "resolve_comment",
+		Description: "Update the status of an editorial todo or comment.",
+	}, s.handleResolveComment)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "apply_comment_suggestion",
+		Description: "Apply a comment's suggestedReplacement to the chapter (creating a pre-edit version) and resolve it.",
+	}, s.handleApplyCommentSuggestion)
+}
+
+func (s *Server) registerProseTools() {
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "write_scene",
+		Description: "Write or append scene prose (with automatic chapter version snapshot, ETag/3-way merge, and darling capture).",
+	}, s.handleWriteScene)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "replace_passage",
+		Description: "Replace an exact single- or multi-paragraph passage inside a scene, capturing a version snapshot and darling.",
+	}, s.handleReplacePassage)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "set_scene_sheet",
+		Description: "Update dramaturgy metadata (POV, goal, conflict, turn, change, polarity, cast) for a scene.",
+	}, s.handleSetSceneSheet)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "create_chapter",
+		Description: "Create a new chapter in book.json and initialize its prose file.",
+	}, s.handleCreateChapter)
+}
+
+func (s *Server) registerBibleAndOutlineTools() {
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "upsert_note",
+		Description: "Create or update a Story Bible note (character, location, faction, object, event, rule, secret, plot, theme, idea, question).",
+	}, s.handleUpsertNote)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "link_entities",
+		Description: "Create or update a typed edge between two Bible cards or scenes.",
+	}, s.handleLinkEntities)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "assign_outline_beat",
+		Description: "Place a scene into a beat of a multi-framework outline projection (save-the-cat, three-act, story-circle, snowflake, etc.).",
+	}, s.handleAssignOutlineBeat)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "create_snapshot",
+		Description: "Create a NEO-compatible project snapshot.",
+	}, s.handleCreateSnapshot)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "acquire_lock",
+		Description: "Acquire a cooperative resource lease before concurrent multi-agent edits.",
+	}, s.handleAcquireLock)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "release_lock",
+		Description: "Release a cooperative resource lease.",
+	}, s.handleReleaseLock)
+}
+
+func (s *Server) handleProjectOverview(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	_ emptyIn,
+) (*mcp.CallToolResult, overviewOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, overviewOut{}, err
+	}
+	chapters, err := proj.LoadAllChapters()
+	if err != nil {
+		return nil, overviewOut{}, err
+	}
+	g, _ := bible.LoadGraph(proj)
+	cmts, _ := comments.LoadComments(proj)
+	openCmts := 0
+	for _, c := range cmts {
+		if c.Status == core.CommentOpen {
+			openCmts++
+		}
+	}
+	var scenes []sceneBrief
+	totalWords := 0
+	for _, ch := range chapters {
+		totalWords += ch.WordCount
+		for _, sc := range ch.Scenes {
+			scenes = append(scenes, sceneBrief{
+				GlobalNum: sc.GlobalNum,
+				ID:        sc.ID,
+				Chapter:   ch.Title,
+				Title:     sc.Title,
+				WordCount: sc.WordCount,
+			})
+		}
+	}
+	notesN, edgesN := 0, 0
+	if g != nil {
+		notesN = len(g.Notes)
+		edgesN = len(g.Edges)
+	}
+	return nil, overviewOut{
+		Title:        proj.Manifest.Title,
+		Author:       proj.Manifest.Author,
+		ProseFormat:  string(proj.ProseFormat()),
+		WritePolicy:  string(s.policy),
+		TotalWords:   totalWords,
+		ChapterCount: len(chapters),
+		Scenes:       scenes,
+		NotesCount:   notesN,
+		EdgesCount:   edgesN,
+		OpenComments: openCmts,
+	}, nil
+}
+
+func (s *Server) handleReadChapter(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in readChapterIn,
+) (*mcp.CallToolResult, readChapterOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, readChapterOut{}, err
+	}
+	id, num, err := proj.ResolveChapter(in.Chapter)
+	if err != nil {
+		return nil, readChapterOut{}, err
+	}
+	ch, err := proj.LoadChapter(id, num)
+	if err != nil {
+		return nil, readChapterOut{}, err
+	}
+	return nil, readChapterOut{Chapter: ch}, nil
+}
+
+func (s *Server) handleReadScene(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in readSceneIn,
+) (*mcp.CallToolResult, readSceneOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, readSceneOut{}, err
+	}
+	scenes, err := resolveScenesSpec(proj, in.Scenes)
+	if err != nil {
+		return nil, readSceneOut{}, err
+	}
+	return nil, readSceneOut{Scenes: scenes}, nil
+}
+
+func (s *Server) handleListNotes(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in listNotesIn,
+) (*mcp.CallToolResult, listNotesOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, listNotesOut{}, err
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		return nil, listNotesOut{}, err
+	}
+	return nil, listNotesOut{Notes: bible.ListNotes(g, core.NoteType(in.Type))}, nil
+}
+
+func (s *Server) handleReadNote(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in readNoteIn,
+) (*mcp.CallToolResult, readNoteOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, readNoteOut{}, err
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		return nil, readNoteOut{}, err
+	}
+	n, ok := bible.ResolveNote(g, in.Note)
+	if !ok {
+		return nil, readNoteOut{}, fmt.Errorf("note %q not found", in.Note)
+	}
+	var edges []core.Edge
+	for _, e := range g.Edges {
+		if e.From == n.ID || e.To == n.ID {
+			edges = append(edges, e)
+		}
+	}
+	return nil, readNoteOut{Note: n, Edges: edges}, nil
+}
+
+func openIndexAndEmbedder(ctx context.Context, proj *storage.Project) (*index.DB, rag.Embedder, error) {
+	db, err := index.Open(ctx, proj.Root)
+	if err != nil {
+		return nil, nil, err
+	}
+	var cfg core.EmbedConfig
+	if proj.Manifest.Novel != nil {
+		cfg = proj.Manifest.Novel.Embed
+	}
+	emb, err := rag.NewEmbedder(cfg)
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return db, emb, nil
+}
+
+func (s *Server) handleSearchHybrid(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in searchIn,
+) (*mcp.CallToolResult, searchOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, searchOut{}, err
+	}
+	db, emb, err := openIndexAndEmbedder(ctx, proj)
+	if err != nil {
+		return nil, searchOut{}, err
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := rag.IndexProject(ctx, proj, db, emb); err != nil {
+		return nil, searchOut{}, err
+	}
+	hits, err := rag.HybridSearch(ctx, proj, db, emb, in.Query, rag.SearchOptions{
+		Limit:      in.Limit,
+		SourceType: in.SourceType,
+	})
+	if err != nil {
+		return nil, searchOut{}, err
+	}
+	return nil, searchOut{Hits: hits}, nil
+}
+
+func (s *Server) handleGetDraftingContext(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in contextIn,
+) (*mcp.CallToolResult, rag.DraftingContext, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, rag.DraftingContext{}, err
+	}
+	db, emb, err := openIndexAndEmbedder(ctx, proj)
+	if err != nil {
+		return nil, rag.DraftingContext{}, err
+	}
+	defer func() { _ = db.Close() }()
+	_, _ = rag.IndexProject(ctx, proj, db, emb)
+	pkt, err := rag.BuildDraftingContext(ctx, proj, db, emb, in.Scene, in.TailWords, in.RAGTopK)
+	if err != nil {
+		return nil, rag.DraftingContext{}, err
+	}
+	return nil, pkt, nil
+}
+
+func (s *Server) handleGetStats(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	_ emptyIn,
+) (*mcp.CallToolResult, stats.ProjectStatsReport, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, stats.ProjectStatsReport{}, err
+	}
+	rep, err := stats.ComputeProjectStats(proj)
+	if err != nil {
+		return nil, stats.ProjectStatsReport{}, err
+	}
+	return nil, rep, nil
+}
+
+func loadPlainForLint(proj *storage.Project, sceneSpec string) (string, string, error) {
+	if sceneSpec != "" {
+		_, sc, sErr := proj.ResolveScene(sceneSpec)
+		if sErr != nil {
+			return "", "", sErr
+		}
+		return sc.PlainText, fmt.Sprintf("scene:%d", sc.GlobalNum), nil
+	}
+	chs, cErr := proj.LoadAllChapters()
+	if cErr != nil {
+		return "", "", cErr
+	}
+	var parts []string
+	for _, ch := range chs {
+		for _, sc := range ch.Scenes {
+			parts = append(parts, sc.PlainText)
+		}
+	}
+	return strings.Join(parts, "\n\n"), proj.Manifest.Title, nil
+}
+
+func (s *Server) handleLintProse(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in lintIn,
+) (*mcp.CallToolResult, lint.CombinedReport, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, lint.CombinedReport{}, err
+	}
+	plain, srcLabel, err := loadPlainForLint(proj, in.Scene)
+	if err != nil {
+		return nil, lint.CombinedReport{}, err
+	}
+	var valeRep lint.ValeReport
+	if in.RunVale {
+		valeRep = lint.RunVale(ctx, proj.Root, plain, "", in.IncludeDialogue)
+	}
+	mode := "skip"
+	if in.IncludeDialogue {
+		mode = "include"
+	}
+	return nil, lint.CombinedReport{
+		Source:       srcLabel,
+		DialogueMode: mode,
+		Native:       lint.AnalyzeNative(plain, in.IncludeDialogue),
+		Vale:         valeRep,
+	}, nil
+}
+
+func (s *Server) handleAuditProject(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	_ emptyIn,
+) (*mcp.CallToolResult, auditOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, auditOut{}, err
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		return nil, auditOut{}, err
+	}
+	chs, err := proj.LoadAllChapters()
+	if err != nil {
+		return nil, auditOut{}, err
+	}
+	issues := linker.AuditManuscriptHygiene(g, chs, defaultUncardedMinMentions)
+	var orphans []string
+	for _, o := range bible.OrphanNotes(g) {
+		orphans = append(orphans, o.ID)
+	}
+	return nil, auditOut{Issues: issues, Orphans: orphans}, nil
+}
+
+func (s *Server) handleListComments(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in listCommentsIn,
+) (*mcp.CallToolResult, listCommentsOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, listCommentsOut{}, err
+	}
+	all, err := comments.LoadComments(proj)
+	if err != nil {
+		return nil, listCommentsOut{}, err
+	}
+	return nil, listCommentsOut{
+		Comments: comments.FilterComments(
+			all,
+			core.CommentScope(in.Scope),
+			in.TargetID,
+			core.CommentStatus(in.Status),
+			in.Kind,
+		),
+	}, nil
+}
+
+func (s *Server) handleVisualizeGraph(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in vizIn,
+) (*mcp.CallToolResult, vizOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, vizOut{}, err
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		return nil, vizOut{}, err
+	}
+	nts := make([]core.NoteType, 0, len(in.NodeTypes))
+	for _, t := range in.NodeTypes {
+		nts = append(nts, core.NoteType(t))
+	}
+	ecs := make([]core.EdgeCategory, 0, len(in.EdgeCategories))
+	for _, c := range in.EdgeCategories {
+		ecs = append(ecs, core.EdgeCategory(c))
+	}
+	opts := viz.GraphOptions{
+		NodeTypes:      nts,
+		EdgeCategories: ecs,
+		CenterID:       in.CenterID,
+		Depth:          in.Depth,
+		ClusterBy:      in.ClusterBy,
+	}
+	if strings.EqualFold(in.Format, "mermaid") {
+		out, vErr := viz.GenerateMermaid(g, opts)
+		return nil, vizOut{Format: "mermaid", Output: out}, vErr
+	}
+	out, vErr := viz.GenerateDOT(g, opts)
+	return nil, vizOut{Format: "dot", Output: out}, vErr
+}
+
+func (s *Server) handleAssembleAssetPrompt(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in promptIn,
+) (*mcp.CallToolResult, assets.PromptBundle, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, assets.PromptBundle{}, err
+	}
+	b, err := assets.AssemblePrompt(proj, in.Target, core.AssetSlot(in.Slot), in.Extra)
+	return nil, b, err
+}
+
+func (s *Server) handleListSnapshots(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	_ emptyIn,
+) (*mcp.CallToolResult, snapsOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, snapsOut{}, err
+	}
+	list, err := snapshot.ListSnapshots(proj)
+	return nil, snapsOut{Snapshots: list}, err
+}
+
+func (s *Server) handleAddComment(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in addCommentIn,
+) (*mcp.CallToolResult, core.Comment, error) {
+	if err := s.authorize(TierAnnotate); err != nil {
+		return nil, core.Comment{}, err
+	}
+	var created core.Comment
+	err := s.withMutationLock(ctx, "comments", s.actor, func(proj *storage.Project) error {
+		c, cErr := comments.AddComment(proj, core.Comment{
+			Scope:            core.CommentScope(in.Scope),
+			TargetID:         in.TargetID,
+			SceneNum:         in.SceneNum,
+			ParagraphIdx:     in.ParagraphIdx,
+			SentenceIdx:      in.SentenceIdx,
+			Quote:            in.Quote,
+			Kind:             in.Kind,
+			Severity:         in.Severity,
+			Author:           in.Author,
+			Body:             in.Body,
+			SuggestedReplace: in.SuggestedReplace,
+		})
+		if cErr != nil {
+			return cErr
+		}
+		created = c
+		return AppendJournal(proj, core.JournalEntry{
+			Actor:   s.actor,
+			Policy:  string(s.policy),
+			Action:  "add_comment",
+			Target:  created.ID,
+			Summary: created.Body,
+		})
+	})
+	return nil, created, err
+}
+
+func (s *Server) handleResolveComment(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in resolveCommentIn,
+) (*mcp.CallToolResult, core.Comment, error) {
+	if err := s.authorize(TierAnnotate); err != nil {
+		return nil, core.Comment{}, err
+	}
+	var updated core.Comment
+	err := s.withMutationLock(ctx, "comments", s.actor, func(proj *storage.Project) error {
+		c, rErr := comments.ResolveComment(proj, in.CommentID, core.CommentStatus(in.Status))
+		if rErr != nil {
+			return rErr
+		}
+		updated = c
+		return nil
+	})
+	return nil, updated, err
+}
+
+func (s *Server) handleApplyCommentSuggestion(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in applyCommentIn,
+) (*mcp.CallToolResult, core.Comment, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, core.Comment{}, err
+	}
+	var updated core.Comment
+	err := s.withMutationLock(ctx, "comments", s.actor, func(proj *storage.Project) error {
+		c, aErr := comments.ApplySuggestion(proj, in.CommentID)
+		if aErr != nil {
+			return aErr
+		}
+		updated = c
+		return AppendJournal(proj, core.JournalEntry{
+			Actor:   s.actor,
+			Policy:  string(s.policy),
+			Action:  "apply_comment_suggestion",
+			Target:  in.CommentID,
+			Summary: "Applied suggested replacement",
+		})
+	})
+	return nil, updated, err
+}
+
+func markdownToParagraphs(proj *storage.Project, chID string, chNum int, md string) ([]core.Paragraph, error) {
+	g, _ := bible.LoadGraph(proj)
+	bodyMD := md
+	if g != nil {
+		bodyMD, _ = linker.ResolveExplicitLinks(g, bodyMD)
+	}
+	htmlStr, err := storage.MarkdownToNEOHTML(bodyMD)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := storage.ParseNEOHTML(chID, chNum, htmlStr)
+	if err != nil {
+		return nil, err
+	}
+	var out []core.Paragraph
+	for _, ps := range parsed {
+		out = append(out, ps.Paragraphs...)
+	}
+	return out, nil
+}
+
+func (s *Server) resolveSceneChapterID(sceneSpec string) (string, error) {
+	projProbe, err := s.openProject()
+	if err != nil {
+		return "", err
+	}
+	chProbe, _, err := projProbe.ResolveScene(sceneSpec)
+	if err != nil {
+		return "", err
+	}
+	return chProbe.ID, nil
+}
+
+func (s *Server) handleWriteScene(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in writeSceneIn,
+) (*mcp.CallToolResult, writeSceneOut, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, writeSceneOut{}, err
+	}
+	chID, err := s.resolveSceneChapterID(in.Scene)
+	if err != nil {
+		return nil, writeSceneOut{}, err
+	}
+	var out writeSceneOut
+	err = s.withMutationLock(
+		ctx,
+		"chapter:"+chID,
+		firstNonEmpty(in.LeaseOwner, s.actor),
+		func(proj *storage.Project) error {
+			res, wErr := s.applySceneWrite(proj, in)
+			if wErr != nil {
+				return wErr
+			}
+			out = res
+			return nil
+		},
+	)
+	return nil, out, err
+}
+
+func (s *Server) applySceneWrite(proj *storage.Project, in writeSceneIn) (writeSceneOut, error) {
+	ch, sc, err := proj.ResolveScene(in.Scene)
+	if err != nil {
+		return writeSceneOut{}, err
+	}
+	if _, vErr := snapshot.SaveChapterVersion(proj, ch.ID, "pre-write-"+sc.ID); vErr != nil {
+		return writeSceneOut{}, vErr
+	}
+	newParas, err := markdownToParagraphs(proj, ch.ID, ch.Number, in.Markdown)
+	if err != nil {
+		return writeSceneOut{}, err
+	}
+	idx := sc.SceneInChap - 1
+	if strings.EqualFold(in.Mode, "append") {
+		ch.Scenes[idx].Paragraphs = append(ch.Scenes[idx].Paragraphs, newParas...)
+	} else {
+		if strings.TrimSpace(ch.Scenes[idx].PlainText) != "" {
+			_ = snapshot.RecordDarling(proj, ch.ID, ch.Title, ch.Scenes[idx].HTML, ch.Scenes[idx].PlainText)
+		}
+		ch.Scenes[idx].Paragraphs = newParas
+	}
+	incomingHTML := storage.RenderNEOHTML(ch.Scenes)
+	baseHTML, _ := snapshot.LatestChapterVersion(proj, ch.ID)
+	mergedHTML, conflicts, err := lock.MergeOrVerify(ch.ID, baseHTML, ch.RawContent, incomingHTML, in.ExpectedHash)
+	if err != nil {
+		return writeSceneOut{}, fmt.Errorf("%w (conflicts: %d)", err, len(conflicts))
+	}
+	mergedScenes, err := storage.ParseNEOHTML(ch.ID, ch.Number, mergedHTML)
+	if err != nil {
+		return writeSceneOut{}, err
+	}
+	newHash, err := proj.SaveChapter(ch.ID, mergedScenes)
+	if err != nil {
+		return writeSceneOut{}, err
+	}
+	totalWords, _ := proj.RecalcWordCount()
+	reanchorSavedComments(proj, ch.ID, ch.Number)
+	if jErr := AppendJournal(proj, core.JournalEntry{
+		Actor:   s.actor,
+		Policy:  string(s.policy),
+		Action:  "write_scene",
+		Target:  sc.ID,
+		Summary: fmt.Sprintf("Updated scene %s (%s)", sc.ID, firstNonEmpty(in.Mode, "replace")),
+	}); jErr != nil {
+		return writeSceneOut{}, jErr
+	}
+	return writeSceneOut{
+		ChapterID:   ch.ID,
+		SceneID:     sc.ID,
+		ContentHash: newHash,
+		WordCount:   totalWords,
+	}, nil
+}
+
+func reanchorSavedComments(proj *storage.Project, chID string, chNum int) {
+	cmts, err := comments.LoadComments(proj)
+	if err != nil || len(cmts) == 0 {
+		return
+	}
+	reloadedCh, _ := proj.LoadChapter(chID, chNum)
+	comments.ReanchorChapterComments(cmts, reloadedCh)
+	_ = comments.SaveComments(proj, cmts)
+}
+
+func (s *Server) handleReplacePassage(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in replacePassageIn,
+) (*mcp.CallToolResult, writeSceneOut, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, writeSceneOut{}, err
+	}
+	chID, err := s.resolveSceneChapterID(in.Scene)
+	if err != nil {
+		return nil, writeSceneOut{}, err
+	}
+	var out writeSceneOut
+	err = s.withMutationLock(
+		ctx,
+		"chapter:"+chID,
+		firstNonEmpty(in.LeaseOwner, s.actor),
+		func(proj *storage.Project) error {
+			res, rErr := s.applyPassageReplace(proj, in)
+			if rErr != nil {
+				return rErr
+			}
+			out = res
+			return nil
+		},
+	)
+	return nil, out, err
+}
+
+func (s *Server) applyPassageReplace(proj *storage.Project, in replacePassageIn) (writeSceneOut, error) {
+	ch, sc, err := proj.ResolveScene(in.Scene)
+	if err != nil {
+		return writeSceneOut{}, err
+	}
+	if in.ExpectedHash != "" && ch.ContentHash != in.ExpectedHash {
+		return writeSceneOut{}, fmt.Errorf("%w: chapter %s hash changed", lock.ErrConflict, ch.ID)
+	}
+	if _, vErr := snapshot.SaveChapterVersion(proj, ch.ID, "pre-replace-"+sc.ID); vErr != nil {
+		return writeSceneOut{}, vErr
+	}
+	idx := sc.SceneInChap - 1
+	if !strings.Contains(ch.Scenes[idx].PlainText, in.Quote) {
+		return writeSceneOut{}, fmt.Errorf("quote not found in scene %s", sc.ID)
+	}
+	_ = snapshot.RecordDarling(proj, ch.ID, ch.Title, "<p>"+in.Quote+"</p>", in.Quote)
+	updatedPlain := strings.Replace(ch.Scenes[idx].PlainText, in.Quote, in.Replacement, 1)
+	newParas, err := markdownToParagraphs(proj, ch.ID, ch.Number, updatedPlain)
+	if err != nil {
+		return writeSceneOut{}, err
+	}
+	ch.Scenes[idx].Paragraphs = newParas
+	newHash, err := proj.SaveChapter(ch.ID, ch.Scenes)
+	if err != nil {
+		return writeSceneOut{}, err
+	}
+	totalWords, _ := proj.RecalcWordCount()
+	if jErr := AppendJournal(proj, core.JournalEntry{
+		Actor:   s.actor,
+		Policy:  string(s.policy),
+		Action:  "replace_passage",
+		Target:  sc.ID,
+		Summary: "Replaced passage in " + sc.ID,
+	}); jErr != nil {
+		return writeSceneOut{}, jErr
+	}
+	return writeSceneOut{
+		ChapterID:   ch.ID,
+		SceneID:     sc.ID,
+		ContentHash: newHash,
+		WordCount:   totalWords,
+	}, nil
+}
+
+func (s *Server) handleSetSceneSheet(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in setSheetIn,
+) (*mcp.CallToolResult, core.SceneSheet, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, core.SceneSheet{}, err
+	}
+	var saved core.SceneSheet
+	err := s.withMutationLock(ctx, "sheets", s.actor, func(proj *storage.Project) error {
+		ch, sc, rErr := proj.ResolveScene(in.Scene)
+		if rErr != nil {
+			return rErr
+		}
+		sheets, err := proj.LoadSceneSheets(ch.ID)
+		if err != nil {
+			return err
+		}
+		sh, found := findSceneSheet(sheets, ch.ID, sc.ID, sc.SceneInChap)
+		mergeSceneSheetFields(&sh, in)
+		if found >= 0 {
+			sheets[found] = sh
+		} else {
+			sheets = append(sheets, sh)
+		}
+		saved = sh
+		return proj.SaveSceneSheets(ch.ID, sheets)
+	})
+	return nil, saved, err
+}
+
+func findSceneSheet(sheets []core.SceneSheet, chID, scID string, sceneInChap int) (core.SceneSheet, int) {
+	for i := range sheets {
+		if sheets[i].SceneInChap == sceneInChap {
+			return sheets[i], i
+		}
+	}
+	return core.SceneSheet{
+		ID:          scID,
+		ChapterID:   chID,
+		SceneInChap: sceneInChap,
+	}, -1
+}
+
+func mergeSceneSheetFields(sh *core.SceneSheet, in setSheetIn) {
+	if in.Title != "" {
+		sh.Title = in.Title
+	}
+	if in.Synopsis != "" {
+		sh.Synopsis = in.Synopsis
+	}
+	if in.Status != "" {
+		sh.Status = core.SceneStatus(in.Status)
+	}
+	if in.POV != "" {
+		sh.POV = in.POV
+	}
+	if in.LocationID != "" {
+		sh.LocationID = in.LocationID
+	}
+	if len(in.CastIDs) > 0 {
+		sh.CastIDs = in.CastIDs
+	}
+	if in.Goal != "" {
+		sh.Goal = in.Goal
+	}
+	if in.Conflict != "" {
+		sh.Conflict = in.Conflict
+	}
+	if in.Turn != "" {
+		sh.Turn = in.Turn
+	}
+	if in.Change != "" {
+		sh.Change = in.Change
+	}
+	if in.Polarity != "" {
+		sh.Polarity = core.Polarity(in.Polarity)
+	}
+	if in.CausalLink != "" {
+		sh.CausalLink = in.CausalLink
+	}
+}
+
+func (s *Server) handleCreateChapter(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in createChapterIn,
+) (*mcp.CallToolResult, createChapterOut, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, createChapterOut{}, err
+	}
+	var chID string
+	err := s.withMutationLock(ctx, "manifest", s.actor, func(proj *storage.Project) error {
+		id, cErr := proj.CreateChapter(in.Title, in.BeforeChapterID)
+		if cErr != nil {
+			return cErr
+		}
+		chID = id
+		return AppendJournal(proj, core.JournalEntry{
+			Actor:   s.actor,
+			Policy:  string(s.policy),
+			Action:  "create_chapter",
+			Target:  id,
+			Summary: "Created chapter " + in.Title,
+		})
+	})
+	return nil, createChapterOut{ChapterID: chID}, err
+}
+
+func (s *Server) handleUpsertNote(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in upsertNoteIn,
+) (*mcp.CallToolResult, core.Note, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, core.Note{}, err
+	}
+	var saved core.Note
+	err := s.withMutationLock(ctx, "bible", s.actor, func(proj *storage.Project) error {
+		g, err := bible.LoadGraph(proj)
+		if err != nil {
+			return err
+		}
+		n, uErr := bible.UpsertNote(proj, g, core.Note{
+			ID:                in.ID,
+			Type:              core.NoteType(in.Type),
+			Title:             in.Title,
+			Aliases:           in.Aliases,
+			ContextualAliases: in.ContextualAliases,
+			Fields:            in.Fields,
+			InjectInContext:   in.InjectInContext,
+			Body:              in.Body,
+		})
+		if uErr != nil {
+			return uErr
+		}
+		saved = n
+		return AppendJournal(proj, core.JournalEntry{
+			Actor:   s.actor,
+			Policy:  string(s.policy),
+			Action:  "upsert_note",
+			Target:  saved.ID,
+			Summary: fmt.Sprintf("Upserted %s note %q", saved.Type, saved.Title),
+		})
+	})
+	return nil, saved, err
+}
+
+func (s *Server) handleLinkEntities(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in linkIn,
+) (*mcp.CallToolResult, core.Edge, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, core.Edge{}, err
+	}
+	var saved core.Edge
+	err := s.withMutationLock(ctx, "links", s.actor, func(proj *storage.Project) error {
+		g, err := bible.LoadGraph(proj)
+		if err != nil {
+			return err
+		}
+		e, aErr := bible.AddOrUpdateEdge(proj, g, core.Edge{
+			ID:           in.ID,
+			From:         in.From,
+			To:           in.To,
+			Category:     core.EdgeCategory(in.Category),
+			Label:        in.Label,
+			History:      in.History,
+			Stakes:       in.Stakes,
+			Evolution:    in.Evolution,
+			SetupSceneID: in.SetupSceneID,
+		})
+		if aErr != nil {
+			return aErr
+		}
+		saved = e
+		return nil
+	})
+	return nil, saved, err
+}
+
+func (s *Server) handleAssignOutlineBeat(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in assignBeatIn,
+) (*mcp.CallToolResult, outline.Outline, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, outline.Outline{}, err
+	}
+	var out outline.Outline
+	err := s.withMutationLock(ctx, "outline", s.actor, func(proj *storage.Project) error {
+		o, aErr := outline.AssignSceneToBeat(proj, in.Framework, in.SceneID, in.BeatID)
+		if aErr != nil {
+			return aErr
+		}
+		out = o
+		return nil
+	})
+	return nil, out, err
+}
+
+func (s *Server) handleCreateSnapshot(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in snapIn,
+) (*mcp.CallToolResult, snapshot.Info, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, snapshot.Info{}, err
+	}
+	var info snapshot.Info
+	err := s.withMutationLock(ctx, "snapshot", s.actor, func(proj *storage.Project) error {
+		sn, sErr := snapshot.CreateSnapshot(proj, in.Kind)
+		if sErr != nil {
+			return sErr
+		}
+		info = sn
+		return nil
+	})
+	return nil, info, err
+}
+
+func (s *Server) handleAcquireLock(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in leaseIn,
+) (*mcp.CallToolResult, lock.Lease, error) {
+	lm := lock.NewManager(s.projectRoot)
+	ttl := defaultLeaseTTL
+	if in.TTLSec > 0 {
+		ttl = time.Duration(in.TTLSec) * time.Second
+	}
+	l, err := lm.AcquireLease(ctx, in.Resource, in.Owner, ttl)
+	return nil, l, err
+}
+
+func (s *Server) handleReleaseLock(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in releaseIn,
+) (*mcp.CallToolResult, releaseOut, error) {
+	lm := lock.NewManager(s.projectRoot)
+	if err := lm.ReleaseLease(ctx, in.Resource, in.Token); err != nil {
+		return nil, releaseOut{}, err
+	}
+	return nil, releaseOut{Released: true}, nil
+}
+
+func parseSceneSelection(spec string) (map[int]bool, error) {
+	selected := make(map[int]bool)
+	for part := range strings.SplitSeq(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if loS, hiS, ok := strings.Cut(part, "-"); ok {
+			lo, err1 := strconv.Atoi(strings.TrimSpace(loS))
+			hi, err2 := strconv.Atoi(strings.TrimSpace(hiS))
+			if err1 != nil || err2 != nil {
+				return nil, fmt.Errorf("invalid scene range %q", part)
+			}
+			if lo > hi {
+				lo, hi = hi, lo
+			}
+			for n := lo; n <= hi; n++ {
+				selected[n] = true
+			}
+			continue
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, fmt.Errorf("invalid scene number %q", part)
+		}
+		selected[n] = true
+	}
+	return selected, nil
+}
+
+func resolveScenesSpec(proj *storage.Project, spec string) ([]core.Scene, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil, errors.New("empty scenes selector")
+	}
+	// If single non-range/non-comma reference, resolve directly.
+	if !strings.ContainsAny(spec, ",-") {
+		_, sc, err := proj.ResolveScene(spec)
+		if err != nil {
+			return nil, err
+		}
+		return []core.Scene{sc}, nil
+	}
+	selected, err := parseSceneSelection(spec)
+	if err != nil {
+		return nil, err
+	}
+	chapters, err := proj.LoadAllChapters()
+	if err != nil {
+		return nil, err
+	}
+	var out []core.Scene
+	for _, ch := range chapters {
+		for _, sc := range ch.Scenes {
+			if selected[sc.GlobalNum] {
+				out = append(out, sc)
+			}
+		}
+	}
+	return out, nil
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}

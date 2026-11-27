@@ -1,0 +1,222 @@
+package commands
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/darkliquid/novel-mcp/pkg/bible"
+	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel-mcp/pkg/outline"
+)
+
+const linkArgsCount = 2
+
+var noteCmd = &cobra.Command{
+	Use:   "note",
+	Short: "Manage Story Bible notes (list, get, upsert, delete)",
+}
+
+var (
+	noteTypeFilter string
+	noteID         string
+	noteType       string
+	noteTitle      string
+	noteAliases    []string
+	noteBody       string
+	noteBodyFile   string
+)
+
+var noteListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List Story Bible notes",
+	RunE: func(_ *cobra.Command, _ []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		g, err := bible.LoadGraph(proj)
+		if err != nil {
+			return err
+		}
+		notes := bible.ListNotes(g, core.NoteType(noteTypeFilter))
+		if flagJSON {
+			return printJSON(notes)
+		}
+		for _, n := range notes {
+			fmt.Printf("- [%s] %s (`%s`)\n", n.Type, n.Title, n.ID)
+		}
+		return nil
+	},
+}
+
+var noteUpsertCmd = &cobra.Command{
+	Use:   "upsert",
+	Short: "Create or update a Story Bible note",
+	RunE: func(_ *cobra.Command, _ []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		g, err := bible.LoadGraph(proj)
+		if err != nil {
+			return err
+		}
+		body := noteBody
+		if noteBodyFile != "" {
+			raw, rErr := os.ReadFile(noteBodyFile)
+			if rErr != nil {
+				return rErr
+			}
+			body = string(raw)
+		}
+		saved, err := bible.UpsertNote(proj, g, core.Note{
+			ID:      noteID,
+			Type:    core.NoteType(noteType),
+			Title:   noteTitle,
+			Aliases: noteAliases,
+			Body:    body,
+		})
+		if err != nil {
+			return err
+		}
+		if flagJSON {
+			return printJSON(saved)
+		}
+		fmt.Printf("Saved %s note %q (%s)\n", saved.Type, saved.Title, saved.ID)
+		return nil
+	},
+}
+
+var linkCmd = &cobra.Command{
+	Use:   "link <from> <to>",
+	Short: "Link two Story Bible notes or scenes",
+	Args:  cobra.ExactArgs(linkArgsCount),
+	RunE: func(_ *cobra.Command, args []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		g, err := bible.LoadGraph(proj)
+		if err != nil {
+			return err
+		}
+		edge, err := bible.AddOrUpdateEdge(proj, g, core.Edge{
+			From:     args[0],
+			To:       args[1],
+			Category: core.EdgeCategory(linkCat),
+			Label:    linkLabel,
+		})
+		if err != nil {
+			return err
+		}
+		if flagJSON {
+			return printJSON(edge)
+		}
+		fmt.Printf("Linked %s -> %s (%s: %s)\n", edge.From, edge.To, edge.Category, edge.Label)
+		return nil
+	},
+}
+
+var (
+	linkCat   string
+	linkLabel string
+)
+
+var outlineCmd = &cobra.Command{
+	Use:   "outline",
+	Short: "Manage multi-framework outlines (templates, init, assign, audit)",
+}
+
+var outlineTemplatesCmd = &cobra.Command{
+	Use:   "templates",
+	Short: "List supported outline frameworks",
+	RunE: func(_ *cobra.Command, _ []string) error {
+		tpls := outline.Templates()
+		if flagJSON {
+			return printJSON(tpls)
+		}
+		for id, t := range tpls {
+			fmt.Printf("- %-15s %s (%d beats)\n", id, t.Name, len(t.Beats))
+		}
+		return nil
+	},
+}
+
+var outlineInitPremise string
+
+var outlineInitCmd = &cobra.Command{
+	Use:   "init <framework>",
+	Short: "Initialize an outline projection",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(_ *cobra.Command, args []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		out, err := outline.InitOutline(proj, args[0], outlineInitPremise)
+		if err != nil {
+			return err
+		}
+		if flagJSON {
+			return printJSON(out)
+		}
+		fmt.Printf("Initialized outline %q (%d beats)\n", out.Framework, len(out.Assignments))
+		return nil
+	},
+}
+
+var outlineAuditCmd = &cobra.Command{
+	Use:   "audit [framework]",
+	Short: "Audit scene word proportions against an outline framework",
+	Args:  cobra.MaximumNArgs(1),
+	RunE: func(_ *cobra.Command, args []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		fw := ""
+		if len(args) > 0 {
+			fw = args[0]
+		}
+		rep, err := outline.Audit(proj, fw)
+		if err != nil {
+			return err
+		}
+		if flagJSON {
+			return printJSON(rep)
+		}
+		fmt.Printf(
+			"# Outline Audit (%s) — %d total words (%d unplaced scenes)\n",
+			rep.Framework,
+			rep.TotalWords,
+			rep.UnplacedCount,
+		)
+		for _, b := range rep.Beats {
+			fmt.Printf("- %-28s %2d scenes | %5d words (%5.1f%%, target %.0f-%.0f%%)\n",
+				b.Name, b.SceneCount, b.Words, b.ActualSharePct, b.TargetStartPct, b.TargetEndPct)
+		}
+		return nil
+	},
+}
+
+func init() {
+	noteListCmd.Flags().StringVar(&noteTypeFilter, "type", "", "Filter by archetype")
+	noteUpsertCmd.Flags().StringVar(&noteID, "id", "", "Note ID")
+	noteUpsertCmd.Flags().StringVar(&noteType, "type", "idea", "Note archetype")
+	noteUpsertCmd.Flags().StringVar(&noteTitle, "title", "", "Note title")
+	noteUpsertCmd.Flags().StringSliceVar(&noteAliases, "alias", nil, "Alias (repeatable)")
+	noteUpsertCmd.Flags().StringVar(&noteBody, "body", "", "Note body text")
+	noteUpsertCmd.Flags().StringVar(&noteBodyFile, "body-file", "", "Read note body from file")
+	_ = noteUpsertCmd.MarkFlagRequired("title")
+	noteCmd.AddCommand(noteListCmd, noteUpsertCmd)
+
+	linkCmd.Flags().StringVar(&linkCat, "category", "relationship", "Edge category")
+	linkCmd.Flags().StringVar(&linkLabel, "label", "", "Edge label")
+
+	outlineInitCmd.Flags().StringVar(&outlineInitPremise, "premise", "", "One-sentence premise")
+	outlineCmd.AddCommand(outlineTemplatesCmd, outlineInitCmd, outlineAuditCmd)
+
+	rootCmd.AddCommand(noteCmd, linkCmd, outlineCmd)
+}

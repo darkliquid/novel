@@ -1,0 +1,17 @@
+extends: existence
+message: "Redundant phrasing '%s' — tighten by trimming the duplicate modifier."
+level: warning
+ignorecase: true
+tokens:
+  - 'nodded\s+(?:his|her|their)\s+head'
+  - 'shrugged\s+(?:his|her|their)\s+shoulders'
+  - 'whispered\s+quietly'
+  - 'shouted\s+loudly'
+  - 'free\s+gift'
+  - 'past\s+history'
+  - 'revert\s+back'
+  - 'close\s+proximity'
+  - 'end\s+result'
+  - 'added\s+bonus'
+  - 'completely\s+finished'
+  - 'suddenly\s+exploded'

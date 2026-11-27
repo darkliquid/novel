@@ -1,0 +1,16 @@
+extends: existence
+message: "Overused AI body-language tell '%s' — replace with fresh, character-specific blocking."
+level: suggestion
+ignorecase: true
+tokens:
+  - 'jaw\s+clenched'
+  - 'knuckles\s+turned\s+white'
+  - 'breath\s+hitched'
+  - 'eyes\s+narrowed'
+  - 'gaze\s+softened'
+  - 'let\s+out\s+a\s+breath'
+  - 'swallowed\s+hard'
+  - 'chest\s+tightened'
+  - 'pulse\s+quickened'
+  - 'lips\s+curved\s+into\s+a'
+  - 'brows\s+furrowed'

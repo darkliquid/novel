@@ -1,0 +1,6 @@
+extends: existence
+message: "Adverbial dialogue tag '%s' — let the line or a concrete action beat carry the tone."
+level: warning
+ignorecase: true
+tokens:
+  - '(?:said|asked|replied|answered|whispered|murmured|muttered|shouted|yelled|snapped|sighed|groaned|hissed|called)\s+[a-z]{3,}ly'

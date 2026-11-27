@@ -1,0 +1,22 @@
+extends: existence
+message: "Filter word '%s' may create psychic distance; consider showing the sensation directly."
+level: suggestion
+ignorecase: true
+tokens:
+  - saw
+  - heard
+  - felt
+  - noticed
+  - realized
+  - realised
+  - wondered
+  - watched
+  - seemed
+  - appeared
+  - began to
+  - started to
+  - could see
+  - could hear
+  - could feel
+  - knew that
+  - thought that

@@ -1,0 +1,62 @@
+# `novel-mcp` Architecture (`novel` CLI & MCP Server)
+
+`novel` is a fast, library-first, pure-Go (`CGO_ENABLED=0`) CLI toolkit and Model Context Protocol (MCP) server for planning, outlining, drafting, analysing, linting, visualizing, and editing novels.
+
+## Design Goals
+
+1. **Zero-CGO Cross-Platform Binary:** Single static Go binary (`CGO_ENABLED=0`) using `ncruces/go-sqlite3` (WASM via `wazero`) for embedded SQLite + FTS5 without native C toolchains.
+2. **NEO-Compatible Filesystem Source of Truth:** Projects default to NEO Editor's `book.json` + `chapters/ch-*.html` + `snapshots/` + `darlings.json` + `stickies.json`, while adding sharded, cloud-sync-friendly directories (`notes/`, `links/`, `scenes/`, `outlines/`, `comments/`, `assets/`) so concurrent agents never race on a monolithic manifest.
+3. **Multi-Agent + Human Concurrency Safety:**
+   - Sharded files per entity/chapter with atomic write-temp-fsync-rename.
+   - Cross-process `flock` locks + resource lease tokens in `.novel/locks/`.
+   - External lock detection (`verrous/` for MondoWrite).
+   - Optimistic `expected_hash` (xxhash64) checks with automatic **paragraph-level 3-way merge** on disjoint concurrent edits and structured conflict rejection on overlapping edits.
+   - Automatic pre-edit scene snapshots (`.novel/versions/`) and NEO-compatible `darlings.json` capture.
+   - 3-mode Write Policy gate (`ask`, `comment-only`, `autonomous`) enforced inside the MCP server and logged to `.novel/journal.jsonl`.
+4. **Non-Canonical Entity Linking:**
+   - Supports explicit links (`[[id|alias]]`, `[alias](@type:id)`, `<span data-entity="type:id">alias</span>`) **and** zero-markup prose matching via an Aho-Corasick alias gazetteer + POV/scene-cast disambiguator.
+5. **Fast Hybrid Search & RAG:**
+   - Incremental content-hashed indexing into `.novel/index.db` (SQLite FTS5 BM25 + 384-dim L2-normalized vector embeddings + 1-hop Story Bible graph expansion merged via Reciprocal Rank Fusion).
+   - Out-of-the-box pure-Go `BuiltinEmbedder` (384-dim subword + stemmed n-gram random projection) plus first-class `HTTPEmbedder` (Ollama `/api/embed` and OpenAI-compatible `/v1/embeddings`).
+6. **Multi-Framework Outlines:**
+   - Separates physical manuscript spine (`book.json`) from structural outline projections (`outlines/*.json`): `flat`, `three-act`, `save-the-cat`, `story-circle`, `snowflake`, `seven-point`, `heros-journey`, `five-act`, `six-stages`, `kishotenketsu`, `romance`, `mystery`.
+7. **Deterministic Prose Telemetry & Vale Linting:**
+   - Native Go readability (Flesch, FK Grade, Gunning Fog, SMOG, Coleman-Liau, ARI, Dale-Chall), stylometrics (burstiness, MATTR-100, dialogue ratio, POV pronouns, pacing quartiles, polarity streaks), AI-tell & UK/US drift rules, plus embedded `NovelCraft` & `AITells` Vale styles with offset-preserving link/dialogue masking.
+8. **Hierarchical Editorial Comments & Visualisation:**
+   - Comments/todos anchored at `book`, `act`, `chapter`, `scene`, `paragraph`, `sentence`, `span`, or `note` granularity with fuzzy prefix/quote/suffix + SimHash re-anchoring across edits.
+   - Filterable Graphviz `DOT` & Mermaid generators, Setup→Payoff graphs, and character presence matrices.
+
+## On-Disk Project Layout
+
+```text
+my-novel/
+├── book.json                  # NEO-compatible manifest + novel metadata/policy/embed config
+├── chapters/
+│   └── ch-<id>.html           # NEO HTML (<p>, <p class="scene-break">***</p>, <span data-entity="...">)
+├── scenes/
+│   └── <chapter-id>.json      # Per-scene dramaturgy sheets (POV, goal, conflict, turn, change, polarity)
+├── notes/
+│   ├── character/<id>.md      # YAML frontmatter (id, aliases, archetype fields, assets) + Markdown
+│   ├── location/<id>.md
+│   ├── faction/<id>.md
+│   ├── object/<id>.md
+│   ├── event/<id>.md
+│   ├── rule/<id>.md
+│   ├── secret/<id>.md
+│   ├── plot/<id>.md
+│   ├── theme/<id>.md
+│   ├── idea/<id>.md
+│   └── question/<id>.md
+├── links/
+│   └── edges.jsonl            # Typed graph edges (relationship, setup_payoff, causal, etc.)
+├── outlines/
+│   └── <framework>.json       # Switchable outline projections & causal connectors
+├── comments/
+│   └── comments.jsonl         # Multi-scope todos, margin comments, beta-reader feedback
+├── assets/
+│   └── <id>.<ext> + <id>.json # Linked media & prompt/reference metadata
+├── snapshots/                 # NEO-compatible snapshots (<ts>-<kind>-<ch>-<words>-<id>/)
+├── darlings.json              # NEO-compatible cut passages
+├── stickies.json              # NEO-compatible chapter sticky notes
+└── .novel/                    # Local rebuildable state (index.db, locks/, versions/, journal.jsonl, vale/)
+```

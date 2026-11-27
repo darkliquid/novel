@@ -1,0 +1,59 @@
+[env]
+CGO_ENABLED = "0"
+TMPDIR = "{{config_root}}/.tmp"
+
+[tools]
+go = "1.27.4"
+golangci-lint = "2.15.0"
+vale = "3.24.0"
+
+[tasks.build]
+description = "Build the static pure-Go novel binary"
+run = "mkdir -p .tmp && go build -trimpath -o novel ./cmd/novel"
+sources = ["**/*.go", "pkg/lint/assets/**/*"]
+outputs = ["novel"]
+
+[tasks.test]
+description = "Run unit and integration tests"
+run = "mkdir -p .tmp && go test -v -count=1 ./..."
+sources = ["**/*.go", "pkg/lint/assets/**/*"]
+
+[tasks.fuzz]
+description = "Run fuzz smoke tests on parsers, linker, and comment re-anchoring"
+run = """
+mkdir -p .tmp
+go test -fuzz=FuzzHTMLCodec -fuzztime=2s ./pkg/storage
+go test -fuzz=FuzzFrontmatter -fuzztime=2s ./pkg/storage
+go test -fuzz=FuzzLinker -fuzztime=2s ./pkg/linker
+go test -fuzz=FuzzCommentReanchor -fuzztime=2s ./pkg/comments
+"""
+
+[tasks.lint]
+description = "Lint the Go codebase with golangci-lint"
+run = "mkdir -p .tmp && golangci-lint run --timeout=5m ./..."
+sources = ["**/*.go", ".golangci.yml"]
+
+[tasks.fmt]
+description = "Format all Go sources"
+run = "mkdir -p .tmp && golangci-lint fmt ./..."
+sources = ["**/*.go", ".golangci.yml"]
+
+[tasks.fixup]
+description = "Apply go fix and golangci-lint auto-fixes"
+run = """
+mkdir -p .tmp
+go fix ./...
+golangci-lint run --fix ./... || true
+"""
+
+[tasks.check]
+description = "Run lint and unit tests"
+depends = ["lint", "test"]
+
+[tasks.ci]
+description = "Run full local CI pipeline"
+depends = ["fmt", "lint", "test", "fuzz", "build"]
+
+[tasks.clean]
+description = "Clean build artifacts and temporary directories"
+run = "rm -rf novel dist .tmp coverage.out test-results"

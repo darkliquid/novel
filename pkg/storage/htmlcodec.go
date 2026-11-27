@@ -1,0 +1,453 @@
+package storage
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	stdhtml "html"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/yuin/goldmark"
+	gmhtml "github.com/yuin/goldmark/renderer/html"
+	xhtml "golang.org/x/net/html"
+
+	"github.com/darkliquid/novel-mcp/pkg/core"
+)
+
+const sceneBreakHTML = `<p class="scene-break">***</p>`
+
+var (
+	wikiAliasRe  = regexp.MustCompile(`\[\[([^\]|\n]+)\|([^\]\n]+)\]\]`)
+	wikiSimpleRe = regexp.MustCompile(`\[\[([^\]\n]+)\]\]`)
+	atLinkRe     = regexp.MustCompile(`\[([^\]\n]+)\]\(@([a-zA-Z0-9_:-]+)\)`)
+	sceneBreakRe = regexp.MustCompile(`(?m)^\s*(\*\s*\*\s*\*|---\s*$|___\s*$)\s*$`)
+)
+
+// ParseChapterContent parses chapter prose (NEO HTML or Markdown) into logical
+// scenes and paragraphs.
+func ParseChapterContent(chapterID string, chapterNum int, raw string, format core.ProseFormat) ([]core.Scene, error) {
+	if format == core.ProseFormatMarkdown {
+		htmlStr, err := MarkdownToNEOHTML(raw)
+		if err != nil {
+			return nil, err
+		}
+		return ParseNEOHTML(chapterID, chapterNum, htmlStr)
+	}
+	return ParseNEOHTML(chapterID, chapterNum, raw)
+}
+
+// ParseNEOHTML parses a NEO Editor HTML chapter file into scenes split by
+// <p class="scene-break">***</p>.
+func ParseNEOHTML(chapterID string, chapterNum int, rawHTML string) ([]core.Scene, error) {
+	trimmed := strings.TrimSpace(rawHTML)
+	if trimmed == "" {
+		return []core.Scene{{
+			ID:          fmt.Sprintf("%s#s1", chapterID),
+			ChapterID:   chapterID,
+			ChapterNum:  chapterNum,
+			SceneInChap: 1,
+		}}, nil
+	}
+
+	wrapped := "<div>" + rawHTML + "</div>"
+	root, err := xhtml.Parse(strings.NewReader(wrapped))
+	if err != nil {
+		return nil, fmt.Errorf("storage: parse neo html: %w", err)
+	}
+
+	container := findDivContainer(root)
+	if container == nil {
+		return nil, errors.New("storage: neo html missing container")
+	}
+
+	var scenes []core.Scene
+	current := newScene(chapterID, chapterNum, 1)
+
+	for child := container.FirstChild; child != nil; child = child.NextSibling {
+		isBreak, p, ok, err := parseChildNode(child, len(current.Paragraphs))
+		if err != nil {
+			return nil, err
+		}
+		if isBreak {
+			if len(current.Paragraphs) > 0 || len(scenes) == 0 {
+				finalizeScene(&current)
+				scenes = append(scenes, current)
+				current = newScene(chapterID, chapterNum, len(scenes)+1)
+			}
+			continue
+		}
+		if ok {
+			current.Paragraphs = append(current.Paragraphs, p)
+		}
+	}
+
+	if len(current.Paragraphs) > 0 || len(scenes) == 0 {
+		finalizeScene(&current)
+		scenes = append(scenes, current)
+	}
+
+	return scenes, nil
+}
+
+func parseChildNode(child *xhtml.Node, idx int) (bool, core.Paragraph, bool, error) {
+	if child.Type == xhtml.TextNode {
+		text := strings.TrimSpace(child.Data)
+		if text == "" {
+			return false, core.Paragraph{}, false, nil
+		}
+		if isSceneBreakText(text) {
+			return true, core.Paragraph{}, false, nil
+		}
+		return false, buildParagraph(idx, "<p>"+stdhtml.EscapeString(text)+"</p>", text, nil), true, nil
+	}
+	if child.Type != xhtml.ElementNode {
+		return false, core.Paragraph{}, false, nil
+	}
+	if isSceneBreakNode(child) {
+		return true, core.Paragraph{}, false, nil
+	}
+	plain, refs := extractPlainAndRefs(child)
+	plain = strings.TrimSpace(plain)
+	if plain == "" {
+		return false, core.Paragraph{}, false, nil
+	}
+	var buf bytes.Buffer
+	if err := xhtml.Render(&buf, child); err != nil {
+		return false, core.Paragraph{}, false, fmt.Errorf("storage: render paragraph: %w", err)
+	}
+	return false, buildParagraph(idx, buf.String(), plain, refs), true, nil
+}
+
+// RenderNEOHTML serializes scenes back into NEO-compatible chapter HTML.
+func RenderNEOHTML(scenes []core.Scene) string {
+	if len(scenes) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	for i, sc := range scenes {
+		if i > 0 {
+			sb.WriteString(sceneBreakHTML)
+		}
+		switch {
+		case len(sc.Paragraphs) > 0:
+			for _, p := range sc.Paragraphs {
+				if strings.TrimSpace(p.HTML) != "" {
+					sb.WriteString(p.HTML)
+				} else if strings.TrimSpace(p.PlainText) != "" {
+					sb.WriteString("<p>")
+					sb.WriteString(stdhtml.EscapeString(p.PlainText))
+					sb.WriteString("</p>")
+				}
+			}
+		case strings.TrimSpace(sc.HTML) != "":
+			sb.WriteString(sc.HTML)
+		case strings.TrimSpace(sc.PlainText) != "":
+			for _, block := range splitBlocks(sc.PlainText) {
+				sb.WriteString("<p>")
+				sb.WriteString(stdhtml.EscapeString(block))
+				sb.WriteString("</p>")
+			}
+		}
+	}
+	return sb.String()
+}
+
+// MarkdownToNEOHTML converts Markdown prose (including *** scene breaks and
+// [[id|alias]] / [alias](@type:id) inline entity links) to NEO-compatible HTML.
+func MarkdownToNEOHTML(md string) (string, error) {
+	trimmed := strings.TrimSpace(md)
+	if trimmed == "" {
+		return "", nil
+	}
+
+	sections := sceneBreakRe.Split(trimmed, -1)
+	var out strings.Builder
+	gm := goldmark.New(goldmark.WithRendererOptions(gmhtml.WithUnsafe()))
+
+	nonEmptyCount := 0
+	for _, sec := range sections {
+		sec = strings.TrimSpace(sec)
+		if sec == "" {
+			continue
+		}
+		if nonEmptyCount > 0 {
+			out.WriteString(sceneBreakHTML)
+		}
+		nonEmptyCount++
+
+		converted := convertInlineMarkdownLinksToHTML(sec)
+		var buf bytes.Buffer
+		if err := gm.Convert([]byte(converted), &buf); err != nil {
+			return "", fmt.Errorf("storage: markdown to html: %w", err)
+		}
+		htmlChunk := strings.TrimSpace(buf.String())
+		// Remove newlines between tags to match NEO's compact HTML paragraphs.
+		htmlChunk = strings.ReplaceAll(htmlChunk, "</p>\n<p>", "</p><p>")
+		out.WriteString(htmlChunk)
+	}
+	return out.String(), nil
+}
+
+// NEOHTMLToMarkdown converts NEO HTML chapters into clean Markdown with ***
+// scene breaks and [[entity|alias]] inline links.
+func NEOHTMLToMarkdown(rawHTML string) (string, error) {
+	scenes, err := ParseNEOHTML("tmp", 1, rawHTML)
+	if err != nil {
+		return "", err
+	}
+	var secOut []string
+	for _, sc := range scenes {
+		var paras []string
+		for _, p := range sc.Paragraphs {
+			mdPara := htmlParaToMarkdown(p.HTML)
+			if strings.TrimSpace(mdPara) != "" {
+				paras = append(paras, mdPara)
+			}
+		}
+		secOut = append(secOut, strings.Join(paras, "\n\n"))
+	}
+	return strings.Join(secOut, "\n\n***\n\n"), nil
+}
+
+// CountWords counts lexical words in plain text.
+func CountWords(plain string) int {
+	count := 0
+	inWord := false
+	for _, r := range plain {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\'' || r == '’' {
+			if !inWord {
+				count++
+				inWord = true
+			}
+		} else {
+			inWord = false
+		}
+	}
+	return count
+}
+
+func convertInlineMarkdownLinksToHTML(s string) string {
+	s = wikiAliasRe.ReplaceAllStringFunc(s, func(m string) string {
+		parts := wikiAliasRe.FindStringSubmatch(m)
+		return fmt.Sprintf(
+			`<span data-entity="%s">%s</span>`,
+			stdhtml.EscapeString(strings.TrimSpace(parts[1])),
+			stdhtml.EscapeString(parts[2]),
+		)
+	})
+	s = wikiSimpleRe.ReplaceAllStringFunc(s, func(m string) string {
+		parts := wikiSimpleRe.FindStringSubmatch(m)
+		target := strings.TrimSpace(parts[1])
+		return fmt.Sprintf(
+			`<span data-entity="%s">%s</span>`,
+			stdhtml.EscapeString(target),
+			stdhtml.EscapeString(target),
+		)
+	})
+	s = atLinkRe.ReplaceAllStringFunc(s, func(m string) string {
+		parts := atLinkRe.FindStringSubmatch(m)
+		return fmt.Sprintf(
+			`<span data-entity="%s">%s</span>`,
+			stdhtml.EscapeString(strings.TrimSpace(parts[2])),
+			stdhtml.EscapeString(parts[1]),
+		)
+	})
+	return s
+}
+
+func htmlParaToMarkdown(pHTML string) string {
+	wrapped := "<div>" + pHTML + "</div>"
+	root, err := xhtml.Parse(strings.NewReader(wrapped))
+	if err != nil {
+		return pHTML
+	}
+	var sb strings.Builder
+	walkHTMLToMarkdown(root, &sb)
+	return strings.TrimSpace(sb.String())
+}
+
+func walkHTMLToMarkdown(n *xhtml.Node, sb *strings.Builder) {
+	if n.Type == xhtml.TextNode {
+		sb.WriteString(n.Data)
+		return
+	}
+	if n.Type != xhtml.ElementNode {
+		walkChildrenMarkdown(n, sb)
+		return
+	}
+	switch n.Data {
+	case "i", "em":
+		sb.WriteString("*")
+		walkChildrenMarkdown(n, sb)
+		sb.WriteString("*")
+	case "b", "strong":
+		sb.WriteString("**")
+		walkChildrenMarkdown(n, sb)
+		sb.WriteString("**")
+	case "span":
+		if ent := attrVal(n, "data-entity"); ent != "" {
+			var inner strings.Builder
+			collectText(n, &inner)
+			writeEntityLinkMarkdown(sb, ent, inner.String())
+			return
+		}
+		walkChildrenMarkdown(n, sb)
+	case "br":
+		sb.WriteString("  \n")
+	default:
+		walkChildrenMarkdown(n, sb)
+	}
+}
+
+func walkChildrenMarkdown(n *xhtml.Node, sb *strings.Builder) {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		walkHTMLToMarkdown(c, sb)
+	}
+}
+
+func writeEntityLinkMarkdown(sb *strings.Builder, ent, surface string) {
+	sb.WriteString("[[")
+	sb.WriteString(ent)
+	if surface != ent {
+		sb.WriteString("|")
+		sb.WriteString(surface)
+	}
+	sb.WriteString("]]")
+}
+
+func newScene(chapterID string, chapterNum, sceneInChap int) core.Scene {
+	return core.Scene{
+		ID:          fmt.Sprintf("%s#s%d", chapterID, sceneInChap),
+		ChapterID:   chapterID,
+		ChapterNum:  chapterNum,
+		SceneInChap: sceneInChap,
+	}
+}
+
+func finalizeScene(sc *core.Scene) {
+	var htmlBuf, plainBuf strings.Builder
+	totalWords := 0
+	for i, p := range sc.Paragraphs {
+		if i > 0 {
+			plainBuf.WriteString("\n\n")
+		}
+		htmlBuf.WriteString(p.HTML)
+		plainBuf.WriteString(p.PlainText)
+		totalWords += CountWords(p.PlainText)
+	}
+	sc.HTML = htmlBuf.String()
+	sc.PlainText = plainBuf.String()
+	sc.WordCount = totalWords
+}
+
+func buildParagraph(idx int, pHTML, plain string, refs []core.InlineEntityRef) core.Paragraph {
+	return core.Paragraph{
+		Index:      idx,
+		HTML:       pHTML,
+		PlainText:  plain,
+		EntityRefs: refs,
+	}
+}
+
+func findDivContainer(n *xhtml.Node) *xhtml.Node {
+	if n.Type == xhtml.ElementNode && n.Data == "div" {
+		return n
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if found := findDivContainer(c); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func isSceneBreakNode(n *xhtml.Node) bool {
+	if n.Data == "hr" {
+		return true
+	}
+	if n.Data == "p" {
+		cls := attrVal(n, "class")
+		if strings.Contains(cls, "scene-break") {
+			return true
+		}
+		var sb strings.Builder
+		collectText(n, &sb)
+		return isSceneBreakText(strings.TrimSpace(sb.String()))
+	}
+	return false
+}
+
+func isSceneBreakText(t string) bool {
+	return t == "***" || t == "* * *" || t == "---" || t == "###"
+}
+
+func attrVal(n *xhtml.Node, key string) string {
+	for _, a := range n.Attr {
+		if a.Key == key {
+			return a.Val
+		}
+	}
+	return ""
+}
+
+func collectText(n *xhtml.Node, sb *strings.Builder) {
+	if n.Type == xhtml.TextNode {
+		sb.WriteString(n.Data)
+		return
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		collectText(c, sb)
+	}
+}
+
+func extractPlainAndRefs(n *xhtml.Node) (string, []core.InlineEntityRef) {
+	var sb strings.Builder
+	var refs []core.InlineEntityRef
+	var walk func(*xhtml.Node)
+	walk = func(cur *xhtml.Node) {
+		if cur.Type == xhtml.TextNode {
+			sb.WriteString(cur.Data)
+			return
+		}
+		if cur.Type == xhtml.ElementNode {
+			if cur.Data == "br" {
+				sb.WriteString("\n")
+				return
+			}
+			ent := attrVal(cur, "data-entity")
+			if ent != "" {
+				start := sb.Len()
+				for c := cur.FirstChild; c != nil; c = c.NextSibling {
+					walk(c)
+				}
+				end := sb.Len()
+				refs = append(refs, core.InlineEntityRef{
+					EntityID: ent,
+					Surface:  sb.String()[start:end],
+					Start:    start,
+					End:      end,
+				})
+				return
+			}
+		}
+		for c := cur.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	return sb.String(), refs
+}
+
+func splitBlocks(plain string) []string {
+	raw := strings.Split(strings.ReplaceAll(plain, "\r\n", "\n"), "\n\n")
+	out := make([]string, 0, len(raw))
+	for _, b := range raw {
+		b = strings.TrimSpace(b)
+		if b != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}

@@ -1,0 +1,15 @@
+extends: existence
+message: "Filler/hedge word '%s' — check if cutting it tightens the sentence."
+level: suggestion
+ignorecase: true
+tokens:
+  - just
+  - actually
+  - basically
+  - suddenly
+  - perhaps
+  - almost
+  - slightly
+  - somehow
+  - momentarily
+  - eventually

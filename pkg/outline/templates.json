@@ -1,0 +1,174 @@
+[
+  {
+    "id": "flat",
+    "name": "Flat Chapters & Scenes",
+    "description": "Simple chapter and scene list with no forced act/beat scaffolding.",
+    "beats": [
+      {
+        "id": "manuscript",
+        "name": "Manuscript",
+        "description": "Linear chapter/scene sequence.",
+        "targetStartPct": 0,
+        "targetEndPct": 100
+      }
+    ]
+  },
+  {
+    "id": "three-act",
+    "name": "Three-Act Structure",
+    "description": "Classic 25% / 50% / 25% dramatic arc.",
+    "beats": [
+      { "id": "act1-setup", "name": "Act I: Setup", "description": "Ordinary world and flaw in motion.", "targetStartPct": 0, "targetEndPct": 12 },
+      { "id": "inciting-incident", "name": "Inciting Incident", "description": "Disruption that breaks status quo.", "targetStartPct": 10, "targetEndPct": 15 },
+      { "id": "plot-point-1", "name": "Plot Point 1", "description": "Point of no return into Act II.", "targetStartPct": 20, "targetEndPct": 25 },
+      { "id": "act2a-reaction", "name": "Act IIA: Reaction", "description": "Protagonist pursues flawed strategy.", "targetStartPct": 25, "targetEndPct": 50 },
+      { "id": "midpoint", "name": "Midpoint", "description": "Reversal/revelation shifting reactive to proactive.", "targetStartPct": 48, "targetEndPct": 55 },
+      { "id": "act2b-action", "name": "Act IIB: Escalation", "description": "Proactive push and mounting cost.", "targetStartPct": 55, "targetEndPct": 75 },
+      { "id": "all-is-lost", "name": "All Is Lost / Plot Point 2", "description": "Collapse of old plan.", "targetStartPct": 72, "targetEndPct": 78 },
+      { "id": "act3-climax", "name": "Act III: Climax & Resolution", "description": "Final confrontation and new equilibrium.", "targetStartPct": 78, "targetEndPct": 100 }
+    ]
+  },
+  {
+    "id": "save-the-cat",
+    "name": "Save the Cat!",
+    "description": "Blake Snyder 15-beat commercial structure.",
+    "beats": [
+      { "id": "opening-image", "name": "Opening Image", "description": "Visual snapshot of the starting world.", "targetStartPct": 0, "targetEndPct": 2 },
+      { "id": "theme-stated", "name": "Theme Stated", "description": "Thematic truth hinted early.", "targetStartPct": 3, "targetEndPct": 6 },
+      { "id": "set-up", "name": "Set-Up", "description": "Stasis, flaw, and supporting cast.", "targetStartPct": 1, "targetEndPct": 10 },
+      { "id": "catalyst", "name": "Catalyst", "description": "Life-changing disruption.", "targetStartPct": 10, "targetEndPct": 12 },
+      { "id": "debate", "name": "Debate", "description": "Hesitation before crossing threshold.", "targetStartPct": 12, "targetEndPct": 22 },
+      { "id": "break-into-two", "name": "Break into Two", "description": "Entering the upside-down Act II world.", "targetStartPct": 22, "targetEndPct": 25 },
+      { "id": "b-story", "name": "B Story", "description": "Relationship carrying the theme.", "targetStartPct": 25, "targetEndPct": 30 },
+      { "id": "fun-and-games", "name": "Fun and Games", "description": "Promise of the premise.", "targetStartPct": 30, "targetEndPct": 50 },
+      { "id": "midpoint", "name": "Midpoint", "description": "False victory or false defeat + stakes raise.", "targetStartPct": 48, "targetEndPct": 52 },
+      { "id": "bad-guys-close-in", "name": "Bad Guys Close In", "description": "External and internal pressure mounts.", "targetStartPct": 52, "targetEndPct": 73 },
+      { "id": "all-is-lost", "name": "All Is Lost", "description": "Whiff of death.", "targetStartPct": 73, "targetEndPct": 76 },
+      { "id": "dark-night", "name": "Dark Night of the Soul", "description": "Moral reckoning.", "targetStartPct": 76, "targetEndPct": 80 },
+      { "id": "break-into-three", "name": "Break into Three", "description": "Synthesis of A and B stories.", "targetStartPct": 80, "targetEndPct": 82 },
+      { "id": "finale", "name": "Finale", "description": "Climax and transformation.", "targetStartPct": 82, "targetEndPct": 98 },
+      { "id": "final-image", "name": "Final Image", "description": "Mirror to Opening Image proving change.", "targetStartPct": 98, "targetEndPct": 100 }
+    ]
+  },
+  {
+    "id": "story-circle",
+    "name": "Dan Harmon's Story Circle",
+    "description": "8-step character transformation cycle.",
+    "beats": [
+      { "id": "you", "name": "1. You", "description": "Character in zone of comfort.", "targetStartPct": 0, "targetEndPct": 12 },
+      { "id": "need", "name": "2. Need", "description": "But they want something.", "targetStartPct": 12, "targetEndPct": 25 },
+      { "id": "go", "name": "3. Go", "description": "Enter an unfamiliar situation.", "targetStartPct": 25, "targetEndPct": 37 },
+      { "id": "search", "name": "4. Search", "description": "Adapt to it.", "targetStartPct": 37, "targetEndPct": 50 },
+      { "id": "find", "name": "5. Find", "description": "Get what they wanted.", "targetStartPct": 50, "targetEndPct": 62 },
+      { "id": "take", "name": "6. Take", "description": "Pay a heavy price for it.", "targetStartPct": 62, "targetEndPct": 75 },
+      { "id": "return", "name": "7. Return", "description": "Return to familiar situation.", "targetStartPct": 75, "targetEndPct": 88 },
+      { "id": "change", "name": "8. Change", "description": "Having changed.", "targetStartPct": 88, "targetEndPct": 100 }
+    ]
+  },
+  {
+    "id": "snowflake",
+    "name": "Snowflake Method",
+    "description": "Fractal expansion from 1-sentence premise to scene list.",
+    "beats": [
+      { "id": "one-sentence", "name": "Step 1: One-Sentence Summary", "description": "Core hook under 15 words.", "targetStartPct": 0, "targetEndPct": 5 },
+      { "id": "one-paragraph", "name": "Step 2: One-Paragraph Synopsis", "description": "Setup, 3 disasters, ending.", "targetStartPct": 5, "targetEndPct": 25 },
+      { "id": "disaster-1", "name": "Disaster 1 (Act I Turn)", "description": "Forces protagonist into main conflict.", "targetStartPct": 25, "targetEndPct": 50 },
+      { "id": "disaster-2", "name": "Disaster 2 (Midpoint)", "description": "Shifts protagonist to confrontation.", "targetStartPct": 50, "targetEndPct": 75 },
+      { "id": "disaster-3", "name": "Disaster 3 (Act II Crisis)", "description": "Triggers the final resolution.", "targetStartPct": 75, "targetEndPct": 100 }
+    ]
+  },
+  {
+    "id": "seven-point",
+    "name": "Seven-Point Story Structure",
+    "description": "Plot-driven thriller/mystery/SFF backbone.",
+    "beats": [
+      { "id": "hook", "name": "Hook", "description": "Opposite state of the Resolution.", "targetStartPct": 0, "targetEndPct": 10 },
+      { "id": "plot-turn-1", "name": "Plot Turn 1", "description": "Inciting disruption entering new world.", "targetStartPct": 10, "targetEndPct": 25 },
+      { "id": "pinch-1", "name": "Pinch 1", "description": "Antagonist applies direct pressure.", "targetStartPct": 25, "targetEndPct": 45 },
+      { "id": "midpoint", "name": "Midpoint", "description": "Shift from reaction to action.", "targetStartPct": 45, "targetEndPct": 55 },
+      { "id": "pinch-2", "name": "Pinch 2", "description": "Everything goes wrong.", "targetStartPct": 55, "targetEndPct": 75 },
+      { "id": "plot-turn-2", "name": "Plot Turn 2", "description": "Final piece needed for climax.", "targetStartPct": 75, "targetEndPct": 88 },
+      { "id": "resolution", "name": "Resolution", "description": "Climax and new state.", "targetStartPct": 88, "targetEndPct": 100 }
+    ]
+  },
+  {
+    "id": "heros-journey",
+    "name": "Hero's Journey",
+    "description": "12-stage mythic transformation cycle.",
+    "beats": [
+      { "id": "ordinary-world", "name": "Ordinary World", "description": "", "targetStartPct": 0, "targetEndPct": 8 },
+      { "id": "call-to-adventure", "name": "Call to Adventure", "description": "", "targetStartPct": 8, "targetEndPct": 14 },
+      { "id": "refusal", "name": "Refusal of the Call", "description": "", "targetStartPct": 14, "targetEndPct": 18 },
+      { "id": "mentor", "name": "Meeting the Mentor", "description": "", "targetStartPct": 18, "targetEndPct": 22 },
+      { "id": "crossing-threshold", "name": "Crossing the Threshold", "description": "", "targetStartPct": 22, "targetEndPct": 28 },
+      { "id": "tests-allies-enemies", "name": "Tests, Allies, Enemies", "description": "", "targetStartPct": 28, "targetEndPct": 48 },
+      { "id": "inmost-cave", "name": "Approach to the Inmost Cave", "description": "", "targetStartPct": 48, "targetEndPct": 55 },
+      { "id": "ordeal", "name": "Ordeal", "description": "", "targetStartPct": 55, "targetEndPct": 65 },
+      { "id": "reward", "name": "Reward", "description": "", "targetStartPct": 65, "targetEndPct": 75 },
+      { "id": "road-back", "name": "The Road Back", "description": "", "targetStartPct": 75, "targetEndPct": 85 },
+      { "id": "resurrection", "name": "Resurrection", "description": "", "targetStartPct": 85, "targetEndPct": 95 },
+      { "id": "return-elixir", "name": "Return with the Elixir", "description": "", "targetStartPct": 95, "targetEndPct": 100 }
+    ]
+  },
+  {
+    "id": "five-act",
+    "name": "Five-Act Freytag Pyramid",
+    "description": "Classical five-act dramatic structure.",
+    "beats": [
+      { "id": "exposition", "name": "Exposition", "description": "", "targetStartPct": 0, "targetEndPct": 20 },
+      { "id": "rising-action", "name": "Rising Action", "description": "", "targetStartPct": 20, "targetEndPct": 45 },
+      { "id": "climax", "name": "Climax / Turning Point", "description": "", "targetStartPct": 45, "targetEndPct": 60 },
+      { "id": "falling-action", "name": "Falling Action", "description": "", "targetStartPct": 60, "targetEndPct": 85 },
+      { "id": "denouement", "name": "Catastrophe / Denouement", "description": "", "targetStartPct": 85, "targetEndPct": 100 }
+    ]
+  },
+  {
+    "id": "six-stages",
+    "name": "Six Stages (Michael Hauge)",
+    "description": "Outer plot paired with inner identity-to-essence arc.",
+    "beats": [
+      { "id": "setup", "name": "Stage I: Setup", "description": "", "targetStartPct": 0, "targetEndPct": 10 },
+      { "id": "new-situation", "name": "Stage II: New Situation", "description": "", "targetStartPct": 10, "targetEndPct": 25 },
+      { "id": "progress", "name": "Stage III: Progress", "description": "", "targetStartPct": 25, "targetEndPct": 50 },
+      { "id": "complications", "name": "Stage IV: Complications & Higher Stakes", "description": "", "targetStartPct": 50, "targetEndPct": 75 },
+      { "id": "final-push", "name": "Stage V: Final Push", "description": "", "targetStartPct": 75, "targetEndPct": 90 },
+      { "id": "aftermath", "name": "Stage VI: Aftermath", "description": "", "targetStartPct": 90, "targetEndPct": 100 }
+    ]
+  },
+  {
+    "id": "kishotenketsu",
+    "name": "Kishōtenketsu",
+    "description": "4-part non-conflict-centric twist and synthesis structure.",
+    "beats": [
+      { "id": "ki", "name": "Ki (Introduction)", "description": "", "targetStartPct": 0, "targetEndPct": 25 },
+      { "id": "sho", "name": "Shō (Development)", "description": "", "targetStartPct": 25, "targetEndPct": 55 },
+      { "id": "ten", "name": "Ten (Twist / Reorientation)", "description": "", "targetStartPct": 55, "targetEndPct": 80 },
+      { "id": "ketsu", "name": "Ketsu (Reconciliation)", "description": "", "targetStartPct": 80, "targetEndPct": 100 }
+    ]
+  },
+  {
+    "id": "romance",
+    "name": "Romance Beat Sheet",
+    "description": "Emotional intimacy and dual-arc commitment structure.",
+    "beats": [
+      { "id": "meet-cute", "name": "Meet-Cute / Status Quo", "description": "", "targetStartPct": 0, "targetEndPct": 15 },
+      { "id": "resistance", "name": "Resistance & Attraction", "description": "", "targetStartPct": 15, "targetEndPct": 35 },
+      { "id": "deepening", "name": "Deepening & Intimacy", "description": "", "targetStartPct": 35, "targetEndPct": 55 },
+      { "id": "midpoint-shift", "name": "Midpoint Commitment Shift", "description": "", "targetStartPct": 50, "targetEndPct": 60 },
+      { "id": "black-moment", "name": "Black Moment / Breakup", "description": "", "targetStartPct": 70, "targetEndPct": 85 },
+      { "id": "grand-gesture", "name": "Grand Gesture & HEA/HFN", "description": "", "targetStartPct": 85, "targetEndPct": 100 }
+    ]
+  },
+  {
+    "id": "mystery",
+    "name": "Mystery / Detective",
+    "description": "Clue-driven investigative escalation and reveal.",
+    "beats": [
+      { "id": "crime-hook", "name": "Crime / Hook", "description": "", "targetStartPct": 0, "targetEndPct": 15 },
+      { "id": "investigation", "name": "Investigation & Red Herrings", "description": "", "targetStartPct": 15, "targetEndPct": 45 },
+      { "id": "second-complication", "name": "Midpoint Complication", "description": "", "targetStartPct": 45, "targetEndPct": 60 },
+      { "id": "false-solution", "name": "False Solution / Collapse", "description": "", "targetStartPct": 60, "targetEndPct": 82 },
+      { "id": "reveal", "name": "Final Trap & Reveal", "description": "", "targetStartPct": 82, "targetEndPct": 100 }
+    ]
+  }
+]

@@ -1,0 +1,516 @@
+package storage
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/darkliquid/novel-mcp/pkg/core"
+)
+
+const (
+	dirPerm            = 0o750
+	filePerm           = 0o640
+	defaultWordGoal    = 80000
+	defaultChapterGoal = 3500
+	defaultSceneGoal   = 1200
+	defaultEmbedDim    = 384
+)
+
+// Project manages on-disk files for a novel project in NEO-compatible or
+// Markdown format.
+type Project struct {
+	Root     string
+	Manifest core.BookManifest
+}
+
+// InitProject creates a new novel project directory on disk (defaulting to
+// NEO-compatible format).
+func InitProject(dir, title, author string, format core.ProseFormat) (*Project, error) {
+	if format == "" {
+		format = core.ProseFormatNEOHTML
+	}
+	if title == "" {
+		title = filepath.Base(dir)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	bookID := "book-" + Slugify(title) + "-" + shortID()
+	firstChID := "ch-" + shortID()
+
+	manifest := core.BookManifest{
+		ID:            bookID,
+		Title:         title,
+		Subtitle:      "",
+		Series:        "",
+		Author:        author,
+		WordGoal:      defaultWordGoal,
+		Created:       now,
+		Modified:      now,
+		ChapterOrder:  []string{firstChID},
+		TabNames:      map[string]string{"notes": "Notes", "outline": "Outline"},
+		ChapterTitles: map[string]string{firstChID: "Chapter 1"},
+		WordCount:     0,
+		ChapterNotes:  map[string]string{firstChID: ""},
+		DailyCounts:   map[string]core.DailyCount{},
+		SectionNotes:  map[string]string{},
+		LastPosition: core.LastPosition{
+			ChapterID: firstChID,
+			At:        time.Now().UnixMilli(),
+			Tab:       "manuscript",
+		},
+		RemovedChapters: []string{},
+		UUID:            uuid.NewString(),
+		Print: core.PrintConfig{
+			Trim:    "6x9",
+			Paper:   "cream",
+			Fiction: true,
+		},
+		Novel: &core.NovelMeta{
+			ProseFormat:   format,
+			WritePolicy:   core.WritePolicyAsk,
+			ActiveOutline: "three-act",
+			Goals: core.GoalsConfig{
+				Total:   defaultWordGoal,
+				Chapter: defaultChapterGoal,
+				Scene:   defaultSceneGoal,
+			},
+			Embed: core.EmbedConfig{
+				Provider: "auto",
+				Dim:      defaultEmbedDim,
+			},
+		},
+	}
+
+	subdirs := []string{
+		"chapters",
+		"scenes",
+		"notes",
+		"links",
+		"outlines",
+		"comments",
+		"assets",
+		"snapshots",
+		"Backups",
+		".novel",
+		".novel/locks",
+		".novel/versions",
+	}
+	for _, sub := range subdirs {
+		if err := os.MkdirAll(filepath.Join(dir, sub), dirPerm); err != nil {
+			return nil, fmt.Errorf("storage: create dir %q: %w", sub, err)
+		}
+	}
+
+	p := &Project{Root: dir, Manifest: manifest}
+	if err := p.SaveManifest(); err != nil {
+		return nil, err
+	}
+
+	// Initialize empty NEO auxiliary files if absent.
+	for _, pair := range []struct {
+		name string
+		data string
+	}{
+		{"darlings.json", "[]\n"},
+		{"stickies.json", "[]\n"},
+		{"notes.html", ""},
+		{"outline.html", ""},
+		{"links/edges.jsonl", ""},
+		{"comments/comments.jsonl", ""},
+	} {
+		target := filepath.Join(dir, pair.name)
+		if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
+			if err := WriteFileAtomic(target, []byte(pair.data), filePerm); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Write empty initial chapter file.
+	chPath := p.ChapterPath(firstChID)
+	if err := WriteFileAtomic(chPath, []byte(""), filePerm); err != nil {
+		return nil, err
+	}
+
+	return p, nil
+}
+
+// OpenProject opens an existing novel project directory containing book.json.
+func OpenProject(dir string) (*Project, error) {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("storage: abs path: %w", err)
+	}
+	manifestPath := filepath.Join(absDir, "book.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("storage: read book.json: %w", err)
+	}
+	var manifest core.BookManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("storage: parse book.json: %w", err)
+	}
+	if manifest.ChapterTitles == nil {
+		manifest.ChapterTitles = map[string]string{}
+	}
+	if manifest.ChapterNotes == nil {
+		manifest.ChapterNotes = map[string]string{}
+	}
+	if manifest.DailyCounts == nil {
+		manifest.DailyCounts = map[string]core.DailyCount{}
+	}
+	if manifest.SectionNotes == nil {
+		manifest.SectionNotes = map[string]string{}
+	}
+	if manifest.Novel == nil {
+		manifest.Novel = &core.NovelMeta{
+			ProseFormat: core.ProseFormatNEOHTML,
+			WritePolicy: core.WritePolicyAsk,
+		}
+	}
+	if manifest.Novel.ProseFormat == "" {
+		manifest.Novel.ProseFormat = core.ProseFormatNEOHTML
+	}
+	return &Project{Root: absDir, Manifest: manifest}, nil
+}
+
+// ProseFormat returns the configured prose format (defaulting to neo-html).
+func (p *Project) ProseFormat() core.ProseFormat {
+	if p.Manifest.Novel != nil && p.Manifest.Novel.ProseFormat != "" {
+		return p.Manifest.Novel.ProseFormat
+	}
+	return core.ProseFormatNEOHTML
+}
+
+// SaveManifest atomically writes book.json (preserving a .bak copy like NEO).
+func (p *Project) SaveManifest() error {
+	p.Manifest.Modified = time.Now().UTC().Format(time.RFC3339Nano)
+	manifestPath := filepath.Join(p.Root, "book.json")
+	if existing, err := os.ReadFile(manifestPath); err == nil {
+		_ = WriteFileAtomic(manifestPath+".bak", existing, filePerm)
+	}
+	data, err := json.MarshalIndent(p.Manifest, "", "  ")
+	if err != nil {
+		return fmt.Errorf("storage: marshal book.json: %w", err)
+	}
+	data = append(data, '\n')
+	return WriteFileAtomic(manifestPath, data, filePerm)
+}
+
+// ChapterPath resolves the file path for a chapter ID, checking both .html and .md.
+func (p *Project) ChapterPath(chapterID string) string {
+	ext := ".html"
+	if p.ProseFormat() == core.ProseFormatMarkdown {
+		ext = ".md"
+	}
+	primary := filepath.Join(p.Root, "chapters", chapterID+ext)
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	altExt := ".md"
+	if ext == ".md" {
+		altExt = ".html"
+	}
+	alt := filepath.Join(p.Root, "chapters", chapterID+altExt)
+	if _, err := os.Stat(alt); err == nil {
+		return alt
+	}
+	return primary
+}
+
+// LoadChapter reads and parses a chapter by ID and 1-based number.
+func (p *Project) LoadChapter(chapterID string, number int) (core.Chapter, error) {
+	chPath := p.ChapterPath(chapterID)
+	rawBytes, err := os.ReadFile(chPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			rawBytes = nil
+		} else {
+			return core.Chapter{}, fmt.Errorf("storage: read chapter %q: %w", chapterID, err)
+		}
+	}
+	format := p.ProseFormat()
+	if strings.HasSuffix(chPath, ".md") {
+		format = core.ProseFormatMarkdown
+	} else if strings.HasSuffix(chPath, ".html") {
+		format = core.ProseFormatNEOHTML
+	}
+
+	raw := string(rawBytes)
+	scenes, err := ParseChapterContent(chapterID, number, raw, format)
+	if err != nil {
+		return core.Chapter{}, err
+	}
+
+	// Merge any scene sheet titles.
+	sheets, _ := p.LoadSceneSheets(chapterID)
+	sheetMap := make(map[int]core.SceneSheet, len(sheets))
+	for _, sh := range sheets {
+		sheetMap[sh.SceneInChap] = sh
+	}
+
+	totalWords := 0
+	for i := range scenes {
+		if sh, ok := sheetMap[scenes[i].SceneInChap]; ok && sh.Title != "" {
+			scenes[i].Title = sh.Title
+		}
+		totalWords += scenes[i].WordCount
+	}
+
+	title := p.Manifest.ChapterTitles[chapterID]
+	if title == "" {
+		title = fmt.Sprintf("Chapter %d", number)
+	}
+
+	return core.Chapter{
+		ID:          chapterID,
+		Number:      number,
+		Title:       title,
+		Notes:       p.Manifest.ChapterNotes[chapterID],
+		RawContent:  raw,
+		ContentHash: ContentHash(rawBytes),
+		WordCount:   totalWords,
+		Scenes:      scenes,
+	}, nil
+}
+
+// LoadAllChapters loads all chapters in book.json ChapterOrder and assigns
+// 1-based global scene numbers.
+func (p *Project) LoadAllChapters() ([]core.Chapter, error) {
+	chapters := make([]core.Chapter, 0, len(p.Manifest.ChapterOrder))
+	globalScene := 0
+	for idx, chID := range p.Manifest.ChapterOrder {
+		ch, err := p.LoadChapter(chID, idx+1)
+		if err != nil {
+			return nil, err
+		}
+		for sIdx := range ch.Scenes {
+			globalScene++
+			ch.Scenes[sIdx].GlobalNum = globalScene
+		}
+		chapters = append(chapters, ch)
+	}
+	return chapters, nil
+}
+
+// SaveChapter writes chapter scenes in the configured prose format and updates
+// manifest word counts.
+func (p *Project) SaveChapter(chapterID string, scenes []core.Scene) (string, error) {
+	var content string
+	if p.ProseFormat() == core.ProseFormatMarkdown {
+		htmlStr := RenderNEOHTML(scenes)
+		md, err := NEOHTMLToMarkdown(htmlStr)
+		if err != nil {
+			return "", err
+		}
+		content = md
+		if content != "" && !strings.HasSuffix(content, "\n") {
+			content += "\n"
+		}
+	} else {
+		content = RenderNEOHTML(scenes)
+	}
+
+	chPath := p.ChapterPath(chapterID)
+	data := []byte(content)
+	if err := WriteFileAtomic(chPath, data, filePerm); err != nil {
+		return "", err
+	}
+	return ContentHash(data), nil
+}
+
+// RecalcWordCount recalculates total book word count across all chapters and
+// updates DailyCounts and book.json.
+func (p *Project) RecalcWordCount() (int, error) {
+	chapters, err := p.LoadAllChapters()
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, ch := range chapters {
+		total += ch.WordCount
+	}
+	p.Manifest.WordCount = total
+	today := time.Now().UTC().Format("2006-01-02")
+	dc, ok := p.Manifest.DailyCounts[today]
+	if !ok {
+		dc = core.DailyCount{Start: total, End: total}
+	} else {
+		dc.End = total
+	}
+	p.Manifest.DailyCounts[today] = dc
+	if err := p.SaveManifest(); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+// ResolveChapter resolves a chapter by 1-based number string, chapter ID, or
+// case-insensitive title.
+func (p *Project) ResolveChapter(ref string) (string, int, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", 0, errors.New("storage: empty chapter reference")
+	}
+	if num, err := strconv.Atoi(ref); err == nil {
+		if num < 1 || num > len(p.Manifest.ChapterOrder) {
+			return "", 0, fmt.Errorf("storage: chapter #%d out of range (1..%d)", num, len(p.Manifest.ChapterOrder))
+		}
+		return p.Manifest.ChapterOrder[num-1], num, nil
+	}
+	for idx, id := range p.Manifest.ChapterOrder {
+		if id == ref || strings.EqualFold(p.Manifest.ChapterTitles[id], ref) {
+			return id, idx + 1, nil
+		}
+	}
+	return "", 0, fmt.Errorf("storage: chapter %q not found", ref)
+}
+
+// ResolveScene resolves a scene by global 1-based number ("14"), chapter.scene
+// ("3.2"), scene ID ("ch-xxx#s2"), or title.
+func (p *Project) ResolveScene(ref string) (core.Chapter, core.Scene, error) {
+	ref = strings.TrimSpace(ref)
+	chapters, err := p.LoadAllChapters()
+	if err != nil {
+		return core.Chapter{}, core.Scene{}, err
+	}
+	if gNum, err := strconv.Atoi(ref); err == nil {
+		if ch, sc, ok := findSceneByGlobalNum(chapters, gNum); ok {
+			return ch, sc, nil
+		}
+		return core.Chapter{}, core.Scene{}, fmt.Errorf("storage: scene #%d not found", gNum)
+	}
+	if ch, sc, ok := findSceneByDotRef(chapters, ref); ok {
+		return ch, sc, nil
+	}
+	if ch, sc, ok := findSceneByIDOrTitle(chapters, ref); ok {
+		return ch, sc, nil
+	}
+	return core.Chapter{}, core.Scene{}, fmt.Errorf("storage: scene %q not found", ref)
+}
+
+func findSceneByGlobalNum(chapters []core.Chapter, gNum int) (core.Chapter, core.Scene, bool) {
+	for _, ch := range chapters {
+		for _, sc := range ch.Scenes {
+			if sc.GlobalNum == gNum {
+				return ch, sc, true
+			}
+		}
+	}
+	return core.Chapter{}, core.Scene{}, false
+}
+
+func findSceneByDotRef(chapters []core.Chapter, ref string) (core.Chapter, core.Scene, bool) {
+	chStr, scStr, ok := strings.Cut(ref, ".")
+	if !ok {
+		return core.Chapter{}, core.Scene{}, false
+	}
+	chNum, err1 := strconv.Atoi(chStr)
+	scNum, err2 := strconv.Atoi(scStr)
+	if err1 != nil || err2 != nil || chNum < 1 || chNum > len(chapters) {
+		return core.Chapter{}, core.Scene{}, false
+	}
+	ch := chapters[chNum-1]
+	for _, sc := range ch.Scenes {
+		if sc.SceneInChap == scNum {
+			return ch, sc, true
+		}
+	}
+	return core.Chapter{}, core.Scene{}, false
+}
+
+func findSceneByIDOrTitle(chapters []core.Chapter, ref string) (core.Chapter, core.Scene, bool) {
+	for _, ch := range chapters {
+		for _, sc := range ch.Scenes {
+			if sc.ID == ref || (sc.Title != "" && strings.EqualFold(sc.Title, ref)) {
+				return ch, sc, true
+			}
+		}
+	}
+	return core.Chapter{}, core.Scene{}, false
+}
+
+// LoadSceneSheets reads scenes/<chapter-id>.json if present.
+func (p *Project) LoadSceneSheets(chapterID string) ([]core.SceneSheet, error) {
+	path := filepath.Join(p.Root, "scenes", chapterID+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("storage: read scene sheets %q: %w", chapterID, err)
+	}
+	var sheets []core.SceneSheet
+	if err := json.Unmarshal(data, &sheets); err != nil {
+		return nil, fmt.Errorf("storage: parse scene sheets %q: %w", chapterID, err)
+	}
+	return sheets, nil
+}
+
+// SaveSceneSheets atomically writes scenes/<chapter-id>.json.
+func (p *Project) SaveSceneSheets(chapterID string, sheets []core.SceneSheet) error {
+	slices.SortFunc(sheets, func(a, b core.SceneSheet) int {
+		return a.SceneInChap - b.SceneInChap
+	})
+	path := filepath.Join(p.Root, "scenes", chapterID+".json")
+	data, err := json.MarshalIndent(sheets, "", "  ")
+	if err != nil {
+		return fmt.Errorf("storage: marshal scene sheets: %w", err)
+	}
+	data = append(data, '\n')
+	return WriteFileAtomic(path, data, filePerm)
+}
+
+// CreateChapter appends or inserts a new chapter and creates its file.
+func (p *Project) CreateChapter(title string, beforeChapterID string) (string, error) {
+	id := "ch-" + shortID()
+	if beforeChapterID == "" {
+		p.Manifest.ChapterOrder = append(p.Manifest.ChapterOrder, id)
+	} else {
+		idx := slices.Index(p.Manifest.ChapterOrder, beforeChapterID)
+		if idx < 0 {
+			return "", fmt.Errorf("storage: target chapter %q not found", beforeChapterID)
+		}
+		p.Manifest.ChapterOrder = slices.Insert(p.Manifest.ChapterOrder, idx, id)
+	}
+	if title == "" {
+		title = fmt.Sprintf("Chapter %d", len(p.Manifest.ChapterOrder))
+	}
+	p.Manifest.ChapterTitles[id] = title
+	p.Manifest.ChapterNotes[id] = ""
+	if err := WriteFileAtomic(p.ChapterPath(id), []byte(""), filePerm); err != nil {
+		return "", err
+	}
+	if err := p.SaveManifest(); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// Slugify converts a title into a lowercase hyphenated identifier.
+func Slugify(s string) string {
+	var sb strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			sb.WriteRune(r)
+			prevDash = false
+		} else if !prevDash && sb.Len() > 0 {
+			sb.WriteByte('-')
+			prevDash = true
+		}
+	}
+	return strings.Trim(sb.String(), "-")
+}
+
+func shortID() string {
+	return strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+}

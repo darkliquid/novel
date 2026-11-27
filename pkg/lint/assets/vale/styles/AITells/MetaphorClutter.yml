@@ -1,0 +1,12 @@
+extends: existence
+message: "Melodramatic stock metaphor '%s' — ground the image in the scene's actual physical world."
+level: warning
+ignorecase: true
+tokens:
+  - 'like\s+a\s+physical\s+blow'
+  - 'hung\s+in\s+the\s+air\s+like'
+  - 'washed\s+over\s+(?:him|her|them|me)\s+like\s+a\s+wave'
+  - 'pierced\s+the\s+silence'
+  - 'shattered\s+the\s+silence'
+  - 'danced\s+across'
+  - 'echoed\s+in\s+the\s+chambers'

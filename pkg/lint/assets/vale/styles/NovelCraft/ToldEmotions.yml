@@ -1,0 +1,8 @@
+extends: existence
+message: "Told emotion '%s' — consider conveying the feeling through behavior, sensation, or subtext."
+level: suggestion
+ignorecase: true
+tokens:
+  - '(?:felt|was|were|looked|sounded)\s+(?:angry|furious|sad|happy|afraid|scared|terrified|nervous|anxious|relieved|jealous|guilty|ashamed|lonely|hopeful|desperate|overwhelmed)'
+  - '(?:was|were)\s+filled\s+with\s+(?:dread|rage|anger|fear|joy|sorrow|grief|relief|guilt|shame)'
+  - 'a\s+wave\s+of\s+(?:dread|relief|nausea|anger|grief|panic|guilt|sadness)'

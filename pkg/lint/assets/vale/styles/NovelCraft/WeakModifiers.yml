@@ -1,0 +1,17 @@
+extends: existence
+message: "Weak modifier '%s' — a sharper verb or noun often hits harder."
+level: suggestion
+ignorecase: true
+tokens:
+  - very
+  - really
+  - quite
+  - rather
+  - somewhat
+  - literally
+  - extremely
+  - totally
+  - completely
+  - utterly
+  - incredibly
+  - unbelievably

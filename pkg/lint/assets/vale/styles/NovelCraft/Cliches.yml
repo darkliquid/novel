@@ -1,0 +1,15 @@
+extends: existence
+message: "Stock fiction cliche '%s' — replace with fresh, character-specific sensory detail."
+level: warning
+ignorecase: true
+tokens:
+  - 'let\s+out\s+a\s+breath\s+(?:she|he|I|they)\s+didn''t\s+know'
+  - 'heart\s+skipped\s+a\s+beat'
+  - 'blood\s+ran\s+cold'
+  - 'time\s+stood\s+still'
+  - 'deafening\s+silence'
+  - 'palpable\s+tension'
+  - 'sent\s+shivers\s+down'
+  - 'eyes\s+widened\s+in\s+(?:shock|horror|surprise)'
+  - 'crystal\s+clear'
+  - 'dark\s+and\s+stormy'

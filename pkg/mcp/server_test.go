@@ -1,0 +1,114 @@
+package mcp_test
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/darkliquid/novel-mcp/pkg/core"
+	novel_mcp "github.com/darkliquid/novel-mcp/pkg/mcp"
+	"github.com/darkliquid/novel-mcp/pkg/storage"
+)
+
+func TestMCPWritePoliciesAndMutations(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "mcp-novel")
+	if _, err := storage.InitProject(dir, "MCP Test", "Tester", core.ProseFormatNEOHTML); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+
+	// 1. Test comment-only policy: allows add_comment, blocks write_scene.
+	srvCommentOnly, err := novel_mcp.NewServer(dir, "test", core.WritePolicyCommentOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs1 := connectInMemory(ctx, t, srvCommentOnly.MCPServer())
+	defer cs1.Close()
+
+	resCmt, err := cs1.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "add_comment",
+		Arguments: map[string]any{
+			"scope": "book",
+			"kind":  "todo",
+			"body":  "Tighten Act 1 pacing.",
+		},
+	})
+	if err != nil || resCmt.IsError {
+		t.Fatalf("expected add_comment allowed in comment-only mode: err=%v res=%+v", err, resCmt)
+	}
+
+	resWriteBlocked, err := cs1.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "write_scene",
+		Arguments: map[string]any{
+			"scene":    "1",
+			"markdown": "Should be blocked.",
+		},
+	})
+	if err == nil && (resWriteBlocked == nil || !resWriteBlocked.IsError) {
+		t.Fatalf("expected write_scene blocked in comment-only mode")
+	}
+
+	// 2. Test autonomous policy: write_scene, search_hybrid, and project_overview.
+	srvAuto, err := novel_mcp.NewServer(dir, "test", core.WritePolicyAutonomous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs2 := connectInMemory(ctx, t, srvAuto.MCPServer())
+	defer cs2.Close()
+
+	resWrite, err := cs2.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "write_scene",
+		Arguments: map[string]any{
+			"scene":    "1",
+			"markdown": "Brandon stepped onto the wet pier under orange sodium lamps.\n\nA gull shrieked overhead.",
+			"mode":     "replace",
+		},
+	})
+	if err != nil || resWrite.IsError {
+		t.Fatalf("write_scene failed: err=%v res=%+v", err, resWrite)
+	}
+
+	resSearch, err := cs2.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "search_hybrid",
+		Arguments: map[string]any{"query": "sodium lamps"},
+	})
+	if err != nil || resSearch.IsError {
+		t.Fatalf("search_hybrid failed: err=%v res=%+v", err, resSearch)
+	}
+	txt := resSearch.Content[0].(*sdkmcp.TextContent).Text
+	if !strings.Contains(txt, "wet pier") {
+		t.Fatalf("expected search hit in output: %s", txt)
+	}
+
+	resOver, err := cs2.CallTool(ctx, &sdkmcp.CallToolParams{Name: "project_overview"})
+	if err != nil || resOver.IsError {
+		t.Fatalf("project_overview failed: %v", err)
+	}
+	var ov struct {
+		TotalWords int `json:"totalWords"`
+	}
+	_ = json.Unmarshal([]byte(resOver.Content[0].(*sdkmcp.TextContent).Text), &ov)
+	if ov.TotalWords == 0 {
+		t.Fatalf("expected non-zero totalWords in overview")
+	}
+}
+
+func connectInMemory(ctx context.Context, t *testing.T, srv *sdkmcp.Server) *sdkmcp.ClientSession {
+	t.Helper()
+	t1, t2 := sdkmcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, t1, nil); err != nil {
+		t.Fatalf("server connect failed: %v", err)
+	}
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-client", Version: "v0.0.1"}, nil)
+	cs, err := client.Connect(ctx, t2, nil)
+	if err != nil {
+		t.Fatalf("client connect failed: %v", err)
+	}
+	return cs
+}

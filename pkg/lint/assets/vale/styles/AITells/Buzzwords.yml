@@ -1,0 +1,33 @@
+extends: existence
+message: "High-frequency AI vocabulary tell '%s' — check if a plainer, voice-authentic word fits better."
+level: warning
+ignorecase: true
+tokens:
+  - delve
+  - delves
+  - delved
+  - delving
+  - tapestry
+  - testament
+  - symphony
+  - labyrinth
+  - crucible
+  - kaleidoscope
+  - ineffable
+  - unspoken
+  - palpable
+  - resonate
+  - resonated
+  - resonates
+  - underscored
+  - beacon
+  - abyss
+  - tendrils
+  - cacophony
+  - ephemeral
+  - visceral
+  - ethereal
+  - myriad
+  - crescendo
+  - mosaic
+  - alchemy
