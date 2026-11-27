@@ -1,6 +1,13 @@
 # `novel-mcp` Architecture (`novel` CLI & MCP Server)
 
-`novel` is a fast, library-first, pure-Go (`CGO_ENABLED=0`) CLI toolkit and Model Context Protocol (MCP) server for planning, outlining, drafting, analysing, linting, visualizing, and editing novels.
+`novel` is a fast, library-first, pure-Go (`CGO_ENABLED=0`) CLI toolkit and Model Context Protocol (MCP) server for planning, outlining, drafting, analysing, linting, visualizing, and editing novels and multi-book series.
+
+## Relationship to NEO Editor & MondoWrite
+
+`novel-mcp` directly bridges two local-first novel authoring tools:
+
+- **[NEO Editor](https://github.com/hughhowey/neo)** (by Hugh Howey) — `novel` uses NEO's local directory format (`book.json`, `chapters/ch-*.html` split on `<p class="scene-break">***</p>`, `darlings.json`, `stickies.json`, and `snapshots/`) as the default manuscript format so humans can write in NEO while CLI tools and MCP agents operate safely on the same folder.
+- **[MondoWrite](https://mondowrite.app)** (by Sébastien Piconnier) — `novel` draws its relational Story Bible note archetypes, dramaturgy scene sheets, multi-framework outlines, setup/payoff wires, dialogue-masked Vale prose styles, and `verrous/` lock awareness from MondoWrite workflows, and includes a lossless `novel import mondowrite` converter.
 
 ## Design Goals
 
@@ -8,9 +15,9 @@
 2. **NEO-Compatible Filesystem Source of Truth:** Projects default to NEO Editor's `book.json` + `chapters/ch-*.html` + `snapshots/` + `darlings.json` + `stickies.json`, while adding sharded, cloud-sync-friendly directories (`notes/`, `links/`, `scenes/`, `outlines/`, `comments/`, `assets/`) so concurrent agents never race on a monolithic manifest.
 3. **Multi-Agent + Human Concurrency Safety:**
    - Sharded files per entity/chapter with atomic write-temp-fsync-rename.
-   - Cross-process `flock` locks + resource lease tokens in `.novel/locks/`.
+   - Cross-process `flock` locks + resource lease tokens in `.novel/locks/` (locking against `seriesRoot/.novel/locks/` for shared Bible/edge mutations in a series).
    - External lock detection (`verrous/` for MondoWrite).
-   - Optimistic `expected_hash` (xxhash64) checks with automatic **paragraph-level 3-way merge** on disjoint concurrent edits and structured conflict rejection on overlapping edits.
+   - Optimistic `expected_hash` (`xxhash64`) checks with automatic **paragraph-level 3-way merge** on disjoint concurrent edits and structured conflict rejection on overlapping edits.
    - Automatic pre-edit scene snapshots (`.novel/versions/`) and NEO-compatible `darlings.json` capture.
    - 3-mode Write Policy gate (`ask`, `comment-only`, `autonomous`) enforced inside the MCP server and logged to `.novel/journal.jsonl`.
 4. **Non-Canonical Entity Linking:**
@@ -25,11 +32,13 @@
 8. **Hierarchical Editorial Comments, Importers & Agent Skills:**
    - Comments/todos anchored at `book`, `act`, `chapter`, `scene`, `paragraph`, `sentence`, `span`, or `note` granularity with fuzzy prefix/quote/suffix + SimHash re-anchoring across edits.
    - Pure-Go importers for EPUB (`META-INF/container.xml` + OPF spine XHTML), giant Markdown manuscripts, and MondoWrite projects with automatic Story Bible entity, alias, co-occurrence edge, and prose-link derivation (`novel import`, `novel note derive`, MCP `derive_bible`).
-   - Embedded agent skill workflows exported cleanly via `novel skills list|show|export`.
+   - Embedded agent skill workflows (`novel-writer`, `novel-architect`, `novel-drafter`, `novel-dev-editor`, `novel-line-editor`, `novel-voice-study`, `novel-atelier`) exported cleanly via `novel skills list|show|export`.
 9. **Multi-Book Series & Shared World Bible:**
    - A series root (`series.json`) can hold shared `notes/`, `links/edges.jsonl`, and entity `assets/` alongside a shared author and series metadata. Individual books point to `novel.seriesRoot` in `book.json`, automatically resolving World Bible queries, Gazetteer linking, prompt assets, and Bible mutation locks across the series while supporting cross-book search (`series_search`) and per-book trajectory analytics (`series_stats`).
 
-## On-Disk Project Layout
+## On-Disk Layout
+
+### Single-Book Project
 
 ```text
 my-novel/
@@ -62,4 +71,23 @@ my-novel/
 ├── darlings.json              # NEO-compatible cut passages
 ├── stickies.json              # NEO-compatible chapter sticky notes
 └── .novel/                    # Local rebuildable state (index.db, locks/, versions/, journal.jsonl, vale/)
+```
+
+### Multi-Book Series with Shared World Bible
+
+```text
+my-series/
+├── series.json                # Series title, shared author, ordered books[], embed & policy defaults
+├── notes/                     # Shared World Bible (characters, locations, factions, objects, rules, etc.)
+├── links/edges.jsonl          # Cross-series entity relationships & setup/payoff edges
+├── assets/                    # Shared character portraits & location plates
+├── .novel/locks/              # Shared Bible/edge flock & cooperative leases
+├── book-1/                    # Standard novel project (book.json sets novel.seriesRoot: "..")
+│   ├── book.json
+│   ├── chapters/
+│   ├── notes/                 # Optional book-local notes (e.g. scope: "book")
+│   └── ...
+└── book-2/
+    ├── book.json              # Inherits series author, sees all shared notes/assets from book-1
+    └── ...
 ```

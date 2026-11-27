@@ -1,31 +1,506 @@
-# novel-mcp
+# novel-mcp (`novel`)
 
-`novel` is a pure-Go (`CGO_ENABLED=0`) CLI toolkit and MCP server for writing, outlining, analysing, linting, visualizing, and managing novels.
+**A fast, single-binary, pure-Go (`CGO_ENABLED=0`) CLI toolkit and Model Context Protocol (MCP) server for writing, outlining, analysing, linting, visualizing, and managing novels and multi-book series.**
 
-## Features
+Built to work cleanly alongside local-first writing apps—and heavily inspired by both **[NEO Editor](https://github.com/hughhowey/neo)** (by Hugh Howey) and **[MondoWrite](https://mondowrite.app)** (by Sébastien Piconnier)—`novel` lets humans edit in their favorite UI while AI agents and terminal workflows collaborate safely on the exact same project directory.
 
-- **NEO-compatible & Markdown storage** (`book.json`, `chapters/ch-*.html`, `darlings.json`, `stickies.json`, `snapshots/`)
-- **Sharded Story Bible graph** (`character`, `location`, `faction`, `object`, `event`, `rule`, `secret`, `plot`, `theme`, `idea`, `question`) with typed edges
-- **Non-canonical alias linking** (`[[id|alias]]`, `<span data-entity="...">`, plus zero-markup Aho-Corasick alias resolution)
-- **Fast hybrid RAG search** (SQLite WASM FTS5 BM25 + 384-dim vector similarity + 1-hop graph RRF, plus Ollama/OpenAI HTTP embedders) and token-budgeted drafting context packets
-- **Multi-framework outlining** (`flat`, `three-act`, `save-the-cat`, `story-circle`, `snowflake`, `seven-point`, `heros-journey`, `five-act`, `six-stages`, `kishotenketsu`, `romance`, `mystery`)
-- **Readability, stylometrics & Vale integration** (embedded `NovelCraft` & `AITells` styles with dialogue/link masking), **multi-granularity breakdowns** (`novel`, `act`, `chapter`, `scene`), **scene-to-scene / snapshot-to-snapshot comparisons**, and **`csv`/`tsv`/`ndjson`/`json` exports**
-- **Multi-granularity todos & comments** (`book`, `act`, `chapter`, `scene`, `paragraph`, `sentence`, `span`, `note`) with fuzzy re-anchoring
-- **Asset linking & reference-chained prompt assembly**
-- **Concurrency & safety**: `flock` + resource leases, ETag checks, paragraph-level 3-way merge, automatic snapshots, and 3-mode MCP write policy (`ask`, `comment-only`, `autonomous`)
-- **Graphviz DOT & Mermaid visualizations** and **importers** (EPUB, giant Markdown, and MondoWrite) with automatic **Story Bible entity, alias, and edge derivation**
-- **Multi-book series & shared World Bible** (`novel series init|create-book|add-book|overview|search|stats`): link novels to share one author, World Bible graph, entity portraits/location plates, cross-book RAG search, and series-level analytics
-- **Embedded Agent Skills** (`novel skills list|show|export`) for onboarding coding/writing agents directly
+---
 
-## Quick Start
+## Table of Contents
+
+- [Inspirations & Ecosystem Compatibility](#inspirations--ecosystem-compatibility)
+  - [Working Side-by-Side with NEO Editor](#working-side-by-side-with-neo-editor)
+  - [Using & Migrating from MondoWrite](#using--migrating-from-mondowrite)
+- [Installation & Optional Dependencies](#installation--optional-dependencies)
+- [5-Minute Quickstart](#5-minute-quickstart)
+- [MCP Integration Across Agent Harnesses](#mcp-integration-across-agent-harnesses)
+  - [Write Policies (`ask` / `comment-only` / `autonomous`)](#write-policies-ask--comment-only--autonomous)
+  - [Exporting Embedded Agent Skills (`SKILL.md`)](#exporting-embedded-agent-skills-skillmd)
+  - [Harness Configurations (`agy`, Claude Code, Claude Desktop, Codex, Cursor/VS Code)](#harness-configurations)
+- [Feature Guide](#feature-guide)
+  - [1. Story Bible Graph & Archetypes](#1-story-bible-graph--archetypes)
+  - [2. Non-Canonical Alias Linking & Hygiene Audits](#2-non-canonical-alias-linking--hygiene-audits)
+  - [3. Multi-Book Series & Shared World Bible](#3-multi-book-series--shared-world-bible)
+  - [4. Multi-Framework Outlining & Scene Sheets](#4-multi-framework-outlining--scene-sheets)
+  - [5. Hybrid RAG Search & Drafting Context Packets](#5-hybrid-rag-search--drafting-context-packets)
+  - [6. Multi-Granularity Readability, Stylometrics & Comparisons](#6-multi-granularity-readability-stylometrics--comparisons)
+  - [7. Fiction Craft & De-AI Linting (Native + Vale)](#7-fiction-craft--de-ai-linting-native--vale)
+  - [8. Hierarchical Comments & Todos (`add` / `resolve` / `apply`)](#8-hierarchical-comments--todos)
+  - [9. Visual Assets & Reference-Aware Prompt Assembly](#9-visual-assets--reference-aware-prompt-assembly)
+  - [10. Graph Visualizations (`DOT`, `Mermaid`, `setups`, `matrix`)](#10-graph-visualizations)
+  - [11. Importing (`epub`, `markdown`, `mondowrite`, `note derive`) & Exporting](#11-importing--exporting)
+  - [12. Multi-Agent Concurrency, Locks, Snapshots & Darlings](#12-multi-agent-concurrency-locks-snapshots--darlings)
+- [MCP Tool Reference (33 Tools)](#mcp-tool-reference-33-tools)
+- [Development](#development)
+
+---
+
+## Inspirations & Ecosystem Compatibility
+
+### Working Side-by-Side with NEO Editor
+
+**[NEO](https://github.com/hughhowey/neo)** proved that novel projects should live in plain, local-first folders rather than opaque databases. By default (`--format neo-html`), `novel init` creates a **NEO-compatible** layout:
+
+- `book.json` — manifest, chapter order/titles, goals, and word counts (with `novel` extensions tucked safely under `"novel"`).
+- `chapters/ch-*.html` — HTML chapter files using NEO's `<p class="scene-break">***</p>` scene delimiter.
+- `darlings.json` — automatic archive of cut/replaced passages so deleted prose is never lost.
+- `stickies.json` — chapter-level sticky notes.
+- `snapshots/` — timestamped NEO-compatible snapshots (`<ts>-<kind>-<ch>-<words>-<id>/snapshot.json`).
+
+**How to use together:** Point `novel` or `novel mcp` directly at an existing NEO project folder (`~/Documents/NEO Library/book-...`). You can keep writing chapters interactively in NEO while agents read context, lint prose, maintain the Story Bible, and file margin comments—guarded by `flock`, cooperative leases, and optimistic hash checks (`expectedHash`).
+
+*(Prefer pure Markdown chapters? Pass `--format markdown` to `novel init`.)*
+
+### Using & Migrating from MondoWrite
+
+**[MondoWrite](https://mondowrite.app)** inspired `novel-mcp`'s relational Story Bible model, dramaturgy scene sheets (goal, conflict, turn, change, polarity), multi-framework beat projections, setup-and-payoff wires, and dialogue-masked Vale prose workflows.
+
+**How to migrate or interop:**
 
 ```bash
-mise run build
-./novel skills export .agents/skills
-./novel init --title "My Novel" --author "Author Name" ./my-novel
-./novel import epub ./draft.epub ./imported-novel --derive-bible
-./novel stats -p ./imported-novel --granularity scene --format csv --out scenes.csv
-./novel stats compare -p ./imported-novel --from earliest --to working --granularity chapter
-./novel overview -p ./my-novel
-./novel mcp -p ./my-novel --policy autonomous
+# Convert an existing MondoWrite project directory (cosmos.json, cartes/, manuscrit/, medias/)
+novel import mondowrite ~/Dropbox/Projects/MyNovel ./my-novel-neo
+
+# Also attach it directly to a shared-world series if desired
+novel import mondowrite ~/Dropbox/Projects/Book2 ./my-series/book-2 --series ./my-series --book-number 2
 ```
+
+Notes, aliases, relationships, setup/payoff wires, dramaturgy fields, `[[cosmos:...]]` links, and media files are converted cleanly into NEO HTML + sharded `notes/` & `links/edges.jsonl`. For live folders still open in MondoWrite, `novel`'s lock manager automatically checks for MondoWrite's `verrous/` lock files before mutating.
+
+---
+
+## Installation & Optional Dependencies
+
+### Option 1: Prebuilt Static Binary (Recommended)
+
+Download the latest archive for Linux, macOS, or Windows (`amd64` / `arm64`) from [GitHub Releases](https://github.com/darkliquid/novel-mcp/releases), extract `novel`, and place it on your `$PATH`.
+
+### Option 2: Install via Go (`Go 1.27+`)
+
+```bash
+CGO_ENABLED=0 go install github.com/darkliquid/novel-mcp/cmd/novel@latest
+```
+
+*(Because SQLite FTS5 runs via embedded WASM using `ncruces/go-sqlite3`, no C compiler or `gcc` is required.)*
+
+### Option 3: Build from Source with `mise`
+
+```bash
+git clone https://github.com/darkliquid/novel-mcp.git
+cd novel-mcp
+mise install
+mise run build
+# Produces ./novel
+```
+
+### Optional Companion Tools
+
+| Tool | Purpose | Required? |
+| :--- | :--- | :--- |
+| **[Vale](https://vale.sh)** (`>= 3.x`) | Enables embedded `NovelCraft` & `AITells` prose rules alongside `novel`'s built-in linter | Optional (`novel lint --no-vale` works offline without it) |
+| **[Graphviz](https://graphviz.org)** (`dot`) | Renders `novel viz graph` and `novel viz setups` `.dot` output into SVG/PNG | Optional (Mermaid `--format mermaid` also supported) |
+| **[Ollama](https://ollama.com)** / OpenAI API | Upgrades semantic RAG search from the zero-dependency built-in 384-dim embedder to neural embeddings | Optional (`auto` uses built-in offline embeddings by default) |
+
+To switch embeddings from built-in pure-Go to Ollama or OpenAI, set environment variables or edit `novel.embed` in `book.json`:
+
+```bash
+export NOVEL_EMBED_PROVIDER=ollama   # or openai | builtin | auto
+export NOVEL_EMBED_URL=http://localhost:11434
+export NOVEL_EMBED_MODEL=nomic-embed-text
+# For OpenAI-compatible endpoints:
+# export NOVEL_EMBED_API_KEY=...
+```
+
+---
+
+## 5-Minute Quickstart
+
+Start a project from scratch—or import an existing `.epub` or giant `.md` manuscript and auto-derive its Story Bible:
+
+```bash
+# 1. Export embedded agent skills into your project so any AI agent knows the workflow
+novel skills export .agents/skills
+
+# 2A. Initialize a brand-new NEO-compatible project:
+novel init --title "Harbor Shadows" --author "Jane Writer" ./harbor-shadows
+# (OR) 2B. Import an existing EPUB/Markdown manuscript & automatically extract characters/locations/links:
+novel import epub ./draft.epub ./harbor-shadows --derive-bible
+
+# 3. Inspect chapters, scenes, and word counts
+novel overview -p ./harbor-shadows
+
+# 4. Add a Story Bible character with non-canonical aliases
+novel note upsert -p ./harbor-shadows \
+  --id brandon-lee --type character --title "Brandon Lee" \
+  --alias "Brandon,The Courier,Mr. Lee" \
+  --body "Wiry former dockworker carrying a brass compass."
+
+# 5. Draft or replace Scene 1 from Markdown (supports [[brandon-lee|he]] explicit links too)
+cat <<'EOF' > scene1.md
+[[brandon-lee|The Courier]] stepped onto North Pier. "Too late," Brandon whispered.
+EOF
+novel scene write -p ./harbor-shadows 1 --file scene1.md
+
+# 6. Pull a compact drafting context packet before writing Scene 2
+novel context -p ./harbor-shadows --scene 1 --tail-words 300 --rag-top-k 5 --json
+
+# 7. Lint prose (native de-AI + embedded Vale rules with dialogue masked out)
+novel lint -p ./harbor-shadows --scene 1
+
+# 8. Export scene-by-scene telemetry to CSV for external charting, then snapshot
+novel stats -p ./harbor-shadows --granularity scene --format csv --out scenes.csv
+novel snapshot create -p ./harbor-shadows
+```
+
+---
+
+## MCP Integration Across Agent Harnesses
+
+`novel mcp` exposes a standard **stdio MCP server** rooted at `--project` (`-p`).
+
+### Write Policies (`ask` / `comment-only` / `autonomous`)
+
+Every mutating MCP tool enforces a 3-tier Write Policy:
+
+| Policy | Read Tools | `add_comment` / `resolve_comment` | Prose / Bible / Outline / Snapshot Mutations |
+| :--- | :---: | :---: | :---: |
+| **`ask`** *(default)* | Allowed | Blocked | Blocked (safe read-only exploration mode) |
+| **`comment-only`** | Allowed | Allowed | Blocked (ideal for beta-reader & developmental reviews) |
+| **`autonomous`** | Allowed | Allowed | Allowed (with locks, pre-edit versions, darlings, and journal log) |
+
+Configure the default policy in `book.json` (`novel.writePolicy`) or override it on launch with `--policy`:
+
+```bash
+novel mcp -p /path/to/my-novel --policy comment-only
+```
+
+### Exporting Embedded Agent Skills (`SKILL.md`)
+
+`novel` bundles 7 domain-specific agent skills (`novel-writer`, `novel-architect`, `novel-drafter`, `novel-dev-editor`, `novel-line-editor`, `novel-voice-study`, `novel-atelier`) so your coding/writing harness follows strict POV, alias, dialogue-masking, and locking conventions out of the box:
+
+```bash
+novel skills list                          # List all bundled skills
+novel skills show novel-drafter            # Print a SKILL.md to stdout
+novel skills export .agents/skills         # Export all SKILL.md folders (or .claude/skills)
+```
+
+### Harness Configurations
+
+Replace `/abs/path/to/novel` (if not on `$PATH`, use `"command": "novel"`) and `/abs/path/to/my-novel` with your paths.
+
+#### Antigravity (`agy`)
+
+Add to `~/.gemini/antigravity/mcp_config.json` (or your Antigravity MCP config file):
+
+```json
+{
+  "mcpServers": {
+    "novel": {
+      "command": "novel",
+      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--policy", "autonomous"]
+    }
+  }
+}
+```
+
+Export skills so Antigravity discovers them automatically:
+
+```bash
+novel skills export .agents/skills
+```
+
+#### Claude Code (`claude`)
+
+Register via CLI or commit `.mcp.json` at the root of your novel project:
+
+```bash
+claude mcp add --transport stdio novel -- novel mcp -p /abs/path/to/my-novel --policy autonomous
+```
+
+Or `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "novel": {
+      "type": "stdio",
+      "command": "novel",
+      "args": ["mcp", "-p", ".", "--policy", "autonomous"]
+    }
+  }
+}
+```
+
+Optionally export skills for Claude Code:
+
+```bash
+novel skills export .claude/skills
+```
+
+#### Claude Desktop
+
+Add to `claude_desktop_config.json`:
+- **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
+- **Linux:** `~/.config/Claude/claude_desktop_config.json`
+- **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
+
+```json
+{
+  "mcpServers": {
+    "novel": {
+      "command": "/abs/path/to/novel",
+      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--policy", "autonomous"]
+    }
+  }
+}
+```
+
+#### OpenAI Codex CLI (`codex`)
+
+Add to `~/.codex/config.toml` (or `.codex/config.toml` inside your novel folder):
+
+```toml
+[mcp_servers.novel]
+command = "novel"
+args = ["mcp", "-p", "/abs/path/to/my-novel", "--policy", "autonomous"]
+```
+
+Codex also picks up exported skills from `.agents/skills` (`novel skills export .agents/skills`).
+
+#### Cursor / VS Code / Windsurf
+
+Add to `.cursor/mcp.json` or `.vscode/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "novel": {
+      "command": "novel",
+      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--policy", "autonomous"]
+    }
+  }
+}
+```
+
+---
+
+## Feature Guide
+
+### 1. Story Bible Graph & Archetypes
+
+Every entity lives in its own YAML-frontmatter Markdown file (`notes/<type>/<id>.md`) and relationships live in `links/edges.jsonl`—preventing merge conflicts across concurrent edits.
+
+Supported **note archetypes**: `character`, `location`, `faction`, `object`, `event`, `rule`, `secret`, `plot`, `theme`, `idea`, `question`.  
+Supported **edge categories**: `relationship`, `membership`, `ownership`, `location`, `causal`, `setup_payoff`, `conflict`, `reference`.
+
+```bash
+novel note list --type character
+novel note upsert --type location --title "North Pier" --alias "the pier,Dock 9" --body "Oil-slicked wooden pilings."
+novel link brandon-lee north-pier --category location --label "often patrols"
+```
+
+### 2. Non-Canonical Alias Linking & Hygiene Audits
+
+Characters don't need to be called by their canonical full name in every paragraph:
+- **Zero-markup alias matching:** Declare `aliases` (e.g., `"Brandon"`, `"Courier"`) and `contextualAliases` (matched only when the character is active in the scene's cast/POV or explicitly mentioned nearby). An Aho-Corasick trie scans prose linearly.
+- **Explicit links in Markdown:** Write `[[brandon-lee|the courier]]` or `[[brandon-lee]]`; on save into NEO HTML it becomes `<span data-entity="character:brandon-lee">the courier</span>`.
+- **Hygiene audit:** `novel audit` detects unresolved `[[links]]`, leaked `secret` meta-cards, unlinked raw pipes, orphan cards with no edges, and recurring proper nouns that aren't in your Story Bible yet.
+
+### 3. Multi-Book Series & Shared World Bible
+
+Link multiple novels to share one author, one World Bible (`notes/` and `links/edges.jsonl`), shared character/location reference `assets/`, cross-book RAG search, and series-wide statistics:
+
+```bash
+# 1. Create a shared-world series root
+novel series init ./lantern-cycle --title "The Lantern Cycle" --author "Jane Writer"
+
+# 2. Create new books inside the series (inherits author + shared World Bible)
+novel series create-book -p ./lantern-cycle ./lantern-cycle/book-1 --title "Harbor Shadows" --number 1
+novel series create-book -p ./lantern-cycle ./lantern-cycle/book-2 --title "Obsidian Tide" --number 2
+
+# OR link an existing standalone novel and migrate its local Bible into the shared World Bible:
+novel series add-book -p ./lantern-cycle ./existing-book-3 --number 3 --migrate-bible
+
+# OR attach during init / import:
+novel init --series ./lantern-cycle --book-number 4 --title "Ash Horizon" ./lantern-cycle/book-4
+
+# 3. Inspect, search, and analyze across every book in the series
+novel series overview -p ./lantern-cycle
+novel series search -p ./lantern-cycle "brass compass" --limit 15
+novel series stats -p ./lantern-cycle --format csv --out series-books.csv
+```
+
+*(Need a secret or plot note to stay private to one novel? Set `fields: { scope: "book" }` on that note.)*
+
+### 4. Multi-Framework Outlining & Scene Sheets
+
+Separate your linear chapters from structural pacing overlays (`outlines/<framework>.json`). Built-in frameworks:
+
+`flat` · `three-act` · `save-the-cat` · `story-circle` · `snowflake` · `seven-point` · `heros-journey` · `five-act` · `six-stages` · `kishotenketsu` · `romance` · `mystery`
+
+```bash
+novel outline templates
+novel outline init save-the-cat --premise "A disgraced courier recovers a stolen chronometer..."
+novel outline audit save-the-cat
+```
+
+Agents can assign scenes to beats (`assign_outline_beat`) and track dramaturgy metadata per scene (`set_scene_sheet`: POV, goal, conflict, turn, change, `+`/`-`/`+/-`/`=` polarity, cast).
+
+### 5. Hybrid RAG Search & Drafting Context Packets
+
+- **`novel search "<query>"`**: Combines SQLite FTS5 BM25 lexical search + 384-dim cosine vector similarity + 1-hop Story Bible graph expansion merged with Reciprocal Rank Fusion (RRF). Rebuilds `.novel/index.db` incrementally via `xxhash64` content hashes.
+- **`novel context --scene 2.1 --tail-words 300 --rag-top-k 5`**: Assembles a compact, token-budgeted drafting packet (target scene sheet, trailing prose from previous scene, active Bible notes, open editorial comments, and relevant RAG passages) so agents never bloat their context window reading the entire book.
+
+### 6. Multi-Granularity Readability, Stylometrics & Comparisons
+
+Measure readability (**Flesch Reading Ease**, **Flesch-Kincaid Grade**, **Gunning Fog**, **SMOG**, **Coleman-Liau**, **ARI**) and stylometrics (**sentence length distribution**, **burstiness**, **TTR**, **MATTR-100**, **contraction rate**, **em-dashes/semicolons per 1k words**, **dialogue share**, **narrative POV pronoun counts**, **quartile shares**, **polarity streaks**, **character presence**, and **voice-drift z-scores**) at any granularity:
+
+```bash
+# Default manuscript overview
+novel stats
+
+# Break down by novel, act, chapter, scene, or all
+novel stats --granularity scene --framework three-act
+novel stats --granularity act --format json
+
+# Export directly to CSV, TSV, or NDJSON for spreadsheets, pandas, R, or Vega-Lite
+novel stats --granularity scene --format csv --out scenes.csv
+novel stats --granularity chapter --format tsv --out chapters.tsv
+
+# Scene-to-scene (or chapter-to-chapter) sequential trajectory deltas
+novel stats trajectory --granularity scene --format csv --out scene-deltas.csv
+
+# Compare snapshots over time (earliest, latest, snapshot name, or working tree)
+novel stats compare --from earliest --to working --granularity chapter
+```
+
+### 7. Fiction Craft & De-AI Linting (Native + Vale)
+
+`novel lint` masks out quoted dialogue by default (unless `--include-dialogue` is passed) so character speech patterns aren't falsely flagged for narrator issues:
+
+- **Native diagnostics:** Filter verbs (`saw`, `felt`, `heard`, `realized`), `-ly` adverbs and dialogue tags, weak modifiers, repeated sentence openers, punctuation anomalies, and AI-tell clichés/buzzwords.
+- **Embedded Vale (`NovelCraft` + `AITells`):** 12 YAML rule suites shipped directly inside the binary and extracted to `.novel/vale/` automatically when `vale` is installed.
+
+```bash
+novel lint                    # Full manuscript, narrator prose only
+novel lint --scene 1 --json   # Single scene, structured JSON output
+novel lint --include-dialogue # Check inside dialogue too
+```
+
+### 8. Hierarchical Comments & Todos
+
+Track beta-reader feedback, developmental issues, and line-edit suggestions at any scope (`book`, `act`, `chapter`, `scene`, `paragraph`, `sentence`, `span`, `note`) in `comments/comments.jsonl`:
+
+```bash
+novel comment add --scope paragraph --target ch-01#s1 --quote "walked slowly" \
+  --kind line_edit --body "Use stronger verb" --replace "limped"
+novel comment list --status open
+novel comment apply <comment-id>    # Snapshots chapter, replaces quote, resolves comment
+novel comment resolve <comment-id>
+```
+
+Edited chapters automatically re-anchor existing comments using prefix/quote/suffix matching and SimHash similarity.
+
+### 9. Visual Assets & Reference-Aware Prompt Assembly
+
+Keep character portraits, location plates, and scene illustrations visually consistent across generations without tying `novel` to any single image vendor:
+
+```bash
+# Link an existing portrait/concept image to a Story Bible character or location
+novel asset link ./brandon-portrait.png --target brandon-lee --slot portrait --prompt "charcoal ink portrait"
+
+# Assemble a complete prompt bundle (physical anchors, book tone/genre, and reference image paths)
+novel asset prompt brandon-lee --slot scene_illustration --extra "standing under rain-slicked sodium lamps" --json
+```
+
+### 10. Graph Visualizations
+
+Filterable graph visualizations exported to Graphviz DOT or Mermaid:
+
+```bash
+novel viz graph --format dot --types character,location --edges relationship,location > world.dot
+novel viz graph --format mermaid --center brandon-lee --depth 2 --cluster-by type
+novel viz setups     # Setup -> payoff arcs across scenes
+novel viz matrix     # Markdown table of character presence across chapters
+```
+
+### 11. Importing & Exporting
+
+Derive structured novels from unstructured prose—or export clean manuscripts cleanly:
+
+```bash
+# Import EPUB or giant Markdown (auto-splits chapters/scenes + derives Bible notes, aliases & co-occurrence edges)
+novel import epub book.epub ./my-novel --derive-bible --min-mentions 2 --link-prose
+novel import markdown manuscript.md ./my-novel --derive-bible
+
+# Run Story Bible & link derivation anytime on an existing project
+novel note derive --min-mentions 2 --link-prose
+
+# Export manuscript or Story Bible compendium to Markdown
+novel export markdown ./manuscript-export.md
+novel export bible ./bible-compendium.md
+```
+
+### 12. Multi-Agent Concurrency, Locks, Snapshots & Darlings
+
+- **Atomic sharded writes:** Write-temp + `fsync` + rename across individual chapter/note files.
+- **Advisory locks & leases:** OS `flock` + time-bounded cooperative resource leases (`novel lock acquire chapter:<id> --owner agent-1`) plus external `verrous/` detection.
+- **3-way paragraph merge:** Concurrent writes passing `expectedHash` auto-merge disjoint paragraph edits instead of clobbering work, rejecting only true overlapping conflicts.
+- **Snapshots & automatic darlings:** Every scene rewrite saves a pre-edit chapter snapshot in `.novel/versions/` and archives replaced prose into `darlings.json`; full project milestones are created with `novel snapshot create` and restored with `novel snapshot restore <name>`.
+
+---
+
+## MCP Tool Reference (33 Tools)
+
+| Tier | Tool Name | Description |
+| :--- | :--- | :--- |
+| **Read** | `project_overview` | Project metadata, active write policy, series link info, chapters/scenes, and counts |
+| **Read** | `read_chapter` | Read full chapter HTML/Markdown, `contentHash` (ETag), and parsed scenes |
+| **Read** | `read_scene` | Read one or more scenes (`"1"`, `"1-3, 5"`, `"2.1"`, ID, or title) |
+| **Read** | `list_notes` | List Story Bible notes (optional archetype filter) |
+| **Read** | `read_note` | Read a note (by ID, title, or alias) and its connected edges |
+| **Read** | `search_hybrid` | Hybrid FTS5 BM25 + vector similarity + 1-hop graph search |
+| **Read** | `get_drafting_context` | Token-budgeted drafting packet (sheet, previous tail, active cards, comments, RAG hits) |
+| **Read** | `get_stats` | Full-manuscript readability, stylometrics, quartiles, polarity streaks, character presence |
+| **Read** | `get_granular_stats` | Readability & stylometrics at `novel`/`act`/`chapter`/`scene`/`all` (`json`/`csv`/`tsv`/`ndjson`) |
+| **Read** | `compare_stats` | Sequential trajectory (`scene`/`chapter`/`act`) or snapshot-to-snapshot version diffs |
+| **Read** | `lint_prose` | Native craft/AI-tell checks + embedded Vale (`NovelCraft` + `AITells`) with dialogue masking |
+| **Read** | `audit_project` | Link hygiene, secret meta-card leaks, orphan cards, and uncarded recurring proper nouns |
+| **Read** | `list_comments` | List editorial todos/comments filtered by scope, target, status, or kind |
+| **Read** | `visualize_graph` | Generate filterable Graphviz DOT or Mermaid diagrams |
+| **Read** | `assemble_asset_prompt` | Assemble physical anchors, tone constraints, and reference asset paths |
+| **Read** | `list_snapshots` | List NEO-compatible project snapshots |
+| **Read** | `series_overview` | Overview of all books, shared author, and shared World Bible counts in a series |
+| **Read** | `series_search` | Cross-book + shared World Bible hybrid RAG search |
+| **Read** | `series_stats` | Cross-book stats breakdown, book-to-book deltas, and multi-book character presence |
+| **Annotate** | `add_comment` | Add non-destructive todo, question, continuity note, or suggested replacement |
+| **Annotate** | `resolve_comment` | Update editorial comment status (`resolved`, `open`, `wontfix`, `in_progress`) |
+| **Mutate** | `apply_comment_suggestion` | Version-snapshot chapter, apply `suggestedReplacement`, and resolve comment |
+| **Mutate** | `write_scene` | Write or append scene prose (with pre-edit version, 3-way merge, darling archive) |
+| **Mutate** | `replace_passage` | Replace an exact single- or multi-paragraph quote cleanly |
+| **Mutate** | `set_scene_sheet` | Update scene dramaturgy metadata (POV, goal, conflict, turn, change, polarity, cast) |
+| **Mutate** | `create_chapter` | Create a new chapter in `book.json` and initialize its prose file |
+| **Mutate** | `upsert_note` | Create or update a Story Bible card (writes to shared series World Bible when linked) |
+| **Mutate** | `derive_bible` | Scan manuscript prose to derive Bible notes, aliases, co-occurrence edges, and links |
+| **Mutate** | `link_entities` | Create or update a typed edge between Bible cards or scenes |
+| **Mutate** | `assign_outline_beat` | Place a scene into a beat of any narrative outline framework |
+| **Mutate** | `create_snapshot` | Create a NEO-compatible project snapshot |
+| **Lease** | `acquire_lock` | Acquire a cooperative time-bounded resource lease |
+| **Lease** | `release_lock` | Release a cooperative resource lease |
+
+---
+
+## Development
+
+```bash
+mise install      # Install pinned go (1.27.4), golangci-lint (2.15.0), vale (3.24.0)
+mise run fmt      # Format all Go sources
+mise run lint     # Strict golangci-lint v2 check
+mise run vuln     # Run govulncheck vulnerability scan
+mise run test     # Run all unit and integration tests
+mise run fuzz     # Run fuzz smoke tests on parsers, linker, and comment re-anchoring
+mise run build    # Build static pure-Go binary (./novel)
+mise run ci       # Full local CI pipeline
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the internal architecture and on-disk storage specification.
