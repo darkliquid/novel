@@ -46,13 +46,17 @@ go fix ./...
 golangci-lint run --fix ./... || true
 """
 
+[tasks.vuln]
+description = "Scan dependencies for known vulnerabilities with govulncheck"
+run = "mkdir -p .tmp && go run golang.org/x/vuln/cmd/govulncheck@latest ./..."
+
 [tasks.check]
 description = "Run lint and unit tests"
 depends = ["lint", "test"]
 
 [tasks.ci]
 description = "Run full local CI pipeline"
-depends = ["fmt", "lint", "test", "fuzz", "build"]
+depends = ["fmt", "lint", "vuln", "test", "fuzz", "build"]
 
 [tasks.clean]
 description = "Clean build artifacts and temporary directories"
