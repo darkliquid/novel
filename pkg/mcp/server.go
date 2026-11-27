@@ -15,6 +15,7 @@ import (
 	"github.com/darkliquid/novel-mcp/pkg/comments"
 	"github.com/darkliquid/novel-mcp/pkg/core"
 	"github.com/darkliquid/novel-mcp/pkg/index"
+	"github.com/darkliquid/novel-mcp/pkg/interop"
 	"github.com/darkliquid/novel-mcp/pkg/linker"
 	"github.com/darkliquid/novel-mcp/pkg/lint"
 	"github.com/darkliquid/novel-mcp/pkg/lock"
@@ -29,6 +30,7 @@ import (
 const (
 	defaultLeaseTTL            = 5 * time.Minute
 	defaultUncardedMinMentions = 3
+	statsFormatJSON            = "json"
 )
 
 // Server wraps novel-mcp domain operations into an MCP server with Write Policy
@@ -305,6 +307,37 @@ type (
 	releaseOut struct {
 		Released bool `json:"released"`
 	}
+	granularStatsIn struct {
+		Granularity string `json:"granularity,omitempty" jsonschema:"novel | act | chapter | scene | all (default all)"`
+		Framework   string `json:"framework,omitempty"   jsonschema:"Outline framework for act grouping"`
+		Format      string `json:"format,omitempty"      jsonschema:"json (default) | csv | tsv | ndjson"`
+	}
+	granularStatsOut struct {
+		Report   *stats.GranularStatsReport `json:"report,omitempty"`
+		Format   string                     `json:"format"`
+		Exported string                     `json:"exported,omitempty"`
+	}
+	compareStatsIn struct {
+		Mode        string `json:"mode,omitempty"        jsonschema:"trajectory (default) or version"`
+		Granularity string `json:"granularity,omitempty" jsonschema:"novel | act | chapter | scene"`
+		Framework   string `json:"framework,omitempty"   jsonschema:"Outline framework for act grouping"`
+		FromRef     string `json:"fromRef,omitempty"     jsonschema:"Start snapshot ref (earliest, latest, name, or working)"`
+		ToRef       string `json:"toRef,omitempty"       jsonschema:"Target ref (working, latest, or snapshot name)"`
+		Format      string `json:"format,omitempty"      jsonschema:"json (default) | csv | tsv | ndjson"`
+	}
+	compareStatsOut struct {
+		Mode        string                          `json:"mode"`
+		Granularity string                          `json:"granularity"`
+		Trajectory  []stats.MetricDelta             `json:"trajectory,omitempty"`
+		VersionDiff *stats.SnapshotComparisonReport `json:"versionDiff,omitempty"`
+		Format      string                          `json:"format"`
+		Exported    string                          `json:"exported,omitempty"`
+	}
+	deriveBibleIn struct {
+		MinMentions    int  `json:"minMentions,omitempty"    jsonschema:"Minimum recurring proper-noun mentions (default 2)"`
+		AutoLinkProse  bool `json:"autoLinkProse,omitempty"  jsonschema:"Insert <span data-entity=...> links on first scene mention"`
+		PopulateSheets bool `json:"populateSheets,omitempty" jsonschema:"Populate scene sheets with derived cast/POV/location"`
+	}
 )
 
 func (s *Server) registerReadTools() {
@@ -340,6 +373,14 @@ func (s *Server) registerReadTools() {
 		Name:        "get_stats",
 		Description: "Compute readability scores, stylometrics (burstiness, MATTR-100, dialogue %), pacing quartiles, and character presence.",
 	}, s.handleGetStats)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "get_granular_stats",
+		Description: "Compute readability and stylometrics broken down by novel/act/chapter/scene with optional CSV/TSV/NDJSON export.",
+	}, s.handleGetGranularStats)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "compare_stats",
+		Description: "Compare metrics sequentially across scenes/chapters/acts (trajectory) or across snapshots (version) with CSV/TSV/NDJSON export.",
+	}, s.handleCompareStats)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "lint_prose",
 		Description: "Run native fiction/AI-tell diagnostics and optional Vale rules with dialogue masking.",
@@ -405,6 +446,10 @@ func (s *Server) registerBibleAndOutlineTools() {
 		Name:        "upsert_note",
 		Description: "Create or update a Story Bible note (character, location, faction, object, event, rule, secret, plot, theme, idea, question).",
 	}, s.handleUpsertNote)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "derive_bible",
+		Description: "Scan manuscript chapters for recurring entities, aliases, and co-occurrence edges to enrich the Story Bible.",
+	}, s.handleDeriveBible)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "link_entities",
 		Description: "Create or update a typed edge between two Bible cards or scenes.",
@@ -639,6 +684,108 @@ func (s *Server) handleGetStats(
 		return nil, stats.ProjectStatsReport{}, err
 	}
 	return nil, rep, nil
+}
+
+func (s *Server) handleGetGranularStats(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in granularStatsIn,
+) (*mcp.CallToolResult, granularStatsOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, granularStatsOut{}, err
+	}
+	rep, err := stats.ComputeGranularStats(proj, in.Framework)
+	if err != nil {
+		return nil, granularStatsOut{}, err
+	}
+	gran := stats.Granularity(strings.ToLower(strings.TrimSpace(in.Granularity)))
+	if gran == "" {
+		gran = stats.GranularityAll
+	}
+	fmtName := strings.ToLower(strings.TrimSpace(in.Format))
+	if fmtName != "" && fmtName != statsFormatJSON {
+		exported, fErr := stats.FormatUnits(rep.SelectUnits(gran), fmtName)
+		if fErr != nil {
+			return nil, granularStatsOut{}, fErr
+		}
+		return nil, granularStatsOut{Format: fmtName, Exported: exported}, nil
+	}
+	return nil, granularStatsOut{Report: &rep, Format: statsFormatJSON}, nil
+}
+
+func (s *Server) handleCompareStats(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in compareStatsIn,
+) (*mcp.CallToolResult, compareStatsOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, compareStatsOut{}, err
+	}
+	mode := strings.ToLower(strings.TrimSpace(in.Mode))
+	if mode == "" {
+		mode = "trajectory"
+	}
+	fmtName := strings.ToLower(strings.TrimSpace(in.Format))
+	if fmtName == "" {
+		fmtName = statsFormatJSON
+	}
+	if mode == "version" {
+		return compareVersionStats(proj, in, fmtName)
+	}
+	rep, err := stats.ComputeGranularStats(proj, in.Framework)
+	if err != nil {
+		return nil, compareStatsOut{}, err
+	}
+	gran := stats.Granularity(strings.ToLower(strings.TrimSpace(in.Granularity)))
+	if gran == "" || gran == stats.GranularityNovel || gran == stats.GranularityAll {
+		gran = stats.GranularityScene
+	}
+	deltas := stats.ComputeSequentialTrajectory(rep.SelectUnits(gran))
+	out := compareStatsOut{Mode: "trajectory", Granularity: string(gran), Format: fmtName}
+	if fmtName != statsFormatJSON {
+		exported, fErr := stats.FormatDeltas(deltas, fmtName)
+		if fErr != nil {
+			return nil, compareStatsOut{}, fErr
+		}
+		out.Exported = exported
+		return nil, out, nil
+	}
+	out.Trajectory = deltas
+	return nil, out, nil
+}
+
+func compareVersionStats(
+	proj *storage.Project,
+	in compareStatsIn,
+	fmtName string,
+) (*mcp.CallToolResult, compareStatsOut, error) {
+	gran := stats.Granularity(strings.ToLower(strings.TrimSpace(in.Granularity)))
+	if gran == "" {
+		gran = stats.GranularityChapter
+	}
+	fromRef := firstNonEmpty(in.FromRef, "earliest")
+	toRef := firstNonEmpty(in.ToRef, "working")
+	cmp, err := stats.CompareVersions(proj, fromRef, toRef, gran)
+	if err != nil {
+		return nil, compareStatsOut{}, err
+	}
+	out := compareStatsOut{Mode: "version", Granularity: string(cmp.Granularity), Format: fmtName}
+	if fmtName != statsFormatJSON {
+		rows := cmp.UnitDeltas
+		if len(rows) == 0 {
+			rows = []stats.MetricDelta{cmp.Overall}
+		}
+		exported, fErr := stats.FormatDeltas(rows, fmtName)
+		if fErr != nil {
+			return nil, compareStatsOut{}, fErr
+		}
+		out.Exported = exported
+		return nil, out, nil
+	}
+	out.VersionDiff = &cmp
+	return nil, out, nil
 }
 
 func loadPlainForLint(proj *storage.Project, sceneSpec string) (string, string, error) {
@@ -1231,6 +1378,36 @@ func (s *Server) handleUpsertNote(
 		})
 	})
 	return nil, saved, err
+}
+
+func (s *Server) handleDeriveBible(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in deriveBibleIn,
+) (*mcp.CallToolResult, interop.DeriveResult, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, interop.DeriveResult{}, err
+	}
+	var res interop.DeriveResult
+	err := s.withMutationLock(ctx, "bible", s.actor, func(proj *storage.Project) error {
+		dRes, dErr := interop.DeriveBibleAndLinks(proj, interop.DeriveOptions{
+			MinMentions:    in.MinMentions,
+			AutoLinkProse:  in.AutoLinkProse,
+			PopulateSheets: in.PopulateSheets,
+		})
+		if dErr != nil {
+			return dErr
+		}
+		res = dRes
+		return AppendJournal(proj, core.JournalEntry{
+			Actor:   s.actor,
+			Policy:  string(s.policy),
+			Action:  "derive_bible",
+			Target:  "bible",
+			Summary: fmt.Sprintf("Derived %d notes and %d edges", res.NotesCreated, res.EdgesCreated),
+		})
+	})
+	return nil, res, err
 }
 
 func (s *Server) handleLinkEntities(

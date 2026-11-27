@@ -19,6 +19,7 @@ const (
 	twoArgs                = 2
 	defaultVizDepth        = 2
 	defaultAuditMinMention = 3
+	defaultImportMinMent   = 2
 )
 
 var assetCmd = &cobra.Command{
@@ -190,6 +191,15 @@ var importCmd = &cobra.Command{
 	Short: "Import external novel formats",
 }
 
+var (
+	importTitle       string
+	importAuthor      string
+	importDeriveBible bool
+	importMinMentions int
+	importLinkProse   bool
+	importPopulateSh  bool
+)
+
 var importMondoCmd = &cobra.Command{
 	Use:   "mondowrite <src-dir> <dst-dir>",
 	Short: "Import a MondoWrite project into a NEO-compatible novel project",
@@ -203,6 +213,56 @@ var importMondoCmd = &cobra.Command{
 			return printJSON(res)
 		}
 		fmt.Printf("Imported %d chapters, %d scenes, %d notes, %d edges into %s\n",
+			res.Chapters, res.Scenes, res.Notes, res.Edges, args[1])
+		return nil
+	},
+}
+
+var importMarkdownCmd = &cobra.Command{
+	Use:   "markdown <src-file.md> <dst-dir>",
+	Short: "Import a monolithic Markdown manuscript and optionally derive its Story Bible",
+	Args:  cobra.ExactArgs(twoArgs),
+	RunE: func(_ *cobra.Command, args []string) error {
+		_, res, err := interop.ImportMarkdownFile(args[0], args[1], interop.ImportOptions{
+			Title:          importTitle,
+			Author:         importAuthor,
+			DeriveBible:    importDeriveBible,
+			MinMentions:    importMinMentions,
+			AutoLinkProse:  importLinkProse,
+			PopulateSheets: importPopulateSh,
+		})
+		if err != nil {
+			return err
+		}
+		if flagJSON {
+			return printJSON(res)
+		}
+		fmt.Printf("Imported Markdown: %d chapters, %d scenes, %d derived notes, %d derived edges into %s\n",
+			res.Chapters, res.Scenes, res.Notes, res.Edges, args[1])
+		return nil
+	},
+}
+
+var importEPUBCmd = &cobra.Command{
+	Use:   "epub <src-file.epub> <dst-dir>",
+	Short: "Import an EPUB into a NEO-compatible project and optionally derive its Story Bible",
+	Args:  cobra.ExactArgs(twoArgs),
+	RunE: func(_ *cobra.Command, args []string) error {
+		_, res, err := interop.ImportEPUB(args[0], args[1], interop.ImportOptions{
+			Title:          importTitle,
+			Author:         importAuthor,
+			DeriveBible:    importDeriveBible,
+			MinMentions:    importMinMentions,
+			AutoLinkProse:  importLinkProse,
+			PopulateSheets: importPopulateSh,
+		})
+		if err != nil {
+			return err
+		}
+		if flagJSON {
+			return printJSON(res)
+		}
+		fmt.Printf("Imported EPUB: %d chapters, %d scenes, %d derived notes, %d derived edges into %s\n",
 			res.Chapters, res.Scenes, res.Notes, res.Edges, args[1])
 		return nil
 	},
@@ -310,7 +370,18 @@ func init() {
 	vizGraphCmd.Flags().StringVar(&vizClusterBy, "cluster-by", "none", "Cluster mode: none or type")
 	vizCmd.AddCommand(vizGraphCmd, vizMatrixCmd, vizSetupsCmd)
 
-	importCmd.AddCommand(importMondoCmd)
+	for _, c := range []*cobra.Command{importMarkdownCmd, importEPUBCmd} {
+		c.Flags().StringVar(&importTitle, "title", "", "Override book title")
+		c.Flags().StringVar(&importAuthor, "author", "", "Override author name")
+		c.Flags().BoolVar(&importDeriveBible, "derive-bible", true, "Derive Story Bible nodes and co-occurrence edges")
+		c.Flags().
+			IntVar(&importMinMentions, "min-mentions", defaultImportMinMent, "Minimum mentions to create a derived Bible note")
+		c.Flags().
+			BoolVar(&importLinkProse, "link-prose", false, "Insert <span data-entity=...> links on first entity mention per scene")
+		c.Flags().
+			BoolVar(&importPopulateSh, "populate-sheets", true, "Populate derived cast, POV, and location on scene sheets")
+	}
+	importCmd.AddCommand(importMondoCmd, importMarkdownCmd, importEPUBCmd)
 	exportCmd.AddCommand(exportMarkdownCmd, exportBibleCmd)
 
 	mcpCmd.Flags().StringVar(&mcpPolicy, "policy", "", "Write policy override: ask|comment-only|autonomous")

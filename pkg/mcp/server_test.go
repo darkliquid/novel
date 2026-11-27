@@ -97,6 +97,57 @@ func TestMCPWritePoliciesAndMutations(t *testing.T) {
 	if ov.TotalWords == 0 {
 		t.Fatalf("expected non-zero totalWords in overview")
 	}
+
+	// 3. Test derive_bible, get_granular_stats (CSV), and compare_stats (trajectory & snapshot diff).
+	resWrite2, err := cs2.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "write_scene",
+		Arguments: map[string]any{
+			"scene":    "1",
+			"markdown": "Brandon stepped onto North Pier under sodium lamps. \"Hold still,\" Brandon whispered to Mira.",
+			"mode":     "append",
+		},
+	})
+	if err != nil || resWrite2.IsError {
+		t.Fatalf("append write_scene failed: err=%v res=%+v", err, resWrite2)
+	}
+
+	resDerive, err := cs2.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "derive_bible",
+		Arguments: map[string]any{"minMentions": 2, "populateSheets": true},
+	})
+	if err != nil || resDerive.IsError {
+		t.Fatalf("derive_bible failed: err=%v res=%+v", err, resDerive)
+	}
+	if !strings.Contains(resDerive.Content[0].(*sdkmcp.TextContent).Text, "Brandon") {
+		t.Fatalf("expected Brandon in derived Bible output: %s", resDerive.Content[0].(*sdkmcp.TextContent).Text)
+	}
+
+	resGran, err := cs2.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "get_granular_stats",
+		Arguments: map[string]any{"granularity": "chapter", "format": "csv"},
+	})
+	if err != nil || resGran.IsError {
+		t.Fatalf("get_granular_stats failed: err=%v res=%+v", err, resGran)
+	}
+	if !strings.Contains(resGran.Content[0].(*sdkmcp.TextContent).Text, "word_count") {
+		t.Fatalf("expected CSV header in get_granular_stats output")
+	}
+
+	resSnap, err := cs2.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "create_snapshot",
+		Arguments: map[string]any{"kind": "m"},
+	})
+	if err != nil || resSnap.IsError {
+		t.Fatalf("create_snapshot failed: err=%v res=%+v", err, resSnap)
+	}
+
+	resCmp, err := cs2.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "compare_stats",
+		Arguments: map[string]any{"mode": "version", "fromRef": "latest", "toRef": "working", "granularity": "chapter"},
+	})
+	if err != nil || resCmp.IsError {
+		t.Fatalf("compare_stats failed: err=%v res=%+v", err, resCmp)
+	}
 }
 
 func connectInMemory(ctx context.Context, t *testing.T, srv *sdkmcp.Server) *sdkmcp.ClientSession {

@@ -8,10 +8,14 @@ import (
 
 	"github.com/darkliquid/novel-mcp/pkg/bible"
 	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel-mcp/pkg/interop"
 	"github.com/darkliquid/novel-mcp/pkg/outline"
 )
 
-const linkArgsCount = 2
+const (
+	linkArgsCount            = 2
+	defaultDeriveMinMentions = 2
+)
 
 var noteCmd = &cobra.Command{
 	Use:   "note",
@@ -29,7 +33,7 @@ var (
 )
 
 var noteListCmd = &cobra.Command{
-	Use:   "list",
+	Use:   subcmdList,
 	Short: "List Story Bible notes",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		proj, err := openProj()
@@ -85,6 +89,41 @@ var noteUpsertCmd = &cobra.Command{
 			return printJSON(saved)
 		}
 		fmt.Printf("Saved %s note %q (%s)\n", saved.Type, saved.Title, saved.ID)
+		return nil
+	},
+}
+
+var (
+	deriveMinMentions    int
+	deriveLinkProse      bool
+	derivePopulateSheets bool
+)
+
+var noteDeriveCmd = &cobra.Command{
+	Use:   "derive",
+	Short: "Derive Story Bible notes, aliases, co-occurrence edges, and optional prose links from existing chapters",
+	RunE: func(_ *cobra.Command, _ []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		res, err := interop.DeriveBibleAndLinks(proj, interop.DeriveOptions{
+			MinMentions:    deriveMinMentions,
+			AutoLinkProse:  deriveLinkProse,
+			PopulateSheets: derivePopulateSheets,
+		})
+		if err != nil {
+			return err
+		}
+		if flagJSON {
+			return printJSON(res)
+		}
+		fmt.Printf("Derived %d new note(s), %d edge(s), %d updated scene sheet(s)\n",
+			res.NotesCreated, res.EdgesCreated, res.ScenesUpdated)
+		for _, ent := range res.Entities {
+			fmt.Printf("- [%s] %s (id=%s, mentions=%d, first_scene=%d)\n",
+				ent.Type, ent.Title, ent.ID, ent.Mentions, ent.FirstScene)
+		}
 		return nil
 	},
 }
@@ -210,7 +249,13 @@ func init() {
 	noteUpsertCmd.Flags().StringVar(&noteBody, "body", "", "Note body text")
 	noteUpsertCmd.Flags().StringVar(&noteBodyFile, "body-file", "", "Read note body from file")
 	_ = noteUpsertCmd.MarkFlagRequired("title")
-	noteCmd.AddCommand(noteListCmd, noteUpsertCmd)
+	noteDeriveCmd.Flags().
+		IntVar(&deriveMinMentions, "min-mentions", defaultDeriveMinMentions, "Minimum mentions to create a Bible note")
+	noteDeriveCmd.Flags().
+		BoolVar(&deriveLinkProse, "link-prose", false, "Wrap first mention per scene with <span data-entity=...>")
+	noteDeriveCmd.Flags().
+		BoolVar(&derivePopulateSheets, "populate-sheets", true, "Populate derived cast, POV, and location on scene sheets")
+	noteCmd.AddCommand(noteListCmd, noteUpsertCmd, noteDeriveCmd)
 
 	linkCmd.Flags().StringVar(&linkCat, "category", "relationship", "Edge category")
 	linkCmd.Flags().StringVar(&linkLabel, "label", "", "Edge label")

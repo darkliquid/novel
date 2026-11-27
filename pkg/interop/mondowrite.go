@@ -146,7 +146,10 @@ func clearDefaultChapter(proj *storage.Project) {
 		return
 	}
 	defID := proj.Manifest.ChapterOrder[0]
-	_ = os.Remove(proj.ChapterPath(defID))
+	if root, err := os.OpenRoot(filepath.Join(proj.Root, "chapters")); err == nil {
+		_ = root.Remove(filepath.Base(proj.ChapterPath(defID)))
+		_ = root.Close()
+	}
 	delete(proj.Manifest.ChapterTitles, defID)
 	delete(proj.Manifest.ChapterNotes, defID)
 	proj.Manifest.ChapterOrder = nil

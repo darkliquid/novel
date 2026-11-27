@@ -20,10 +20,12 @@
    - Out-of-the-box pure-Go `BuiltinEmbedder` (384-dim subword + stemmed n-gram random projection) plus first-class `HTTPEmbedder` (Ollama `/api/embed` and OpenAI-compatible `/v1/embeddings`).
 6. **Multi-Framework Outlines:**
    - Separates physical manuscript spine (`book.json`) from structural outline projections (`outlines/*.json`): `flat`, `three-act`, `save-the-cat`, `story-circle`, `snowflake`, `seven-point`, `heros-journey`, `five-act`, `six-stages`, `kishotenketsu`, `romance`, `mystery`.
-7. **Deterministic Prose Telemetry & Vale Linting:**
-   - Native Go readability (Flesch, FK Grade, Gunning Fog, SMOG, Coleman-Liau, ARI, Dale-Chall), stylometrics (burstiness, MATTR-100, dialogue ratio, POV pronouns, pacing quartiles, polarity streaks), AI-tell & UK/US drift rules, plus embedded `NovelCraft` & `AITells` Vale styles with offset-preserving link/dialogue masking.
-8. **Hierarchical Editorial Comments & Visualisation:**
+7. **Deterministic Prose Telemetry, Multi-Granularity Comparisons & Vale Linting:**
+   - Native Go readability (Flesch, FK Grade, Gunning Fog, SMOG, Coleman-Liau, ARI), stylometrics (burstiness, MATTR-100, dialogue ratio, POV pronouns, pacing quartiles, polarity streaks), multi-granularity breakdowns (`novel`, `act`, `chapter`, `scene` with voice-drift z-scores), scene-to-scene trajectory and snapshot-to-snapshot diffs, exportable `CSV`/`TSV`/`NDJSON`/`JSON` tables, AI-tell rules, plus embedded `NovelCraft` & `AITells` Vale styles with dialogue masking.
+8. **Hierarchical Editorial Comments, Importers & Agent Skills:**
    - Comments/todos anchored at `book`, `act`, `chapter`, `scene`, `paragraph`, `sentence`, `span`, or `note` granularity with fuzzy prefix/quote/suffix + SimHash re-anchoring across edits.
+   - Pure-Go importers for EPUB (`META-INF/container.xml` + OPF spine XHTML), giant Markdown manuscripts, and MondoWrite projects with automatic Story Bible entity, alias, co-occurrence edge, and prose-link derivation (`novel import`, `novel note derive`, MCP `derive_bible`).
+   - Embedded agent skill workflows exported cleanly via `novel skills list|show|export`.
    - Filterable Graphviz `DOT` & Mermaid generators, Setup→Payoff graphs, and character presence matrices.
 
 ## On-Disk Project Layout

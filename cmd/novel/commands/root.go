@@ -10,6 +10,8 @@ import (
 	"github.com/darkliquid/novel-mcp/pkg/storage"
 )
 
+const subcmdList = "list"
+
 // Build metadata injected by GoReleaser.
 var (
 	Version   = "dev"

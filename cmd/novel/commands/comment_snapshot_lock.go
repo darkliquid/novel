@@ -57,7 +57,7 @@ var commentAddCmd = &cobra.Command{
 }
 
 var commentListCmd = &cobra.Command{
-	Use:   "list",
+	Use:   subcmdList,
 	Short: "List editorial todos and comments",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		proj, err := openProj()

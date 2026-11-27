@@ -11,12 +11,14 @@ import (
 	"github.com/darkliquid/novel-mcp/pkg/lint"
 	"github.com/darkliquid/novel-mcp/pkg/rag"
 	"github.com/darkliquid/novel-mcp/pkg/stats"
+	"github.com/darkliquid/novel-mcp/pkg/storage"
 )
 
 const (
 	defaultSearchLimit    = 10
 	defaultContextTailW   = 300
 	defaultContextRAGTopK = 5
+	statsExportFilePerm   = 0o600
 )
 
 var (
@@ -122,31 +124,196 @@ var contextCmd = &cobra.Command{
 	},
 }
 
+var (
+	statsGranularity string
+	statsFramework   string
+	statsFormat      string
+	statsOutFile     string
+	compareFromRef   string
+	compareToRef     string
+)
+
 var statsCmd = &cobra.Command{
 	Use:   "stats",
-	Short: "Compute readability, stylometrics, pacing quartiles, and cast presence",
+	Short: "Compute readability, stylometrics, multi-granularity breakdowns, and exportable comparisons",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		proj, err := openProj()
 		if err != nil {
 			return err
 		}
-		rep, err := stats.ComputeProjectStats(proj)
+		if statsGranularity == "" && statsFormat == "" && statsOutFile == "" {
+			return runLegacyProjectStats(proj)
+		}
+		rep, err := stats.ComputeGranularStats(proj, statsFramework)
 		if err != nil {
 			return err
 		}
-		if flagJSON {
-			return printJSON(rep)
+		gran := stats.Granularity(statsGranularity)
+		if gran == "" {
+			gran = stats.GranularityNovel
 		}
-		fmt.Printf("# Stats — %s (%d chapters, %d scenes, %d words)\n",
-			rep.ProjectTitle, rep.ChapterCount, rep.SceneCount, rep.Readability.Words)
-		fmt.Printf("Readability: Flesch=%.1f | FK-Grade=%.1f | Fog=%.1f | SMOG=%.1f | Read=%.1f min\n",
-			rep.Readability.FleschReadingEase, rep.Readability.FleschKincaidGrade,
-			rep.Readability.GunningFog, rep.Readability.SMOGIndex, rep.Readability.ReadingTimeMinutes)
-		fmt.Printf("Voice: AvgSent=%.1fw | Burstiness=%.3f | MATTR-100=%.4f | Dialogue=%.1f%% | EmDash/1k=%.2f\n",
-			rep.Stylometrics.SentenceLength.Avg, rep.Stylometrics.SentenceLength.Burstiness,
-			rep.Stylometrics.MATTR100, rep.Stylometrics.DialogueRatioPct, rep.Stylometrics.EmDashesPer1K)
+		units := rep.SelectUnits(gran)
+		fmtName := effectiveStatsFormat()
+		if fmtName != "text" {
+			return emitFormattedUnits(units, rep, fmtName, statsOutFile)
+		}
+		printGranularUnitsText(rep, gran, units)
 		return nil
 	},
+}
+
+var statsTrajectoryCmd = &cobra.Command{
+	Use:   "trajectory",
+	Short: "Compare sequential unit-to-unit deltas across scenes, chapters, or acts",
+	RunE: func(_ *cobra.Command, _ []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		rep, err := stats.ComputeGranularStats(proj, statsFramework)
+		if err != nil {
+			return err
+		}
+		gran := stats.Granularity(statsGranularity)
+		if gran == "" || gran == stats.GranularityNovel || gran == stats.GranularityAll {
+			gran = stats.GranularityScene
+		}
+		deltas := stats.ComputeSequentialTrajectory(rep.SelectUnits(gran))
+		return emitDeltasOutput(deltas, nil, "Trajectory ("+string(gran)+")")
+	},
+}
+
+var statsCompareCmd = &cobra.Command{
+	Use:   "compare",
+	Short: "Compare readability and voice metrics between two snapshots or working tree",
+	RunE: func(_ *cobra.Command, _ []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		gran := stats.Granularity(statsGranularity)
+		if gran == "" {
+			gran = stats.GranularityChapter
+		}
+		cmp, err := stats.CompareVersions(proj, compareFromRef, compareToRef, gran)
+		if err != nil {
+			return err
+		}
+		return emitDeltasOutput(
+			cmp.UnitDeltas,
+			&cmp,
+			fmt.Sprintf("Compare %s -> %s (%s)", cmp.FromRef, cmp.ToRef, cmp.Granularity),
+		)
+	},
+}
+
+func runLegacyProjectStats(proj *storage.Project) error {
+	rep, err := stats.ComputeProjectStats(proj)
+	if err != nil {
+		return err
+	}
+	if flagJSON {
+		return printJSON(rep)
+	}
+	fmt.Printf("# Stats — %s (%d chapters, %d scenes, %d words)\n",
+		rep.ProjectTitle, rep.ChapterCount, rep.SceneCount, rep.Readability.Words)
+	fmt.Printf("Readability: Flesch=%.1f | FK-Grade=%.1f | Fog=%.1f | SMOG=%.1f | Read=%.1f min\n",
+		rep.Readability.FleschReadingEase, rep.Readability.FleschKincaidGrade,
+		rep.Readability.GunningFog, rep.Readability.SMOGIndex, rep.Readability.ReadingTimeMinutes)
+	fmt.Printf("Voice: AvgSent=%.1fw | Burstiness=%.3f | MATTR-100=%.4f | Dialogue=%.1f%% | EmDash/1k=%.2f\n",
+		rep.Stylometrics.SentenceLength.Avg, rep.Stylometrics.SentenceLength.Burstiness,
+		rep.Stylometrics.MATTR100, rep.Stylometrics.DialogueRatioPct, rep.Stylometrics.EmDashesPer1K)
+	return nil
+}
+
+func effectiveStatsFormat() string {
+	if statsFormat != "" {
+		return strings.ToLower(strings.TrimSpace(statsFormat))
+	}
+	if flagJSON {
+		return "json"
+	}
+	return "text"
+}
+
+func emitFormattedUnits(units []stats.UnitStats, rep stats.GranularStatsReport, fmtName, outFile string) error {
+	var body string
+	if fmtName == "json" && (statsGranularity == "" || statsGranularity == string(stats.GranularityAll)) {
+		if outFile == "" {
+			return printJSON(rep)
+		}
+		formatted, err := stats.FormatUnits(units, "json")
+		if err != nil {
+			return err
+		}
+		body = formatted
+	} else {
+		formatted, err := stats.FormatUnits(units, fmtName)
+		if err != nil {
+			return err
+		}
+		body = formatted
+	}
+	return writeOrPrintStats(body, outFile)
+}
+
+func emitDeltasOutput(deltas []stats.MetricDelta, cmp *stats.SnapshotComparisonReport, heading string) error {
+	fmtName := effectiveStatsFormat()
+	if fmtName != "text" {
+		if fmtName == "json" && cmp != nil && statsOutFile == "" {
+			return printJSON(cmp)
+		}
+		rows := deltas
+		if len(rows) == 0 && cmp != nil {
+			rows = []stats.MetricDelta{cmp.Overall}
+		}
+		body, err := stats.FormatDeltas(rows, fmtName)
+		if err != nil {
+			return err
+		}
+		return writeOrPrintStats(body, statsOutFile)
+	}
+	fmt.Printf("# %s\n", heading)
+	if cmp != nil {
+		fmt.Printf("Overall: words %+d (%d->%d) | avgSent %+.2f | burst %+.3f | dialogue %+.1f%% | FK %+.2f\n",
+			cmp.Overall.WordCountDelta, cmp.Overall.FromWords, cmp.Overall.ToWords,
+			cmp.Overall.AvgSentLenDelta, cmp.Overall.BurstinessDelta,
+			cmp.Overall.DialogueDeltaPct, cmp.Overall.FKGradeDelta)
+	}
+	for _, d := range deltas {
+		fmt.Printf("- %s -> %s: words %+d (%d->%d) | avgSent %+.2f | burst %+.3f | dialogue %+.1f%%\n",
+			d.FromTitle, d.ToTitle, d.WordCountDelta, d.FromWords, d.ToWords,
+			d.AvgSentLenDelta, d.BurstinessDelta, d.DialogueDeltaPct)
+	}
+	return nil
+}
+
+func writeOrPrintStats(body, outFile string) error {
+	if outFile == "" {
+		fmt.Print(body)
+		return nil
+	}
+	return storage.WriteFileAtomic(outFile, []byte(body), statsExportFilePerm)
+}
+
+func printGranularUnitsText(rep stats.GranularStatsReport, gran stats.Granularity, units []stats.UnitStats) {
+	fmt.Printf("# Stats (%s, gran=%s, framework=%s)\n", rep.ProjectTitle, gran, rep.Framework)
+	for _, u := range units {
+		fmt.Printf(
+			"- [%s #%d] %s (%s): %d words (%.1f%%) | FK=%.1f | AvgSent=%.1f | Burst=%.3f | Dial=%.1f%% | DriftZ=%.2f\n",
+			u.Granularity,
+			u.Index,
+			u.Title,
+			u.ID,
+			u.WordCount,
+			u.WordSharePct,
+			u.Readability.FleschKincaidGrade,
+			u.Stylometrics.SentenceLength.Avg,
+			u.Stylometrics.SentenceLength.Burstiness,
+			u.Stylometrics.DialogueRatioPct,
+			u.VoiceDriftZ,
+		)
+	}
 }
 
 var (
@@ -221,6 +388,19 @@ func init() {
 	contextCmd.Flags().StringVar(&ctxScene, "scene", "1", "Target scene selector")
 	contextCmd.Flags().IntVar(&ctxTailWords, "tail-words", defaultContextTailW, "Trailing words from previous scene")
 	contextCmd.Flags().IntVar(&ctxRAGTopK, "rag-top-k", defaultContextRAGTopK, "Number of RAG passages")
+
+	statsCmd.PersistentFlags().
+		StringVar(&statsGranularity, "granularity", "", "Granularity: novel | act | chapter | scene | all")
+	statsCmd.PersistentFlags().
+		StringVar(&statsFramework, "framework", "", "Outline framework for act grouping (default active/three-act)")
+	statsCmd.PersistentFlags().StringVar(&statsFormat, "format", "", "Output format: text | json | csv | tsv | ndjson")
+	statsCmd.PersistentFlags().StringVar(&statsOutFile, "out", "", "Write stats/export output to a file path")
+
+	statsCompareCmd.Flags().
+		StringVar(&compareFromRef, "from", "earliest", "Base snapshot ref: earliest | latest | <snapshot-name> | working")
+	statsCompareCmd.Flags().
+		StringVar(&compareToRef, "to", "working", "Target ref: working | latest | earliest | <snapshot-name>")
+	statsCmd.AddCommand(statsTrajectoryCmd, statsCompareCmd)
 
 	lintCmd.Flags().StringVar(&lintScene, "scene", "", "Optional scene selector")
 	lintCmd.Flags().BoolVar(&lintIncludeDialogue, "include-dialogue", false, "Include quoted dialogue in lint rules")
