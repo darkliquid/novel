@@ -180,9 +180,14 @@ func joinTargetOSPath(goos string, elem ...string) string {
 }
 
 // ResolveProjectRoot walks up from dir (up to maxConfigAncestorWalk levels) to find
-// an enclosing directory containing book.json, returning absDir unchanged if none is found.
+// an enclosing directory containing book.json. When dir is empty or "." and no enclosing
+// book.json is found in pwd, it falls back to NOVEL_PROJECT or layered config's "project" field.
 func ResolveProjectRoot(dir string) string {
-	absDir, err := filepath.Abs(dir)
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		trimmed = "."
+	}
+	absDir, err := filepath.Abs(trimmed)
 	if err != nil {
 		return dir
 	}
@@ -197,7 +202,28 @@ func ResolveProjectRoot(dir string) string {
 		}
 		cur = parent
 	}
-	return absDir
+	if trimmed != "." {
+		return absDir
+	}
+	return fallbackProjectRoot(absDir)
+}
+
+func fallbackProjectRoot(absDir string) string {
+	if envProj := strings.TrimSpace(os.Getenv("NOVEL_PROJECT")); envProj != "" {
+		if absEnv, aErr := filepath.Abs(envProj); aErr == nil {
+			return absEnv
+		}
+		return envProj
+	}
+	cfg, _, lErr := LoadLayeredConfig(absDir, "")
+	if lErr != nil || strings.TrimSpace(cfg.Project) == "" {
+		return absDir
+	}
+	cfgProj := strings.TrimSpace(cfg.Project)
+	if !filepath.IsAbs(cfgProj) {
+		cfgProj = filepath.Join(absDir, cfgProj)
+	}
+	return filepath.Clean(cfgProj)
 }
 
 // CandidateConfigPaths returns config paths ordered from highest to lowest precedence,
@@ -271,6 +297,9 @@ func LoadConfigFile(path string) (core.LocalConfig, bool, error) {
 // MergeLocalConfig overlays high-precedence config values onto low-precedence defaults.
 func MergeLocalConfig(high, low core.LocalConfig) core.LocalConfig {
 	out := low
+	if v := strings.TrimSpace(high.Project); v != "" {
+		out.Project = v
+	}
 	if v := strings.TrimSpace(high.Author); v != "" {
 		out.Author = v
 	}

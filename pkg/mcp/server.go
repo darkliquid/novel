@@ -48,7 +48,8 @@ type Server struct {
 
 // NewServer constructs a configured MCP server for the novel project at projectRoot.
 func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*Server, error) {
-	proj, err := storage.OpenProject(projectRoot)
+	resolvedRoot := storage.ResolveProjectRoot(projectRoot)
+	proj, err := storage.OpenProject(resolvedRoot)
 	if err != nil {
 		return nil, err
 	}

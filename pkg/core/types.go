@@ -171,6 +171,7 @@ type AuthorConfig struct {
 // LocalConfig represents layered configuration loaded with precedence:
 // <project>/.novel.json -> <series>/.novel.json -> ~/.config/novel/config.json -> /etc/novel/config.json.
 type LocalConfig struct {
+	Project     string       `json:"project,omitempty"`
 	Author      string       `json:"author,omitempty"`
 	AuthorInfo  AuthorConfig `json:"authorInfo,omitzero"`
 	WritePolicy WritePolicy  `json:"writePolicy,omitempty"`

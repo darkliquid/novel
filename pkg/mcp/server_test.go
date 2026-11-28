@@ -390,6 +390,43 @@ func TestMCPLayeredConfigDiscoveryWithoutCLIArgs(t *testing.T) {
 	}
 }
 
+func TestMCPPWDAndNestedSubdirDiscovery(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "pwd-novel")
+	if _, err := storage.InitProject(dir, "PWD Novel", "Primary", core.ProseFormatNEOHTML); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.UpdateConfigFile(storage.ProjectConfigPath(dir), func(cfg *core.LocalConfig) {
+		cfg.Author = "PWD Author"
+		cfg.WritePolicy = core.WritePolicyCommentOnly
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an MCP harness launching `novel mcp` with cwd inside chapters/ and no -p flag.
+	ctx := context.Background()
+	srv, err := novel_mcp.NewServer(filepath.Join(dir, "chapters"), "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := connectInMemory(ctx, t, srv.MCPServer())
+	defer cs.Close()
+
+	resOv, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{Name: "project_overview"})
+	if err != nil || resOv.IsError {
+		t.Fatalf("project_overview failed: err=%v res=%+v", err, resOv)
+	}
+	var ov struct {
+		Title        string `json:"title"`
+		ActiveAuthor string `json:"activeAuthor"`
+		WritePolicy  string `json:"writePolicy"`
+	}
+	_ = json.Unmarshal([]byte(resOv.Content[0].(*sdkmcp.TextContent).Text), &ov)
+	if ov.Title != "PWD Novel" || ov.ActiveAuthor != "PWD Author" || ov.WritePolicy != "comment-only" {
+		t.Fatalf("expected pwd/ancestor discovery to resolve PWD Novel & .novel.json, got %+v", ov)
+	}
+}
+
 func connectInMemory(ctx context.Context, t *testing.T, srv *sdkmcp.Server) *sdkmcp.ClientSession {
 	t.Helper()
 	t1, t2 := sdkmcp.NewInMemoryTransports()

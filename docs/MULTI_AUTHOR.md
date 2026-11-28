@@ -150,18 +150,20 @@ novel config set -p /path/to/alice-working-copy --author "Alice" --sync-transpor
 novel config show -p /path/to/alice-working-copy
 ```
 
-Then your MCP harness config only needs to point `-p` at **your own local working copy** (never the shared hub folder):
+When your MCP harness runs from inside your local working copy (`pwd`-aware tools like Antigravity, Claude Code, Codex CLI, or Cursor/VS Code), you can omit `-p` completely—`novel mcp` automatically discovers the enclosing `book.json` and `.novel.json` (falling back to `NOVEL_PROJECT` if set):
 
 ```json
 {
   "mcpServers": {
     "novel": {
       "command": "novel",
-      "args": ["mcp", "-p", "/path/to/alice-working-copy"]
+      "args": ["mcp"]
     }
   }
 }
 ```
+
+*(For desktop apps without a workspace `pwd`, pass `"-p", "/path/to/alice-working-copy"` or `"cwd": "/path/to/alice-working-copy"`—never point at the shared hub folder.)*
 
 *(CLI `--author` / `--policy` flags and `NOVEL_AUTHOR` / `NOVEL_WRITE_POLICY` env vars still take highest precedence if you need a one-off override. In Git mode, `novel sync --git` automatically excludes local `.novel.json` from shared commits so co-authors' local settings never collide.)*
 

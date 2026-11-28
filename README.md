@@ -209,26 +209,28 @@ novel config path -p /abs/path/to/my-novel
 
 ### Harness Configurations
 
-Replace `/abs/path/to/novel` (if not on `$PATH`, use `"command": "novel"`) and `/abs/path/to/my-novel` with your paths. When `.novel.json` or `~/.config/novel/config.json` already specifies `author` and `writePolicy`, MCP configs only need `["mcp", "-p", "/abs/path/to/my-novel"]` (explicit CLI flags `--author` and `--policy` remain available as overrides).
+**`-p` is optional whenever your harness launches `novel mcp` in your project directory (`pwd`):** `novel` defaults `-p` to `"."` and automatically walks upward to locate the enclosing `book.json` and `.novel.json` (plus your OS global config and optional `NOVEL_PROJECT` fallback).
+
+That means for **`pwd`-aware harnesses** (**Antigravity**, **Claude Code**, **OpenAI Codex CLI**, **Cursor / VS Code / Windsurf**), a single global `["mcp"]` entry works across whichever novel folder you currently have open—no per-project paths, `--author`, or `--policy` flags needed in CLI args:
 
 On startup, `novel mcp` also sends MCP protocol `instructions` (plus sync/conflict/series telemetry in `project_overview`) so compatible agents automatically know when to call `sync_project`, resolve `sync_conflict` comments, check `series_search`, and preserve offline human edits before writing.
 
 #### Antigravity (`agy`)
 
-Add to `~/.gemini/antigravity/mcp_config.json` (or your Antigravity MCP config file):
+Antigravity passes your active workspace folder as `pwd`, so add once to `~/.gemini/antigravity/mcp_config.json`:
 
 ```json
 {
   "mcpServers": {
     "novel": {
       "command": "novel",
-      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--author", "Alice", "--policy", "autonomous"]
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-Export skills so Antigravity discovers them automatically:
+*(Pass `"-p", "/abs/path/to/my-novel"` only if you want a fixed novel outside your active workspace.)* Export skills so Antigravity discovers them automatically:
 
 ```bash
 novel skills export .agents/skills
@@ -236,13 +238,13 @@ novel skills export .agents/skills
 
 #### Claude Code (`claude`)
 
-Register via CLI or commit `.mcp.json` at the root of your novel project:
+Claude Code launches stdio servers with your workspace `pwd`. Register once globally (`--scope user`) or commit `.mcp.json` at the root of your novel project:
 
 ```bash
-claude mcp add --transport stdio novel -- novel mcp -p /abs/path/to/my-novel --author "Alice" --policy autonomous
+claude mcp add --scope user --transport stdio novel -- novel mcp
 ```
 
-Or `.mcp.json`:
+Or project-scoped `.mcp.json`:
 
 ```json
 {
@@ -250,7 +252,7 @@ Or `.mcp.json`:
     "novel": {
       "type": "stdio",
       "command": "novel",
-      "args": ["mcp", "-p", ".", "--author", "Alice", "--policy", "autonomous"]
+      "args": ["mcp"]
     }
   }
 }
@@ -264,7 +266,7 @@ novel skills export .claude/skills
 
 #### Claude Desktop
 
-Add to `claude_desktop_config.json`:
+Because standalone desktop GUIs typically do not launch from a terminal `pwd`, point `-p` (or `cwd` / `NOVEL_PROJECT`) to your working copy in `claude_desktop_config.json`:
 - **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
 - **Linux:** `~/.config/Claude/claude_desktop_config.json`
 - **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
@@ -274,7 +276,7 @@ Add to `claude_desktop_config.json`:
   "mcpServers": {
     "novel": {
       "command": "/abs/path/to/novel",
-      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--author", "Alice", "--policy", "autonomous"]
+      "args": ["mcp", "-p", "/abs/path/to/my-novel"]
     }
   }
 }
@@ -282,26 +284,26 @@ Add to `claude_desktop_config.json`:
 
 #### OpenAI Codex CLI (`codex`)
 
-Add to `~/.codex/config.toml` (or `.codex/config.toml` inside your novel folder):
+Codex CLI passes your current working directory as `pwd`. Add once to `~/.codex/config.toml` (or per-project `.codex/config.toml`):
 
 ```toml
 [mcp_servers.novel]
 command = "novel"
-args = ["mcp", "-p", "/abs/path/to/my-novel", "--author", "Alice", "--policy", "autonomous"]
+args = ["mcp"]
 ```
 
 Codex also picks up exported skills from `.agents/skills` (`novel skills export .agents/skills`).
 
 #### Cursor / VS Code / Windsurf
 
-Add to `.cursor/mcp.json` or `.vscode/mcp.json`:
+Workspace editors pass your opened folder as `pwd`. Add to `.cursor/mcp.json` or `.vscode/mcp.json`:
 
 ```json
 {
   "mcpServers": {
     "novel": {
       "command": "novel",
-      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--author", "Alice", "--policy", "autonomous"]
+      "args": ["mcp"]
     }
   }
 }
