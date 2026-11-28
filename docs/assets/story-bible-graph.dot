@@ -1,0 +1,59 @@
+digraph StoryBible {
+  rankdir=LR;
+  bgcolor="transparent";
+  pad="0.25";
+  nodesep="0.45";
+  ranksep="0.75";
+  node [fontname="IBM Plex Mono, monospace", fontsize=11, style="filled,rounded", penwidth=1.4, margin="0.16,0.10"];
+  edge [fontname="IBM Plex Sans, sans-serif", fontsize=9.5, color="#64748b", fontcolor="#475569", penwidth=1.2, arrowsize=0.75];
+
+  subgraph cluster_character {
+    label="CHARACTER";
+    fontname="IBM Plex Mono, monospace";
+    fontsize=10;
+    fontcolor="#475569";
+    style="dashed,rounded";
+    color="#94a3b8";
+    "char-clara"  [label="Clara Vance\n(Protagonist)", shape=box, fillcolor="#dbeafe", color="#3b82f6", fontcolor="#0f172a"];
+    "char-julian" [label="Julian Mercer\n(Archivist)", shape=box, fillcolor="#dbeafe", color="#3b82f6", fontcolor="#0f172a"];
+    "char-mara"   [label="Mara\n(Foundry)", shape=box, fillcolor="#dbeafe", color="#3b82f6", fontcolor="#0f172a"];
+  }
+
+  subgraph cluster_location {
+    label="LOCATION";
+    fontname="IBM Plex Mono, monospace";
+    fontsize=10;
+    fontcolor="#475569";
+    style="dashed,rounded";
+    color="#94a3b8";
+    "loc-blackwood" [label="Blackwood Station\n(Meridian Tower)", shape=box, fillcolor="#dcfce7", color="#22c55e", fontcolor="#0f172a"];
+  }
+
+  subgraph cluster_faction {
+    label="FACTION";
+    fontname="IBM Plex Mono, monospace";
+    fontsize=10;
+    fontcolor="#475569";
+    style="dashed,rounded";
+    color="#94a3b8";
+    "fac-guild" [label="Clockmakers' Guild", shape=box, fillcolor="#ede9fe", color="#8b5cf6", fontcolor="#0f172a"];
+  }
+
+  subgraph cluster_object {
+    label="OBJECT";
+    fontname="IBM Plex Mono, monospace";
+    fontsize=10;
+    fontcolor="#475569";
+    style="dashed,rounded";
+    color="#94a3b8";
+    "obj-astrolabe" [label="Cracked Astrolabe\n(1901 Relic)", shape=box, fillcolor="#fef3c7", color="#f59e0b", fontcolor="#0f172a"];
+  }
+
+  "char-clara" -> "char-julian"   [label="trusted archivist partner"];
+  "char-clara" -> "char-mara"     [label="foundry confidante"];
+  "char-clara" -> "loc-blackwood" [label="stationed at"];
+  "char-clara" -> "fac-guild"     [label="senior horologist"];
+  "char-clara" -> "obj-astrolabe" [label="carries sight"];
+  "char-julian" -> "loc-blackwood" [label="catalogues vault"];
+  "char-mara" -> "obj-astrolabe"  [label="forged casing"];
+}
