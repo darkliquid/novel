@@ -14,6 +14,7 @@ import (
 var (
 	attrGranularity string
 	attrAuthor      string
+	attrMode        string
 	syncHubPath     string
 	syncUseGit      bool
 	syncNoPush      bool
@@ -90,11 +91,27 @@ var attributionInspectCmd = &cobra.Command{
 
 var attributionStampCmd = &cobra.Command{
 	Use:   "stamp",
-	Short: "Record all untracked sentences in the working tree as authored by a human",
+	Short: "Record sentences in the working tree as authored by a human (or AI with --mode ai)",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		proj, err := openProj()
 		if err != nil {
 			return err
+		}
+		mode := attribution.Mode(strings.ToLower(strings.TrimSpace(attrMode)))
+		if mode == attribution.ModeAI {
+			n, sErr := attribution.StampAll(proj, attribution.ModeAI, attrAuthor, "cli")
+			if sErr != nil {
+				return sErr
+			}
+			if flagJSON {
+				return printJSON(map[string]any{
+					"stampedSentences": n,
+					"mode":             attribution.ModeAI,
+					"author":           attribution.ResolveAuthor(proj, attrAuthor),
+				})
+			}
+			fmt.Printf("Stamped %d sentence(s) as ai under %s\n", n, attribution.ResolveAuthor(proj, attrAuthor))
+			return nil
 		}
 		n, err := attribution.StampUntrackedAsHuman(proj, nil, attrAuthor)
 		if err != nil {
@@ -213,7 +230,8 @@ func printAttributionReport(rep attribution.ProjectReport) {
 
 func init() {
 	attributionCmd.PersistentFlags().StringVar(&attrGranularity, "granularity", "chapter", "chapter | scene | note")
-	attributionStampCmd.Flags().StringVar(&attrAuthor, "author", "", "Author name for newly stamped human text")
+	attributionStampCmd.Flags().StringVar(&attrAuthor, "author", "", "Author name for newly stamped text")
+	attributionStampCmd.Flags().StringVar(&attrMode, "mode", "human", "Attribution mode: human | ai")
 	attributionAcceptCmd.Flags().StringVar(&attrAuthor, "author", "", "Author accepting AI-generated text")
 	attributionCmd.AddCommand(attributionInspectCmd, attributionStampCmd, attributionAcceptCmd)
 

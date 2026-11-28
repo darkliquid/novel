@@ -987,3 +987,224 @@ func TestStudioCommentsAndBibleOutlineEditing(t *testing.T) {
 		t.Fatalf("expected EditNone after saving scene sheet, got %v", m.State().EditMode)
 	}
 }
+
+func TestBibleFormScrollFilterAndCollapsibleLinks(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	longLines := make([]string, 0, 20)
+	for i := range 20 {
+		longLines = append(longLines, "Biographical dossier line "+string(rune('A'+i))+" on Clara's guild work.")
+	}
+	_, err = bible.UpsertNote(proj, g, core.Note{
+		ID:      "char-clara",
+		Type:    core.NoteTypeCharacter,
+		Title:   "Clara",
+		Aliases: []string{"Watchmaker"},
+		Fields:  map[string]string{"role": "Protagonist", "occupation": "Master Horologist"},
+		Body:    strings.Join(longLines, "\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := studio.BuildDataSnapshot(reopened, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewBible,
+		Note:   "char-clara",
+		Width:  100,
+		Height: 24,
+	})
+
+	// Collapsed by default + form fields shown + scroll constrained to Height=24.
+	collapsedFrame := studio.RenderFrame(snap, m.State())
+	if !strings.Contains(collapsedFrame, "Role:") || !strings.Contains(collapsedFrame, "Protagonist") ||
+		!strings.Contains(collapsedFrame, "Form Fields") {
+		t.Fatalf("expected archetype form fields in Bible frame:\n%s", collapsedFrame)
+	}
+	// Expand links with 'x'.
+	m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if !m.State().BibleLinksExpanded {
+		t.Fatal("expected BibleLinksExpanded=true after pressing 'x'")
+	}
+	// Scroll Bible form down with Ctrl+J and PgDn.
+	m.Update(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
+	if m.State().BibleScrollOffset != 1 {
+		t.Fatalf("expected BibleScrollOffset=1 after Ctrl+J, got %d", m.State().BibleScrollOffset)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if m.State().BibleScrollOffset <= 1 {
+		t.Fatalf("expected PgDn to scroll Bible form further down, got %d", m.State().BibleScrollOffset)
+	}
+	for range 4 {
+		m.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	}
+	scrolledFrame := studio.RenderFrame(snap, m.State())
+	if !strings.Contains(scrolledFrame, "▾ Relationships:") {
+		t.Fatalf("expected expanded relationships visible after scrolling down:\n%s", scrolledFrame)
+	}
+
+	// Filter Bible notes in-place via '/' -> "Blackwood" -> narrows selection to loc-blackwood.
+	m.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	if !m.State().BibleFilterActive {
+		t.Fatal("expected BibleFilterActive after pressing '/' in Bible view")
+	}
+	for _, r := range "Blackwood" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if snap.Notes[m.State().NoteIdx].ID != "loc-blackwood" {
+		t.Fatalf("expected filtered selection to snap to loc-blackwood, got %s", snap.Notes[m.State().NoteIdx].ID)
+	}
+	// Clear filter with '/' then Esc.
+	m.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().BibleFilter != "" {
+		t.Fatalf("expected Esc on filter bar to clear BibleFilter, got %q", m.State().BibleFilter)
+	}
+}
+
+func TestBibleAndSceneSheetHuhFormEditing(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	reopened, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := studio.BuildDataSnapshot(reopened, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewBible,
+		Note:   "char-clara",
+		Width:  110,
+		Height: 28,
+	})
+
+	// Press 'E' -> opens interactive huh form with entity fields & widgets.
+	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if m.State().EditMode != studio.EditBibleNote {
+		t.Fatalf("expected EditBibleNote, got %v", m.State().EditMode)
+	}
+	edView := m.State().EditorView
+	for _, want := range []string{
+		"Title:", "Canonical display name", "Type:", "Entity archetype", "Aliases:", "Context Aliases:",
+	} {
+		if !strings.Contains(edView, want) {
+			t.Fatalf("expected huh form widget/description %q in EditorView:\n%s", want, edView)
+		}
+	}
+
+	// Tab to Inject Confirm (title -> type -> aliases -> context_aliases -> inject = 4 Tabs) and toggle Yes.
+	for range 4 {
+		m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	}
+	if !strings.Contains(m.State().EditorView, "Inject in AI Context:") ||
+		!strings.Contains(m.State().EditorView, "Always include this entity") {
+		t.Fatalf("expected Inject field description after scrolling via Tab:\n%s", m.State().EditorView)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+
+	// Step inject -> role -> occupation -> appearance (3 Tabs).
+	for range 3 {
+		m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	}
+	if !strings.Contains(m.State().EditorView, "Defining physical traits") {
+		t.Fatalf("expected Appearance field description in EditorView:\n%s", m.State().EditorView)
+	}
+	for _, r := range "Brass monocle" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.State().EditMode != studio.EditNone {
+		t.Fatalf("expected EditNone after saving huh form, got %v", m.State().EditMode)
+	}
+
+	reloaded, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := bible.LoadGraph(reloaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clara, ok := bible.ResolveNote(g, "char-clara")
+	if !ok {
+		t.Fatal("expected char-clara in reloaded graph")
+	}
+	if !clara.InjectInContext || clara.Fields["appearance"] != "Brass monocle" {
+		t.Fatalf(
+			"expected huh form changes persisted on disk, got inject=%v fields=%+v",
+			clara.InjectInContext, clara.Fields,
+		)
+	}
+
+	// Switch to Outline view -> press 'E' -> edit POV field -> Ctrl+S.
+	m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
+	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if m.State().EditMode != studio.EditSceneSheet {
+		t.Fatalf("expected EditSceneSheet in Outline view, got %v", m.State().EditMode)
+	}
+	if !strings.Contains(m.State().EditorView, "Scene Title:") || !strings.Contains(m.State().EditorView, "Status:") {
+		t.Fatalf("expected scene sheet huh form fields, got:\n%s", m.State().EditorView)
+	}
+	// Step title -> status -> pov (2 Tabs), enter "Clara", save with Ctrl+S.
+	for range 2 {
+		m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	}
+	for _, r := range "Clara" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	sheets, err := reloaded.LoadSceneSheets(snap.Scenes[0].ChapterID)
+	if err != nil || len(sheets) == 0 {
+		t.Fatalf("expected saved scene sheets, got %+v err=%v", sheets, err)
+	}
+	if !strings.Contains(sheets[0].POV, "Clara") {
+		t.Fatalf("expected updated POV from huh form, got %q", sheets[0].POV)
+	}
+
+	// Verify Bible read mode and EditBibleNote form mode fill full terminal height with a single-line footer.
+	for _, height := range []int{24, 42} {
+		readSt := m.State()
+		readSt.View = studio.ViewBible
+		readSt.EditMode = studio.EditNone
+		readSt.Width = 120
+		readSt.Height = height
+		readFrame := studio.RenderFrame(snap, readSt)
+		if got := strings.Count(readFrame, "\n") + 1; got != height {
+			t.Fatalf("expected read Bible frame at height=%d to fill full height, got %d lines", height, got)
+		}
+		if !strings.Contains(readFrame, "cadence, diction") {
+			t.Fatalf("expected helpful placeholder hints inside empty read Bible form slots:\n%s", readFrame)
+		}
+
+		tallModel := studio.NewModel(snap, studio.Options{
+			View:   studio.ViewBible,
+			Note:   "char-clara",
+			Width:  120,
+			Height: height,
+		})
+		tallModel.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+		formFrame := studio.RenderFrame(snap, tallModel.State())
+		lines := strings.Split(formFrame, "\n")
+		if len(lines) != height {
+			t.Fatalf("expected EditBibleNote frame at height=%d to fill full height, got %d lines", height, len(lines))
+		}
+		if !strings.Contains(lines[len(lines)-1], "Ctrl+S: Save Form") {
+			t.Fatalf("expected single-line footer at bottom line, got %q", lines[len(lines)-1])
+		}
+	}
+}

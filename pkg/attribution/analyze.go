@@ -233,6 +233,38 @@ func AnalyzeProject(proj *storage.Project) (ProjectReport, error) {
 	}, nil
 }
 
+// StampAll records all sentences across all manuscript scenes and Story Bible notes under mode (ai|human).
+func StampAll(proj *storage.Project, mode Mode, author, actor string) (int, error) {
+	if mode == "" {
+		mode = ModeAI
+	}
+	author = ResolveAuthor(proj, author)
+	chapters, err := proj.LoadAllChapters()
+	if err != nil {
+		return 0, err
+	}
+	totalStamped := 0
+	for _, ch := range chapters {
+		for _, sc := range ch.Scenes {
+			n, sErr := RecordDiff(proj, sc.ID, "", sc.PlainText, author, actor, mode)
+			if sErr != nil {
+				return totalStamped, sErr
+			}
+			totalStamped += n
+		}
+	}
+	if g, gErr := bible.LoadGraph(proj); gErr == nil {
+		for _, note := range bible.ListNotes(g, "") {
+			n, sErr := RecordDiff(proj, NoteTargetID(note.ID), "", NotePlainText(note), author, actor, mode)
+			if sErr != nil {
+				return totalStamped, sErr
+			}
+			totalStamped += n
+		}
+	}
+	return totalStamped, nil
+}
+
 // StampUntrackedAsHuman records any sentence currently in chapters or notes that
 // was not already present in baseByTarget and is not already in the AI ledger
 // as ModeHuman authored by `author`.

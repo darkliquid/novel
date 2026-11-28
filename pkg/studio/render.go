@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	lipgloss "charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
+	"github.com/charmbracelet/x/ansi"
 	xhtml "golang.org/x/net/html"
 
 	"github.com/darkliquid/novel-mcp/pkg/attribution"
@@ -28,68 +29,83 @@ const (
 	// ColWidthStep defines the increment used by +/- manual column width adjustments.
 	ColWidthStep = 10
 
-	colWidthMinCustom     = 40
-	colWidthMaxCustom     = 500
-	defaultWidth          = 100
-	defaultHeight         = 32
-	minProseWidth         = 40
-	colMarginPad          = 4
-	cardBorderPad         = 4
-	proseGutterWidth      = 2
-	wideProgressThreshold = 116
-	wideTableMinWidth     = 96
-	outerBottomLines      = 2
-	minInnerHeight        = 6
-	minProseViewportLines = 4
-	minListRows           = 4
-	outlineChromeLines    = 6
-	searchChromeLines     = 3
-	titleMaxRunes         = 22
-	bibleListMaxItems     = 6
-	synopsisMaxRunes      = 28
-	maxListItems          = 14
-	pctFactor             = 100.0
-	attrPreviewMaxChars   = 56
-	noteSnippetMaxChars   = 96
-	crutchPreviewLimit    = 3
-	maxSearchResultShown  = 18
-	progressBarCells      = 8
-	progressHalfDivisor   = 2
-	wordsThousandFloat    = 1000.0
-	wordsThousandInt      = 1000
+	colWidthMinCustom       = 40
+	colWidthMaxCustom       = 500
+	defaultWidth            = 100
+	defaultHeight           = 32
+	minProseWidth           = 40
+	colMarginPad            = 4
+	cardBorderPad           = 4
+	proseGutterWidth        = 2
+	wideProgressThreshold   = 116
+	wideTableMinWidth       = 96
+	outerBottomLines        = 1
+	minInnerHeight          = 6
+	minProseViewportLines   = 4
+	minListRows             = 4
+	outlineChromeLines      = 6
+	searchChromeLines       = 3
+	titleMaxRunes           = 22
+	titleMinRunes           = 8
+	bibleListCompactRows    = 4
+	bibleLinksWindowSize    = 8
+	bibleMentionsPreviewMax = 5
+	cardBorderLines         = 2
+	formCardChromeLines     = 3
+	bibleColSplitDivisor    = 2
+	bibleFormLabelWidth     = 11
+	bibleFormBoxMinInner    = 12
+	bibleFormBoxChrome      = 4
+	minBibleViewportLines   = 6
+	synopsisMaxRunes        = 28
+	maxListItems            = 14
+	pctFactor               = 100.0
+	attrPreviewMaxChars     = 56
+	noteSnippetMaxChars     = 96
+	crutchPreviewLimit      = 3
+	maxSearchResultShown    = 18
+	progressBarCells        = 8
+	progressHalfDivisor     = 2
+	wordsThousandFloat      = 1000.0
+	wordsThousandInt        = 1000
 )
 
 // ViewState captures the interactive viewport and overlay configuration of one studio pane.
 type ViewState struct {
-	View              ViewMode
-	SceneIdx          int
-	ParaIdx           int
-	ScrollOffset      int
-	NoteIdx           int
-	BibleLinkIdx      int
-	NoteHistory       []int
-	OutlineIdx        int
-	SearchIdx         int
-	SearchQuery       string
-	SearchInputActive bool
-	SearchInputView   string
-	JumpInputActive   bool
-	JumpInputView     string
-	EditMode          EditKind
-	EditorTitle       string
-	EditorView        string
-	PromptMode        PromptKind
-	PromptView        string
-	ShowFullHelp      bool
-	Layers            []DisplayLayer
-	Follow            bool
-	ColumnWidth       int
-	KeyOverrides      map[string][]string
-	HighlightText     string
-	LastSource        string
-	StatusBanner      string
-	Width             int
-	Height            int
+	View               ViewMode
+	SceneIdx           int
+	ParaIdx            int
+	ScrollOffset       int
+	NoteIdx            int
+	BibleLinkIdx       int
+	BibleScrollOffset  int
+	BibleLinksExpanded bool
+	BibleFilter        string
+	BibleFilterActive  bool
+	BibleFilterView    string
+	NoteHistory        []int
+	OutlineIdx         int
+	SearchIdx          int
+	SearchQuery        string
+	SearchInputActive  bool
+	SearchInputView    string
+	JumpInputActive    bool
+	JumpInputView      string
+	EditMode           EditKind
+	EditorTitle        string
+	EditorView         string
+	PromptMode         PromptKind
+	PromptView         string
+	ShowFullHelp       bool
+	Layers             []DisplayLayer
+	Follow             bool
+	ColumnWidth        int
+	KeyOverrides       map[string][]string
+	HighlightText      string
+	LastSource         string
+	StatusBanner       string
+	Width              int
+	Height             int
 }
 
 // ParseColumnWidth parses a CLI or user column-width spec ("80", "120", "full", or integer).
@@ -241,8 +257,7 @@ func newPalette(width int) studioPalette {
 	}
 }
 
-// RenderFrame renders the complete single-view studio screen for the given snapshot and state.
-func RenderFrame(snap *DataSnapshot, st ViewState) string {
+func computeInnerHeight(snap *DataSnapshot, st ViewState) (studioPalette, int, int, int, string, string) {
 	width := st.Width
 	if width <= 0 {
 		width = defaultWidth
@@ -262,13 +277,19 @@ func RenderFrame(snap *DataSnapshot, st ViewState) string {
 	footer := renderFooterBar(pal, snap, st, width)
 	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
 	innerHeight := max(minInnerHeight, height-chromeLines)
+	return pal, width, colWidth, innerHeight, topChrome, footer
+}
+
+// RenderFrame renders the complete single-view studio screen for the given snapshot and state.
+func RenderFrame(snap *DataSnapshot, st ViewState) string {
+	pal, width, colWidth, innerHeight, topChrome, footer := computeInnerHeight(snap, st)
 
 	var body string
 	switch st.View {
 	case ViewManuscript:
 		body = renderManuscript(pal, snap, st, width, colWidth, innerHeight)
 	case ViewBible:
-		body = centerColumnBlock(renderBible(pal, snap, st, colWidth), colWidth, width)
+		body = centerColumnBlock(renderBible(pal, snap, st, colWidth, innerHeight), colWidth, width)
 	case ViewOutline:
 		outWidth := wideCenterWidth(width, colWidth)
 		body = centerColumnBlock(renderOutline(pal, snap, st, outWidth, innerHeight), outWidth, width)
@@ -312,15 +333,31 @@ func buildTopChrome(pal studioPalette, title string, snap *DataSnapshot, st View
 }
 
 func fullWidthRow(left, right string, width int) string {
+	if width <= 0 {
+		if right == "" {
+			return left
+		}
+		return left + " " + right
+	}
+	if strings.Contains(left, "\n") && right == "" {
+		return left
+	}
 	if right == "" {
+		if lipgloss.Width(left) > width {
+			return ansi.Truncate(left, width, "…")
+		}
 		return lipgloss.PlaceHorizontal(width, lipgloss.Left, left)
 	}
-	lw := lipgloss.Width(left)
 	rw := lipgloss.Width(right)
-	if lw+rw+1 < width {
-		return left + strings.Repeat(" ", width-lw-rw) + right
+	if rw >= width {
+		return ansi.Truncate(right, width, "…")
 	}
-	return left + " " + right
+	maxLeft := max(1, width-rw-1)
+	if lipgloss.Width(left) > maxLeft {
+		left = ansi.Truncate(left, maxLeft, "…")
+	}
+	lw := lipgloss.Width(left)
+	return left + strings.Repeat(" ", max(1, width-lw-rw)) + right
 }
 
 func centerColumnBlock(block string, colWidth, termWidth int) string {
@@ -345,8 +382,12 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 		{ViewStats, "4:Stats"},
 		{ViewSearch, "5:Search"},
 	}
+	titleLimit := titleMaxRunes
+	if width > 0 && width < wideProgressThreshold {
+		titleLimit = max(titleMinRunes, titleMaxRunes-(wideProgressThreshold-width)/bibleColSplitDivisor)
+	}
 	var leftParts []string
-	leftParts = append(leftParts, pal.brand.Render("✦ STUDIO"), pal.header.Render(truncateRunes(title, titleMaxRunes)))
+	leftParts = append(leftParts, pal.brand.Render("✦ STUDIO"), pal.header.Render(truncateRunes(title, titleLimit)))
 	for _, t := range tabs {
 		if st.View == t.mode {
 			leftParts = append(leftParts, pal.tabActive.Render(t.label))
@@ -389,7 +430,11 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 	if st.LastSource != "" {
 		layerLeft += "  " + pal.muted.Render("via "+st.LastSource)
 	}
-	navHint := pal.muted.Render("j/k:¶  n/p:Sc  N/P:Ch  E:Edit  o:New¶  C:Comment  R:Resolve  J:Jump  w:Width")
+	navHint := ""
+	if availHint := width - lipgloss.Width(layerLeft) - proseGutterWidth; availHint > titleMaxRunes {
+		hintRaw := "j/k:¶  n/p:Sc  N/P:Ch  E:Edit  o:New¶  C:Comment  R:Resolve  J:Jump  w:Width"
+		navHint = pal.muted.Render(ansi.Truncate(hintRaw, availHint, "…"))
+	}
 	layerLine := fullWidthRow(layerLeft, navHint, width)
 	return topLine + "\n" + layerLine
 }
@@ -495,14 +540,19 @@ func formatCompactWords(words int) string {
 func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
 	if st.EditMode != EditNone {
 		left := pal.sectionHdr.Render("EDIT MODE: " + nonEmpty(st.EditorTitle, "Draft"))
-		right := pal.muted.Render(
-			"Ctrl+S/Alt+Enter: Save  •  Esc: Cancel  •  Ctrl+B: **bold**  •  Alt+I/Ctrl+T: *italic*",
-		)
-		return fullWidthRow(left, right, width)
+		rightText := "Ctrl+S/Alt+Enter: Save  •  Esc: Cancel  •  Ctrl+B: **bold**  •  Alt+I/Ctrl+T: *italic*"
+		if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
+			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
+		}
+		return fullWidthRow(left, pal.muted.Render(rightText), width)
 	}
 	if st.PromptMode != PromptNone {
 		left := nonEmpty(st.PromptView, pal.sectionHdr.Render("Input: █"))
 		return fullWidthRow(left, pal.muted.Render("(Enter:submit  Esc:cancel)"), width)
+	}
+	if st.BibleFilterActive {
+		left := nonEmpty(st.BibleFilterView, pal.sectionHdr.Render("Filter Bible: "+st.BibleFilter+"█"))
+		return fullWidthRow(left, pal.muted.Render("(Enter:apply  Esc:clear/done)"), width)
 	}
 	if st.JumpInputActive {
 		prompt := st.JumpInputView
@@ -521,8 +571,6 @@ func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width 
 			width,
 		)
 	}
-	pal.help.ShowAll = st.ShowFullHelp
-	helpText := pal.help.View(NewKeyMap(st.KeyOverrides))
 	right := ""
 	if st.StatusBanner != "" {
 		right = pal.followOn.Render("● " + st.StatusBanner)
@@ -533,14 +581,28 @@ func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width 
 			right = pal.muted.Render(fmt.Sprintf("¶ %d/%d", pPos, len(sv.Scene.Paragraphs)))
 		}
 	}
+	pal.help.ShowAll = st.ShowFullHelp
+	if !st.ShowFullHelp && right != "" {
+		avail := max(minProseWidth/bibleColSplitDivisor, width-lipgloss.Width(right)-proseGutterWidth)
+		pal.help.SetWidth(avail)
+	}
+	helpText := pal.help.View(NewKeyMap(st.KeyOverrides))
 	return fullWidthRow(helpText, right, width)
 }
 
-func renderEditorCard(pal studioPalette, st ViewState, colWidth int) string {
+func renderEditorCard(pal studioPalette, st ViewState, colWidth, innerHeight int) string {
 	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
 	title := pal.cursorBar.Render("✎ " + nonEmpty(st.EditorTitle, "Distraction-Free Editor"))
-	hint := pal.muted.Render("Markdown supported: **bold**, *italic*, [[entity|alias]]  •  Blank line splits ¶")
-	content := title + "\n" + hint + "\n\n" + st.EditorView
+	var content string
+	if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
+		content = title + "\n" + st.EditorView
+	} else {
+		hint := pal.muted.Render("Markdown supported: **bold**, *italic*, [[entity|alias]]  •  Blank line splits ¶")
+		content = title + "\n" + hint + "\n\n" + st.EditorView
+	}
+	if targetH := innerHeight - cardBorderLines; targetH > 0 {
+		content = lipgloss.PlaceVertical(targetH, lipgloss.Top, content)
+	}
 	return pal.sceneCard.Width(innerWidth).Render(content)
 }
 
@@ -560,7 +622,8 @@ func renderManuscript(
 		var sb strings.Builder
 		sb.WriteString(centerColumnBlock(strings.TrimRight(headerStr, "\n"), colWidth, width))
 		sb.WriteByte('\n')
-		sb.WriteString(centerColumnBlock(renderEditorCard(pal, st, colWidth), colWidth, width))
+		editorH := max(minInnerHeight, innerHeight-headerLines-1)
+		sb.WriteString(centerColumnBlock(renderEditorCard(pal, st, colWidth, editorH), colWidth, width))
 		return sb.String()
 	}
 	drawer := renderManuscriptDrawers(pal, snap, st, sIdx, colWidth)
@@ -1097,78 +1160,311 @@ func renderLintDrawer(pal studioPalette, sv SceneViewData, colWidth int) string 
 	return pal.drawerCard.Width(innerWidth).Render(strings.Join(lines, "\n"))
 }
 
-func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth int) string {
+func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth, innerHeight int) string {
+	if st.EditMode == EditBibleNote {
+		return renderEditorCard(pal, st, colWidth, innerHeight)
+	}
 	if snap == nil || len(snap.Notes) == 0 {
-		if st.EditMode == EditBibleNote {
-			return renderEditorCard(pal, st, colWidth)
-		}
 		return pal.muted.Render("No Story Bible notes found yet (press 'S' to create one).")
 	}
-	nIdx := clampIndex(st.NoteIdx, len(snap.Notes))
-	n := snap.Notes[nIdx]
-	var sb strings.Builder
-	sb.WriteString(pal.sectionHdr.Render(fmt.Sprintf("Story Bible (%d/%d notes)", nIdx+1, len(snap.Notes))))
-	sb.WriteByte('\n')
+	filtered := snap.FilterNoteIndices(st.BibleFilter)
+	selectorBlock, activeNote, hasActive := renderBibleSelector(pal, snap, st, filtered)
+	if !hasActive {
+		msg := pal.muted.Render("  No Bible entities match this filter (press '/' or 'F' to change).")
+		return selectorBlock + "\n" + msg
+	}
 
-	start, end := windowRange(nIdx, len(snap.Notes), min(bibleListMaxItems, maxListItems))
+	selLines := countLines(selectorBlock)
+	maxCardLines := max(minBibleViewportLines, innerHeight-selLines-cardBorderLines)
+	vp, totalLines, availLines := buildBibleViewport(pal, snap, st, activeNote, colWidth, maxCardLines)
+
+	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	var sb strings.Builder
+	sb.WriteString(selectorBlock)
+	sb.WriteByte('\n')
+	sb.WriteString(pal.card.Width(innerWidth).Render(vp.View()))
+	if totalLines > maxCardLines {
+		pct := math.Round(vp.ScrollPercent() * pctFactor)
+		sb.WriteByte('\n')
+		sb.WriteString(pal.muted.Render(fmt.Sprintf(
+			"── lines %d-%d of %d (%.0f%%)  •  C-j/C-k or PgUp/PgDn to scroll ──",
+			vp.YOffset()+1, min(totalLines, vp.YOffset()+availLines), totalLines, pct,
+		)))
+	}
+	return sb.String()
+}
+
+func renderBibleSelector(
+	pal studioPalette,
+	snap *DataSnapshot,
+	st ViewState,
+	filtered []int,
+) (string, core.Note, bool) {
+	nIdx := clampIndex(st.NoteIdx, len(snap.Notes))
+	filterBadge := ""
+	if strings.TrimSpace(st.BibleFilter) != "" {
+		filterBadge = pal.selectedRow.Render(fmt.Sprintf("  filter=%q", st.BibleFilter))
+	}
+	hdr := pal.sectionHdr.Render(fmt.Sprintf("Story Bible (%d matched / %d total)", len(filtered), len(snap.Notes))) +
+		filterBadge + pal.muted.Render("  •  [/ or F] filter  [S] new  [E] edit")
+
+	var sb strings.Builder
+	sb.WriteString(hdr)
+	if len(filtered) == 0 {
+		return sb.String(), core.Note{}, false
+	}
+	filteredPos := slices.Index(filtered, nIdx)
+	if filteredPos < 0 {
+		filteredPos = 0
+		nIdx = filtered[0]
+	}
+	start, end := windowRange(filteredPos, len(filtered), min(bibleListCompactRows, maxListItems))
 	for i := start; i < end; i++ {
-		item := snap.Notes[i]
+		notePos := filtered[i]
+		item := snap.Notes[notePos]
 		line := fmt.Sprintf("  [%s] %s (%s)", item.Type, item.Title, item.ID)
-		if i == nIdx {
+		sb.WriteByte('\n')
+		if notePos == nIdx {
 			sb.WriteString(pal.selectedRow.Render("▶ " + strings.TrimSpace(line)))
 		} else {
 			sb.WriteString(pal.muted.Render(line))
 		}
-		sb.WriteByte('\n')
 	}
+	return sb.String(), snap.Notes[nIdx], true
+}
 
-	if st.EditMode == EditBibleNote {
-		sb.WriteString(renderEditorCard(pal, st, colWidth))
-		return sb.String()
-	}
-
+// buildBibleViewport builds a vertical-scrolling viewport around an entity's structured form and links.
+func buildBibleViewport(
+	pal studioPalette,
+	snap *DataSnapshot,
+	st ViewState,
+	n core.Note,
+	colWidth, maxCardLines int,
+) (viewport.Model, int, int) {
 	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	contentWidth := max(minProseWidth-cardBorderPad, innerWidth-cardBorderPad)
+	lines := buildBibleFormLines(pal, snap, st, n, contentWidth)
+	availLines := maxCardLines
+	if len(lines) > maxCardLines {
+		availLines = max(minBibleViewportLines, maxCardLines-1)
+	}
+	vp := viewport.New(
+		viewport.WithWidth(contentWidth),
+		viewport.WithHeight(availLines),
+	)
+	vp.SoftWrap = false
+	vp.FillHeight = true
+	vp.SetContentLines(lines)
+	vp.SetYOffset(st.BibleScrollOffset)
+	return vp, len(lines), availLines
+}
+
+func buildBibleFormLines(
+	pal studioPalette,
+	snap *DataSnapshot,
+	st ViewState,
+	n core.Note,
+	contentWidth int,
+) []string {
 	var cardLines []string
-	cardLines = append(cardLines, pal.sectionHdr.Render(fmt.Sprintf("%s  [%s]  id=%s", n.Title, n.Type, n.ID)))
+	injectControl := pal.muted.Render("[○ No]")
+	if n.InjectInContext {
+		injectControl = pal.followOn.Render("[● Yes]")
+	}
+	typeControl := pal.selectedRow.Render("▾ [" + string(n.Type) + "]")
+	meta := fmt.Sprintf("  id=%s", n.ID)
+	if fs := strings.TrimSpace(n.Fields["first_scene"]); fs != "" {
+		meta += fmt.Sprintf("  •  Sc %s", fs)
+	}
+	if mc := strings.TrimSpace(n.Fields["mentions"]); mc != "" {
+		meta += fmt.Sprintf("  •  %sx", mc)
+	}
+	cardLines = append(cardLines, pal.sectionHdr.Render(n.Title)+"  "+typeControl+
+		pal.muted.Render("  Inject: ")+injectControl+pal.muted.Render(meta))
+
+	aliasVal := "—"
 	if len(n.Aliases) > 0 {
-		cardLines = append(cardLines, pal.muted.Render("Aliases: "+strings.Join(n.Aliases, ", ")))
+		aliasVal = strings.Join(n.Aliases, ", ")
 	}
-	if len(n.Fields) > 0 {
-		var kv []string
-		for k, v := range n.Fields {
-			kv = append(kv, k+"="+v)
-		}
-		slices.Sort(kv)
-		cardLines = append(cardLines, pal.muted.Render("Fields: "+strings.Join(kv, " | ")))
+	ctxVal := "—"
+	if len(n.ContextualAliases) > 0 {
+		ctxVal = strings.Join(n.ContextualAliases, ", ")
 	}
+	cardLines = append(cardLines,
+		pal.cursorBar.Render("Aliases: ")+renderFormSlot(pal, aliasVal, "nicknames, alt names…", 0)+
+			pal.muted.Render("   Ctx: ")+renderFormSlot(pal, ctxVal, "scene-only titles…", 0),
+	)
+
+	cardLines = append(cardLines, "", pal.sectionHdr.Render("Form Fields (press E to edit):"))
+	cardLines = append(cardLines, formatBibleArchetypeFormRows(pal, n, contentWidth)...)
+
+	cardLines = append(cardLines, "", pal.sectionHdr.Render("Notes:"))
 	if body := strings.TrimSpace(n.Body); body != "" {
-		cardLines = append(cardLines, "", pal.prose.Width(innerWidth).Render(body))
+		renderedBody := pal.prose.Width(contentWidth).Render(body)
+		cardLines = append(cardLines, strings.Split(renderedBody, "\n")...)
+	} else {
+		cardLines = append(cardLines, pal.muted.Render("  (no notes yet — press E to draft)"))
 	}
-	if links := snap.LinkedEntitiesForNote(n.ID); len(links) > 0 {
-		cardLines = append(cardLines, "", pal.sectionHdr.Render(
-			"Relationships: ([/] select • ↵/i jump • Bksp/B back)",
+
+	cardLines = append(cardLines, buildBibleLinksSection(pal, snap, st, n)...)
+	return cardLines
+}
+
+func renderFormSlot(pal studioPalette, val, placeholder string, boxInnerWidth int) string {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" || trimmed == "—" {
+		hint := nonEmpty(placeholder, "—")
+		if boxInnerWidth > 0 && lipgloss.Width(hint) > boxInnerWidth {
+			hint = truncateRunes(hint, boxInnerWidth)
+		}
+		if boxInnerWidth > lipgloss.Width(hint) {
+			hint += strings.Repeat(" ", boxInnerWidth-lipgloss.Width(hint))
+		}
+		return pal.muted.Render("[ " + hint + " ]")
+	}
+	if boxInnerWidth > lipgloss.Width(trimmed) {
+		trimmed += strings.Repeat(" ", boxInnerWidth-lipgloss.Width(trimmed))
+	}
+	return pal.prose.Render("[ " + trimmed + " ]")
+}
+
+func formatBibleFormLabel(pal studioPalette, label string) string {
+	raw := label + ":"
+	if len(raw) < bibleFormLabelWidth {
+		raw += strings.Repeat(" ", bibleFormLabelWidth-len(raw))
+	}
+	return pal.cursorBar.Render(raw)
+}
+
+func formatBibleArchetypeFormRows(pal studioPalette, n core.Note, contentWidth int) []string {
+	specs := ArchetypeFormFields(n.Type)
+	known := make(map[string]bool, len(specs)+bibleMentionsPreviewMax)
+	var extraKeys []string
+	for k := range n.Fields {
+		if k == "source" || k == "first_scene" || k == "mentions" {
+			continue
+		}
+		extraKeys = append(extraKeys, k)
+	}
+	slices.Sort(extraKeys)
+
+	cellBudget := max(
+		minProseWidth/bibleColSplitDivisor,
+		(contentWidth-proseGutterWidth-proseGutterWidth)/bibleColSplitDivisor,
+	)
+	boxInnerW := max(bibleFormBoxMinInner, cellBudget-bibleFormLabelWidth-bibleFormBoxChrome-1)
+	var cells []string
+	for _, sp := range specs {
+		known[sp.Key] = true
+		val := strings.TrimSpace(n.Fields[sp.Key])
+		innerW := boxInnerW
+		if lipgloss.Width(val) > boxInnerW {
+			innerW = 0
+		}
+		cells = append(cells, formatBibleFormLabel(pal, sp.Label)+" "+renderFormSlot(pal, val, sp.Hint, innerW))
+	}
+	for _, k := range extraKeys {
+		if known[k] {
+			continue
+		}
+		val := strings.TrimSpace(n.Fields[k])
+		innerW := boxInnerW
+		if lipgloss.Width(val) > boxInnerW {
+			innerW = 0
+		}
+		cells = append(cells, formatBibleFormLabel(pal, k)+" "+renderFormSlot(pal, val, "custom value…", innerW))
+	}
+
+	var rows []string
+	for i := 0; i < len(cells); i++ {
+		if i+1 < len(cells) && lipgloss.Width(cells[i]) <= cellBudget && lipgloss.Width(cells[i+1]) <= cellBudget {
+			gap := max(proseGutterWidth, cellBudget-lipgloss.Width(cells[i])+proseGutterWidth)
+			rows = append(rows, "  "+cells[i]+strings.Repeat(" ", gap)+cells[i+1])
+			i++
+			continue
+		}
+		rows = append(rows, "  "+cells[i])
+	}
+	return rows
+}
+
+func buildBibleLinksSection(pal studioPalette, snap *DataSnapshot, st ViewState, n core.Note) []string {
+	lines := buildBibleRelLines(pal, snap, st, n)
+	if backlinks := snap.NoteBacklinks[n.ID]; len(backlinks) > 0 {
+		shown := backlinks
+		suffix := ""
+		if len(backlinks) > bibleMentionsPreviewMax {
+			shown = backlinks[:bibleMentionsPreviewMax]
+			suffix = fmt.Sprintf(" (+%d more)", len(backlinks)-bibleMentionsPreviewMax)
+		}
+		lines = append(lines, "", pal.sectionHdr.Render(
+			fmt.Sprintf("Manuscript Mentions: (%d scenes)", len(backlinks)),
 		))
-		selLink := clampIndex(st.BibleLinkIdx, len(links))
-		for i, ln := range links {
-			label := fmt.Sprintf("[%s] %s %s (%s: %s)", ln.Type, ln.Direction, ln.Title, ln.Category, ln.Label)
-			if i == selLink {
-				cardLines = append(cardLines, pal.selectedRow.Render("  ▶ "+label))
-			} else {
-				cardLines = append(cardLines, pal.muted.Render("    "+label))
-			}
+		lines = append(lines, pal.muted.Render("  "+strings.Join(shown, ", ")+suffix))
+	}
+	return lines
+}
+
+func buildBibleRelLines(pal studioPalette, snap *DataSnapshot, st ViewState, n core.Note) []string {
+	links := snap.LinkedEntitiesForNote(n.ID)
+	if len(links) == 0 {
+		return []string{"", pal.muted.Render("Relationships: none linked")}
+	}
+	selLink := clampIndex(st.BibleLinkIdx, len(links))
+	if !st.BibleLinksExpanded {
+		cur := links[selLink]
+		hdr := fmt.Sprintf("▸ Relationships: %d (%s) — x expand • [ ] step", len(links), summarizeLinkCounts(links))
+		preview := fmt.Sprintf("  ▶ [%s] %s %s (%s: %s)  •  ↵/i jump",
+			cur.Type, cur.Direction, cur.Title, cur.Category, cur.Label)
+		return []string{"", pal.sectionHdr.Render(hdr), pal.selectedRow.Render(preview)}
+	}
+	lines := []string{
+		"",
+		pal.sectionHdr.Render(fmt.Sprintf(
+			"▾ Relationships: %d (%d/%d) — x collapse • [ ] step • ↵ jump • B back",
+			len(links), selLink+1, len(links),
+		)),
+	}
+	start, end := windowRange(selLink, len(links), min(bibleLinksWindowSize, len(links)))
+	for i := start; i < end; i++ {
+		ln := links[i]
+		label := fmt.Sprintf("[%s] %s %s (%s: %s)", ln.Type, ln.Direction, ln.Title, ln.Category, ln.Label)
+		if i == selLink {
+			lines = append(lines, pal.selectedRow.Render("  ▶ "+label))
+		} else {
+			lines = append(lines, pal.muted.Render("    "+label))
 		}
 	}
-	if backlinks := snap.NoteBacklinks[n.ID]; len(backlinks) > 0 {
-		cardLines = append(cardLines, "", pal.sectionHdr.Render("Manuscript Mentions:"))
-		cardLines = append(cardLines, pal.muted.Render("  "+strings.Join(backlinks, ", ")))
+	return lines
+}
+
+func summarizeLinkCounts(links []LinkedEntity) string {
+	counts := make(map[string]int)
+	for _, ln := range links {
+		k := string(ln.Type)
+		if k == "" {
+			k = "entity"
+		}
+		counts[k]++
 	}
-	sb.WriteString(pal.card.Width(innerWidth).Render(strings.Join(cardLines, "\n")))
-	return sb.String()
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%d %s", counts[k], k))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func renderOutline(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth, innerHeight int) string {
 	if snap == nil || len(snap.Scenes) == 0 {
 		return pal.muted.Render("No scenes available to outline.")
+	}
+	if st.EditMode == EditSceneSheet {
+		return renderEditorCard(pal, st, colWidth, innerHeight)
 	}
 	var sb strings.Builder
 	hdr := "Outline & Scene Sheets"
@@ -1197,11 +1493,6 @@ func renderOutline(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth
 			sb.WriteString(pal.prose.Render("  " + label))
 		}
 		sb.WriteByte('\n')
-	}
-
-	if st.EditMode == EditSceneSheet {
-		sb.WriteString(renderEditorCard(pal, st, colWidth))
-		return sb.String()
 	}
 
 	sel := snap.Scenes[cursor]

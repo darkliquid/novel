@@ -666,6 +666,246 @@ func sceneEntitySet(sv SceneViewData) map[string]bool {
 	return set
 }
 
+// ArchetypeFieldSpec defines one structured form field in the Story Bible UI.
+type ArchetypeFieldSpec struct {
+	Key         string
+	Label       string
+	Hint        string
+	Description string
+	Placeholder string
+}
+
+// ArchetypeFormFields returns structured Story Bible form fields for the given entity archetype.
+func ArchetypeFormFields(nt core.NoteType) []ArchetypeFieldSpec {
+	switch nt {
+	case core.NoteTypeCharacter:
+		return characterArchetypeFields()
+	case core.NoteTypeLocation:
+		return locationArchetypeFields()
+	case core.NoteTypeFaction:
+		return factionArchetypeFields()
+	case core.NoteTypeObject:
+		return objectArchetypeFields()
+	case core.NoteTypeEvent, core.NoteTypeRule, core.NoteTypeSecret,
+		core.NoteTypePlot, core.NoteTypeTheme, core.NoteTypeIdea, core.NoteTypeQuestion:
+		return defaultArchetypeFields()
+	}
+	return defaultArchetypeFields()
+}
+
+func characterArchetypeFields() []ArchetypeFieldSpec {
+	return []ArchetypeFieldSpec{
+		{
+			Key:         "role",
+			Label:       "Role",
+			Hint:        "protagonist, foil…",
+			Description: "Narrative function and cast tier in the story",
+			Placeholder: "e.g. Protagonist, antagonist, mentor, foil, confidant",
+		},
+		{
+			Key:         "occupation",
+			Label:       "Occupation",
+			Hint:        "trade, rank, post…",
+			Description: "Vocation, social station, title, or day-to-day role",
+			Placeholder: "e.g. Master Horologist, municipal inspector, apprentice",
+		},
+		{
+			Key:         "appearance",
+			Label:       "Appearance",
+			Hint:        "build, attire, look…",
+			Description: "Defining physical traits, silhouette, clothing, and visual tells",
+			Placeholder: "e.g. Oil-stained apron, brass monocle, burn scar on wrist",
+		},
+		{
+			Key:         "voice",
+			Label:       "Voice",
+			Hint:        "cadence, diction…",
+			Description: "Speech rhythm, vocabulary, verbal tics, and dialogue register",
+			Placeholder: "e.g. Clipped northern cadence, dry humor, clockwork metaphors",
+		},
+		{
+			Key:         "goal",
+			Label:       "Goal",
+			Hint:        "core motivation…",
+			Description: "Driving outer objective or inner need across the novel",
+			Placeholder: "e.g. Restore the Ash Clock before the solstice tribunal",
+		},
+		{
+			Key:         "secret",
+			Label:       "Secret",
+			Hint:        "hidden truth/flaw…",
+			Description: "Concealed history, private agenda, or vulnerability",
+			Placeholder: "e.g. Forged the guild's missing ledger to protect Julian",
+		},
+	}
+}
+
+func locationArchetypeFields() []ArchetypeFieldSpec {
+	return []ArchetypeFieldSpec{
+		{
+			Key:         "region",
+			Label:       "Region",
+			Hint:        "district, realm…",
+			Description: "Parent city, district, territory, or world zone",
+			Placeholder: "e.g. Lower Foundry Ward, West Silby marshes, Outer Ring",
+		},
+		{
+			Key:         "atmosphere",
+			Label:       "Atmosphere",
+			Hint:        "sights, sounds, mood…",
+			Description: "Sensory palette—lighting, soundscape, smell, weather, and mood",
+			Placeholder: "e.g. Coal smoke, hissing steam pipes, damp echoing flagstones",
+		},
+		{
+			Key:         "features",
+			Label:       "Features",
+			Hint:        "landmarks, layout…",
+			Description: "Key architectural details, props, and landmarks for staging scenes",
+			Placeholder: "e.g. Rusted iron footbridge, platform 9 clocktower, sluice",
+		},
+		{
+			Key:         "access",
+			Label:       "Access",
+			Hint:        "routes, locks, rules…",
+			Description: "Who controls entry, arrival routes, and security constraints",
+			Placeholder: "e.g. Guild brass keycard after curfew; flooded service tunnel",
+		},
+	}
+}
+
+func factionArchetypeFields() []ArchetypeFieldSpec {
+	return []ArchetypeFieldSpec{
+		{
+			Key:         "agenda",
+			Label:       "Agenda",
+			Hint:        "public & true aims…",
+			Description: "What the organization seeks to control, protect, or overturn",
+			Placeholder: "e.g. Monopolize clockwork trade and suppress unlicensed mages",
+		},
+		{
+			Key:         "leadership",
+			Label:       "Leadership",
+			Hint:        "ruling figures…",
+			Description: "Key decision-makers, command hierarchy, and internal politics",
+			Placeholder: "e.g. High Council of Seven led by Magistrate Thorne",
+		},
+		{
+			Key:         "hq",
+			Label:       "HQ",
+			Hint:        "seat of power, base…",
+			Description: "Primary headquarters, meeting grounds, or sphere of influence",
+			Placeholder: "e.g. The Brass Rotunda above Blackwood Station",
+		},
+		{
+			Key:         "methods",
+			Label:       "Methods",
+			Hint:        "tactics, resources…",
+			Description: "How the faction operates—leverage, enforcement, or rituals",
+			Placeholder: "e.g. Regulatory audits, debt ledgers, and night-watch inspectors",
+		},
+	}
+}
+
+func objectArchetypeFields() []ArchetypeFieldSpec {
+	return []ArchetypeFieldSpec{
+		{
+			Key:         "appearance",
+			Label:       "Appearance",
+			Hint:        "material, markings…",
+			Description: "Physical form, materials, inscriptions, and sensory weight",
+			Placeholder: "e.g. Pocket-sized brass astrolabe with counter-rotating rings",
+		},
+		{
+			Key:         "owner",
+			Label:       "Owner",
+			Hint:        "current holder…",
+			Description: "Current possessor, custodian, or contested claimants",
+			Placeholder: "e.g. Carried by Clara; formerly belonged to Master Julian",
+		},
+		{
+			Key:         "function",
+			Label:       "Function",
+			Hint:        "use, power, limits…",
+			Description: "What the item does, its utility, and its limits or costs",
+			Placeholder: "e.g. Unlocks the vault escapement; loses 3 minutes per use",
+		},
+		{
+			Key:         "origin",
+			Label:       "Origin",
+			Hint:        "maker, provenance…",
+			Description: "Who crafted or discovered it and its history before chapter 1",
+			Placeholder: "e.g. Salvaged from the 1884 clocktower fire",
+		},
+	}
+}
+
+func defaultArchetypeFields() []ArchetypeFieldSpec {
+	return []ArchetypeFieldSpec{
+		{
+			Key:         "status",
+			Label:       "Status",
+			Hint:        "seeded, active, paid…",
+			Description: "Current narrative thread state across the manuscript",
+			Placeholder: "e.g. Planted in Act I, escalating in Ch 8, unresolved",
+		},
+		{
+			Key:         "stakes",
+			Label:       "Stakes",
+			Hint:        "cost of failure…",
+			Description: "What stands to be won or lost if this thread succeeds or fails",
+			Placeholder: "e.g. Exposure of the guild conspiracy and loss of workshop",
+		},
+		{
+			Key:         "setup",
+			Label:       "Setup",
+			Hint:        "planting scene/clue…",
+			Description: "Where and how this thread, rule, or mystery is introduced",
+			Placeholder: "e.g. Ch 1.1: The stopped pendulum at Blackwood Station",
+		},
+		{
+			Key:         "payoff",
+			Label:       "Payoff",
+			Hint:        "climax/resolution…",
+			Description: "Planned reveal, reversal, or resolution scene for this thread",
+			Placeholder: "e.g. Ch 24.3: Clara reverses the mainspring during the flood",
+		},
+	}
+}
+
+// FilterNoteIndices returns indices into s.Notes matching filter across title, ID, type, or aliases.
+func (s *DataSnapshot) FilterNoteIndices(filter string) []int {
+	if s == nil || len(s.Notes) == 0 {
+		return nil
+	}
+	q := strings.ToLower(strings.TrimSpace(filter))
+	out := make([]int, 0, len(s.Notes))
+	for i, n := range s.Notes {
+		if q == "" || noteMatchesFilter(n, q) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func noteMatchesFilter(n core.Note, q string) bool {
+	if strings.Contains(strings.ToLower(n.Title), q) ||
+		strings.Contains(strings.ToLower(n.ID), q) ||
+		strings.Contains(strings.ToLower(string(n.Type)), q) {
+		return true
+	}
+	for _, a := range n.Aliases {
+		if strings.Contains(strings.ToLower(a), q) {
+			return true
+		}
+	}
+	for _, a := range n.ContextualAliases {
+		if strings.Contains(strings.ToLower(a), q) {
+			return true
+		}
+	}
+	return false
+}
+
 // SearchLocal matches manuscript paragraphs and Story Bible notes against query.
 func (s *DataSnapshot) SearchLocal(query string) []SearchItem {
 	if s == nil {

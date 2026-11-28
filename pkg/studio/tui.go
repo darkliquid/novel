@@ -52,7 +52,10 @@ type Model struct {
 	searchInput         textinput.Model
 	jumpInput           textinput.Model
 	promptInput         textinput.Model
+	bibleFilterInput    textinput.Model
 	editor              textarea.Model
+	bibleForm           *bibleFormState
+	sceneSheetForm      *sceneSheetFormState
 	keys                studioKeyMap
 	lastStateHash       string
 	lastStateMtime      int64
@@ -102,14 +105,20 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 	ji.Placeholder = "start, end, ch2, 2.1, #5, act2, p8"
 	ji.SetWidth(max(minSearchWidth, w-jumpInputPad))
 
+	bf := textinput.New()
+	bf.Prompt = "Filter Bible: "
+	bf.Placeholder = "name, alias, or type (char/location/faction/object)"
+	bf.SetWidth(max(minSearchWidth, w-searchInputPad))
+
 	vpHeight := max(minProseViewportLines, h-outerBottomLines-minListRows)
 	m := &Model{
-		projectRoot: snap.Project.Root,
-		snap:        snap,
-		viewport:    viewport.New(viewport.WithWidth(resolveColumnWidth(w, colW)), viewport.WithHeight(vpHeight)),
-		searchInput: ti,
-		jumpInput:   ji,
-		keys:        NewKeyMap(keyOverrides),
+		projectRoot:      snap.Project.Root,
+		snap:             snap,
+		viewport:         viewport.New(viewport.WithWidth(resolveColumnWidth(w, colW)), viewport.WithHeight(vpHeight)),
+		searchInput:      ti,
+		jumpInput:        ji,
+		bibleFilterInput: bf,
+		keys:             NewKeyMap(keyOverrides),
 		state: ViewState{
 			View:         view,
 			ParaIdx:      opts.ParaIdx,
@@ -169,6 +178,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.searchInput.SetWidth(max(minSearchWidth, ev.Width-searchInputPad))
 		m.jumpInput.SetWidth(max(minSearchWidth, ev.Width-jumpInputPad))
 		m.promptInput.SetWidth(max(minSearchWidth, ev.Width-promptInputPad))
+		m.bibleFilterInput.SetWidth(max(minSearchWidth, ev.Width-searchInputPad))
 		m.configureEditorSize(ev.Width, ev.Height, m.state.ColumnWidth)
 		m.keepManuscriptCursorVisible()
 		return m, nil
@@ -179,6 +189,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleMouseWheel(ev), nil
 	case tea.KeyPressMsg:
 		return m.handleKey(ev)
+	default:
+		if m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet {
+			return m, m.updateActiveFormMsg(msg)
+		}
 	}
 	return m, nil
 }
@@ -221,6 +235,14 @@ func (m *Model) buildCurrentManuscriptViewport() (viewport.Model, int, int, bool
 }
 
 func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) *Model {
+	if m.state.View == ViewBible {
+		vp, _, _, ok := m.buildCurrentBibleViewport()
+		if ok {
+			m.viewport, _ = vp.Update(msg)
+			m.state.BibleScrollOffset = m.viewport.YOffset()
+		}
+		return m
+	}
 	vp, _, _, ok := m.buildCurrentManuscriptViewport()
 	if !ok {
 		return m
@@ -230,12 +252,44 @@ func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) *Model {
 	return m
 }
 
+func (m *Model) buildCurrentBibleViewport() (viewport.Model, int, int, bool) {
+	if m.state.View != ViewBible || m.snap == nil || len(m.snap.Notes) == 0 || m.state.EditMode == EditBibleNote {
+		return viewport.Model{}, 0, 0, false
+	}
+	width := max(defaultWidth, m.state.Width)
+	if m.state.Width > 0 {
+		width = m.state.Width
+	}
+	height := defaultHeight
+	if m.state.Height > 0 {
+		height = m.state.Height
+	}
+	pal := newPalette(width)
+	colWidth := resolveColumnWidth(width, m.state.ColumnWidth)
+	topChrome := buildTopChrome(pal, "Untitled", m.snap, m.state, width)
+	footer := renderFooterBar(pal, m.snap, m.state, width)
+	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
+	innerHeight := max(minInnerHeight, height-chromeLines)
+
+	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
+	selectorBlock, activeNote, hasActive := renderBibleSelector(pal, m.snap, m.state, filtered)
+	if !hasActive {
+		return viewport.Model{}, 0, 0, false
+	}
+	maxCardLines := max(minBibleViewportLines, innerHeight-countLines(selectorBlock)-cardBorderLines)
+	vp, totalLines, availLines := buildBibleViewport(pal, m.snap, m.state, activeNote, colWidth, maxCardLines)
+	return vp, totalLines, availLines, true
+}
+
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.state.EditMode != EditNone {
 		return m.handleEditorKey(msg)
 	}
 	if m.state.PromptMode != PromptNone {
 		return m.handlePromptKey(msg)
+	}
+	if m.bibleFilterInput.Focused() {
+		return m.handleBibleFilterKey(msg)
 	}
 	if m.searchInput.Focused() {
 		return m.handleSearchKey(msg)
@@ -269,6 +323,14 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.reloadSnapshot()
 		m.state.StatusBanner = "reloaded"
 		return nil, true
+	case m.state.View == ViewBible && key.Matches(msg, m.keys.FilterBible, m.keys.Search):
+		m.bibleFilterInput.SetValue(m.state.BibleFilter)
+		cmd := m.bibleFilterInput.Focus()
+		m.syncBibleFilterState()
+		return cmd, true
+	case m.state.View == ViewBible && key.Matches(msg, m.keys.ToggleLinks):
+		m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
+		return nil, true
 	case key.Matches(msg, m.keys.Search):
 		m.state.View = ViewSearch
 		m.searchInput.SetValue(m.state.SearchQuery)
@@ -295,6 +357,12 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
 		return nil, true
+	}
+	return m.handleLayoutAndScrollKey(msg)
+}
+
+func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	switch {
 	case key.Matches(msg, m.keys.CycleWidth):
 		m.cycleColumnWidth()
 		m.keepManuscriptCursorVisible()
@@ -426,6 +494,46 @@ func (m *Model) syncJumpState() {
 	m.state.JumpInputView = m.jumpInput.View()
 }
 
+func (m *Model) handleBibleFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyNameEsc:
+		m.bibleFilterInput.Blur()
+		m.bibleFilterInput.SetValue("")
+		m.state.BibleFilter = ""
+		m.state.BibleScrollOffset = 0
+		m.state.BibleLinkIdx = 0
+		m.syncBibleFilterState()
+		return m, nil
+	case keyNameEnter:
+		m.bibleFilterInput.Blur()
+		m.syncBibleFilterState()
+		m.snapToFirstFilteredNote()
+		m.broadcastFocus()
+		return m, nil
+	default:
+		var cmd tea.Cmd
+		m.bibleFilterInput, cmd = m.bibleFilterInput.Update(msg)
+		m.syncBibleFilterState()
+		m.snapToFirstFilteredNote()
+		return m, cmd
+	}
+}
+
+func (m *Model) syncBibleFilterState() {
+	m.state.BibleFilterActive = m.bibleFilterInput.Focused()
+	m.state.BibleFilter = m.bibleFilterInput.Value()
+	m.state.BibleFilterView = m.bibleFilterInput.View()
+}
+
+func (m *Model) snapToFirstFilteredNote() {
+	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
+	if len(filtered) > 0 && !slices.Contains(filtered, m.state.NoteIdx) {
+		m.state.NoteIdx = filtered[0]
+		m.state.BibleLinkIdx = 0
+		m.state.BibleScrollOffset = 0
+	}
+}
+
 func (m *Model) toggleLayerKey(msg tea.KeyPressMsg) {
 	switch {
 	case key.Matches(msg, m.keys.ToggleEntity):
@@ -446,6 +554,7 @@ type moveScope int
 
 const (
 	scopePara moveScope = iota
+	scopePage
 	scopeScene
 	scopeChapter
 	scopeAct
@@ -460,15 +569,7 @@ func (m *Model) moveCursorKey(msg tea.KeyPressMsg) {
 	case ViewManuscript:
 		m.moveManuscriptCursor(delta, scope)
 	case ViewBible:
-		if len(m.snap.Notes) > 0 {
-			if scope == scopeSceneEdge || scope == scopeNovelEdge {
-				m.state.NoteIdx = edgeIndex(delta, len(m.snap.Notes))
-				m.state.BibleLinkIdx = 0
-				return
-			}
-			m.state.NoteIdx = clampIndex(m.state.NoteIdx+delta, len(m.snap.Notes))
-			m.state.BibleLinkIdx = 0
-		}
+		m.moveBibleCursor(delta, scope)
 	case ViewOutline:
 		if len(m.snap.Scenes) > 0 {
 			m.moveOutlineCursor(delta, scope)
@@ -480,6 +581,31 @@ func (m *Model) moveCursorKey(msg tea.KeyPressMsg) {
 		}
 	case ViewStats:
 	}
+}
+
+func (m *Model) moveBibleCursor(delta int, scope moveScope) {
+	if len(m.snap.Notes) == 0 {
+		return
+	}
+	if scope == scopePage {
+		m.scrollLine(delta)
+		return
+	}
+	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
+	if len(filtered) == 0 {
+		return
+	}
+	if scope == scopeSceneEdge || scope == scopeNovelEdge {
+		m.state.NoteIdx = filtered[edgeIndex(delta, len(filtered))]
+		m.state.BibleLinkIdx = 0
+		m.state.BibleScrollOffset = 0
+		return
+	}
+	curPos := max(0, slices.Index(filtered, m.state.NoteIdx))
+	nextPos := clampIndex(curPos+delta, len(filtered))
+	m.state.NoteIdx = filtered[nextPos]
+	m.state.BibleLinkIdx = 0
+	m.state.BibleScrollOffset = 0
 }
 
 func (m *Model) moveManuscriptCursor(delta int, scope moveScope) {
@@ -498,7 +624,7 @@ func (m *Model) moveManuscriptCursor(delta int, scope moveScope) {
 			return
 		}
 		m.jumpNovelEnd()
-	case scopePara:
+	case scopePara, scopePage:
 		m.stepPara(delta)
 	}
 }
@@ -519,9 +645,9 @@ func (m *Model) parseMovementKey(msg tea.KeyPressMsg) (int, moveScope) {
 	case key.Matches(msg, m.keys.Up):
 		return -1, scopePara
 	case key.Matches(msg, m.keys.PageDown):
-		return pageJumpCount, scopePara
+		return pageJumpCount, scopePage
 	case key.Matches(msg, m.keys.PageUp):
-		return -pageJumpCount, scopePara
+		return -pageJumpCount, scopePage
 	case key.Matches(msg, m.keys.SceneStart):
 		return -1, scopeSceneEdge
 	case key.Matches(msg, m.keys.SceneEnd):
@@ -548,6 +674,15 @@ func (m *Model) parseMovementKey(msg tea.KeyPressMsg) (int, moveScope) {
 }
 
 func (m *Model) scrollLine(delta int) {
+	if m.state.View == ViewBible {
+		vp, totalLines, availLines, ok := m.buildCurrentBibleViewport()
+		if !ok {
+			return
+		}
+		maxOffset := max(0, totalLines-availLines)
+		m.state.BibleScrollOffset = clampRange(vp.YOffset()+delta, 0, maxOffset)
+		return
+	}
 	vp, totalLines, availLines, ok := m.buildCurrentManuscriptViewport()
 	if !ok {
 		return
@@ -863,6 +998,7 @@ func (m *Model) activateCurrentItem(switchToBible bool) {
 			m.state.NoteHistory = append(m.state.NoteHistory, clampIndex(m.state.NoteIdx, len(m.snap.Notes)))
 			m.state.NoteIdx = idx
 			m.state.BibleLinkIdx = 0
+			m.state.BibleScrollOffset = 0
 			m.state.StatusBanner = "jumped to " + target.Title
 		}
 	case ViewStats:
@@ -873,6 +1009,7 @@ func (m *Model) stepBibleLink(delta int) {
 	if m.snap == nil || len(m.snap.Notes) == 0 {
 		return
 	}
+	m.state.BibleLinksExpanded = true
 	cur := m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))]
 	links := m.snap.LinkedEntitiesForNote(cur.ID)
 	if len(links) == 0 {
@@ -889,6 +1026,7 @@ func (m *Model) popNoteHistory() {
 	m.state.NoteHistory = m.state.NoteHistory[:len(m.state.NoteHistory)-1]
 	m.state.NoteIdx = clampIndex(last, len(m.snap.Notes))
 	m.state.BibleLinkIdx = 0
+	m.state.BibleScrollOffset = 0
 	if len(m.snap.Notes) > 0 {
 		m.state.StatusBanner = "back to " + m.snap.Notes[m.state.NoteIdx].Title
 	}

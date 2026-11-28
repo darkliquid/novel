@@ -47,12 +47,9 @@ const (
 	editorLeaseTTL      = 5 * time.Minute
 	editorLockTimeout   = 2 * time.Second
 	editorMinHeight     = 6
-	editorMaxHeight     = 14
 	editorHeightReserve = 14
 	editorCardChrome    = 6
 	promptInputPad      = 38
-	sheetSplitFields    = 2
-	noteHeaderSep       = "---"
 )
 
 func isManuscriptEditMode(k EditKind) bool {
@@ -75,9 +72,23 @@ func (m *Model) initEditorAndPrompt(w, h, colW int) {
 func (m *Model) configureEditorSize(w, h, colW int) {
 	cw := resolveColumnWidth(w, colW)
 	innerW := max(minProseWidth-editorCardChrome, cw-editorCardChrome)
-	edH := clampRange(h-editorHeightReserve, editorMinHeight, editorMaxHeight)
+	edH := max(editorMinHeight, h-editorHeightReserve)
 	m.editor.SetWidth(innerW)
 	m.editor.SetHeight(edH)
+
+	fw, fh := formDimensionsForState(m.snap, m.state)
+	if m.bibleForm != nil && m.bibleForm.form != nil {
+		m.bibleForm.form.WithWidth(fw).WithHeight(fh)
+		if m.state.EditMode == EditBibleNote {
+			m.state.EditorView = m.bibleForm.form.View()
+		}
+	}
+	if m.sceneSheetForm != nil && m.sceneSheetForm.form != nil {
+		m.sceneSheetForm.form.WithWidth(fw).WithHeight(fh)
+		if m.state.EditMode == EditSceneSheet {
+			m.state.EditorView = m.sceneSheetForm.form.View()
+		}
+	}
 }
 
 func (m *Model) acquireEditLease(resource string) bool {
@@ -174,6 +185,10 @@ func (m *Model) beginManuscriptEdit(kind EditKind) tea.Cmd {
 }
 
 func (m *Model) beginBibleNoteEdit() tea.Cmd {
+	return m.beginBibleNoteEditWithFocus(false)
+}
+
+func (m *Model) beginBibleNoteEditWithFocus(focusBody bool) tea.Cmd {
 	if m.snap == nil || len(m.snap.Notes) == 0 {
 		return nil
 	}
@@ -182,15 +197,15 @@ func (m *Model) beginBibleNoteEdit() tea.Cmd {
 	if !m.acquireEditLease("note:" + n.ID) {
 		return nil
 	}
-	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
-	content := formatBibleNoteForEditor(n)
-	m.editor.SetValue(content)
-	m.editor.MoveToEnd()
-	cmd := m.editor.Focus()
+	editSt := m.state
+	editSt.EditMode = EditBibleNote
+	w, h := formDimensionsForState(m.snap, editSt)
+	m.bibleForm = newBibleFormState(n, w, h, focusBody)
+	m.sceneSheetForm = nil
 	m.state.EditMode = EditBibleNote
-	m.state.EditorTitle = fmt.Sprintf("Editing Note: %s (%s)", n.Title, n.ID)
-	m.state.EditorView = m.editor.View()
-	return cmd
+	m.state.EditorTitle = fmt.Sprintf("Editing Note Form: %s (%s)", n.Title, n.ID)
+	m.state.EditorView = m.bibleForm.form.View()
+	return nil
 }
 
 func (m *Model) beginSceneSheetEdit() tea.Cmd {
@@ -202,43 +217,21 @@ func (m *Model) beginSceneSheetEdit() tea.Cmd {
 	if !m.acquireEditLease(sv.ChapterID) {
 		return nil
 	}
-	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
-	m.editor.SetValue(formatSceneSheetForEditor(sv))
-	m.editor.MoveToEnd()
-	cmd := m.editor.Focus()
+	editSt := m.state
+	editSt.EditMode = EditSceneSheet
+	w, h := formDimensionsForState(m.snap, editSt)
+	m.sceneSheetForm = newSceneSheetFormState(sv, w, h)
+	m.bibleForm = nil
 	m.state.EditMode = EditSceneSheet
-	m.state.EditorTitle = fmt.Sprintf("Editing Scene Sheet: %s", sv.Scene.ID)
-	m.state.EditorView = m.editor.View()
-	return cmd
-}
-
-func formatBibleNoteForEditor(n core.Note) string {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "Title: %s\n", n.Title)
-	fmt.Fprintf(&sb, "Aliases: %s\n", strings.Join(n.Aliases, ", "))
-	sb.WriteString(noteHeaderSep + "\n")
-	if strings.TrimSpace(n.Body) != "" {
-		sb.WriteString(strings.TrimSpace(n.Body))
-	}
-	return sb.String()
-}
-
-func formatSceneSheetForEditor(sv SceneViewData) string {
-	sh := sv.Sheet
-	title := nonEmpty(sh.Title, sv.Scene.Title)
-	return strings.Join([]string{
-		"Title: " + title,
-		"Status: " + nonEmpty(string(sh.Status), string(core.StatusDraft)),
-		"POV: " + sh.POV,
-		"Polarity: " + string(sh.Polarity),
-		"Goal: " + sh.Goal,
-		"Conflict: " + sh.Conflict,
-		"Turn: " + sh.Turn,
-		"Synopsis: " + sh.Synopsis,
-	}, "\n")
+	m.state.EditorTitle = fmt.Sprintf("Editing Scene Sheet Form: %s", sv.Scene.ID)
+	m.state.EditorView = m.sceneSheetForm.form.View()
+	return nil
 }
 
 func (m *Model) handleEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet {
+		return m.handleFormEditorKey(msg)
+	}
 	switch {
 	case key.Matches(msg, m.keys.EditorSave):
 		m.commitActiveEdit()
@@ -422,7 +415,7 @@ func joinParagraphsHTML(paras []core.Paragraph) string {
 }
 
 func (m *Model) saveBibleNoteEdit() {
-	if m.snap == nil || len(m.snap.Notes) == 0 || m.projectRoot == "" {
+	if m.snap == nil || len(m.snap.Notes) == 0 || m.projectRoot == "" || m.bibleForm == nil {
 		return
 	}
 	nIdx := clampIndex(m.state.NoteIdx, len(m.snap.Notes))
@@ -438,7 +431,7 @@ func (m *Model) saveBibleNoteEdit() {
 		m.state.StatusBanner = "graph load failed: " + err.Error()
 		return
 	}
-	updated := parseBibleNoteFromEditor(orig, m.editor.Value())
+	updated := m.bibleForm.toNote()
 	saved, err := bible.UpsertNote(proj, g, updated)
 	if err != nil {
 		m.state.StatusBanner = "save note failed: " + err.Error()
@@ -454,33 +447,13 @@ func (m *Model) saveBibleNoteEdit() {
 	m.state.StatusBanner = "saved note: " + saved.Title
 }
 
-func parseBibleNoteFromEditor(orig core.Note, raw string) core.Note {
-	out := orig
-	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
-	sepIdx := slices.IndexFunc(lines, func(s string) bool {
-		return strings.TrimSpace(s) == noteHeaderSep
-	})
-	if sepIdx < 0 {
-		out.Body = strings.TrimSpace(raw)
-		return out
-	}
-	for _, hdr := range lines[:sepIdx] {
-		k, v, ok := strings.Cut(hdr, ":")
-		if !ok {
-			continue
-		}
-		keyName := strings.ToLower(strings.TrimSpace(k))
-		val := strings.TrimSpace(v)
-		switch keyName {
-		case "title":
-			if val != "" {
-				out.Title = val
-			}
-		case "aliases":
-			out.Aliases = splitCommaTrimmed(val)
+func copyNonFormMetaFields(src map[string]string) map[string]string {
+	out := make(map[string]string)
+	for _, metaKey := range []string{"source", "first_scene", "mentions"} {
+		if v := strings.TrimSpace(src[metaKey]); v != "" {
+			out[metaKey] = v
 		}
 	}
-	out.Body = strings.TrimSpace(strings.Join(lines[sepIdx+1:], "\n"))
 	return out
 }
 
@@ -498,7 +471,7 @@ func splitCommaTrimmed(s string) []string {
 }
 
 func (m *Model) saveSceneSheetEdit() {
-	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" || m.sceneSheetForm == nil {
 		return
 	}
 	sIdx := clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
@@ -509,7 +482,7 @@ func (m *Model) saveSceneSheetEdit() {
 		return
 	}
 	sheets, _ := proj.LoadSceneSheets(sv.ChapterID)
-	updated := parseSceneSheetFromEditor(sv, m.editor.Value())
+	updated := m.sceneSheetForm.toSheet()
 	replaced := false
 	for i := range sheets {
 		if sheets[i].SceneInChap == sv.Scene.SceneInChap {
@@ -527,46 +500,6 @@ func (m *Model) saveSceneSheetEdit() {
 	}
 	m.forceReloadSnapshot()
 	m.state.StatusBanner = "saved sheet: " + sv.Scene.ID
-}
-
-func parseSceneSheetFromEditor(sv SceneViewData, raw string) core.SceneSheet {
-	sh := sv.Sheet
-	if sh.ID == "" {
-		sh.ID = sv.Scene.ID
-	}
-	if sh.ChapterID == "" {
-		sh.ChapterID = sv.ChapterID
-	}
-	if sh.SceneInChap == 0 {
-		sh.SceneInChap = sv.Scene.SceneInChap
-	}
-	for line := range strings.SplitSeq(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
-		parts := strings.SplitN(line, ":", sheetSplitFields)
-		if len(parts) < sheetSplitFields {
-			continue
-		}
-		k := strings.ToLower(strings.TrimSpace(parts[0]))
-		v := strings.TrimSpace(parts[1])
-		switch k {
-		case "title":
-			sh.Title = v
-		case "status":
-			sh.Status = core.SceneStatus(v)
-		case "pov":
-			sh.POV = v
-		case "polarity":
-			sh.Polarity = core.Polarity(v)
-		case "goal":
-			sh.Goal = v
-		case "conflict":
-			sh.Conflict = v
-		case "turn":
-			sh.Turn = v
-		case "synopsis":
-			sh.Synopsis = v
-		}
-	}
-	return sh
 }
 
 func (m *Model) beginPrompt(kind PromptKind) tea.Cmd {
@@ -757,7 +690,7 @@ func (m *Model) submitNewNote(spec string) tea.Cmd {
 	}
 	m.state.BibleLinkIdx = 0
 	m.state.StatusBanner = "created note: " + created.Title
-	return m.beginBibleNoteEdit()
+	return m.beginBibleNoteEditWithFocus(true)
 }
 
 func (m *Model) submitNewScene(title string) tea.Cmd {

@@ -50,6 +50,8 @@ type studioKeyMap struct {
 	Inspect        key.Binding
 	NextLink       key.Binding
 	PrevLink       key.Binding
+	ToggleLinks    key.Binding
+	FilterBible    key.Binding
 	BackNote       key.Binding
 	Edit           key.Binding
 	InsertBelow    key.Binding
@@ -144,6 +146,8 @@ func keyMapSpecs(k *studioKeyMap) []keyBindingSpec {
 		{"inspect", &k.Inspect, []string{keyNameEnter, "i"}, "↵/i", "inspect"},
 		{"next_link", &k.NextLink, []string{"]", "n", "right"}, "]/n", "next link"},
 		{"prev_link", &k.PrevLink, []string{"[", "p", "left"}, "[/p", "prev link"},
+		{"toggle_links", &k.ToggleLinks, []string{"x"}, "x", "expand links"},
+		{"filter_bible", &k.FilterBible, []string{"F"}, "F", "filter bible"},
 		{"back_note", &k.BackNote, []string{"backspace", "B"}, "Bksp/B", "back note"},
 		{"edit", &k.Edit, []string{"E", "ctrl+e"}, "E/C-e", "edit"},
 		{"insert_below", &k.InsertBelow, []string{"o"}, "o/O", "insert ¶"},

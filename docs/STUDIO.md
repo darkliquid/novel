@@ -67,12 +67,15 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | `e`, `a`, `c`, `l` | Toggle Entities, Attribution, Comments/Conflicts, or Lint layer |
 | `f` | Toggle **Follow** mode (ON by default) |
 | `Enter` or `i` | Inspect active paragraph's entity in Story Bible (or follow selected graph link / hit) |
+| `x` | Expand or collapse the **Relationships** graph links panel in Story Bible view |
 | `Backspace` or `B` | Jump back to the previous entity in Story Bible link history |
-| `E` or `Ctrl+E` | **Edit** active paragraph, Bible note, or Outline Scene Sheet in NEO-style editor |
+| `/` or `F` *(in Bible)* | Filter Story Bible entities live by name, alias, ID, or archetype (`Esc` clears filter) |
+| `E` or `Ctrl+E` | **Edit** active paragraph in prose editor, or open interactive `huh` **form** for Bible entity / Outline Scene Sheet |
 | `o`, `O` | Insert a new paragraph **below** (`o`) or **above** (`O`) active paragraph |
 | `S` | Create a new **scene** (Manuscript/Outline) or **Story Bible note** (`type:Title`) |
 | `C`, `R` | Add anchored **comment/todo** (`C`) or **resolve** open comment/conflict (`R`) |
-| `Ctrl+S` / `Alt+Enter`, `Esc` | Save human-attributed edit (`Ctrl+S`) or cancel (`Esc`) inside the editor |
+| `Tab`/`Shift+Tab`, `←`/`→` *(in forms)* | Move between form fields (`Tab`/`Shift+Tab`) or change `Select`/`Confirm` widgets (`←`/`→`) |
+| `Ctrl+S` / `Alt+Enter`, `Esc` | Save human-attributed edit/form (`Ctrl+S`) or cancel (`Esc`) |
 | `Ctrl+B` / `Alt+B`, `Alt+I` / `Ctrl+T` | Insert `**bold**` or `*italic*` Markdown formatting markers inside the editor |
 | `1`–`5` / `F1`–`F5` / `Tab` | Switch pane view (`Manuscript`, `Bible`, `Outline`, `Stats`, `Search`) |
 | `/` | Enter Search query (`Enter` apply, `Esc` cancel) |

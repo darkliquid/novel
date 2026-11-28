@@ -27,6 +27,7 @@ const (
 	leftContextBytes         = 36
 	rightContextBytes        = 40
 	minEdgeEntities          = 2
+	minMidSentenceThreshold  = 5
 )
 
 var (
@@ -65,13 +66,14 @@ type DeriveResult struct {
 }
 
 type entityCandidate struct {
-	title      string
-	mentions   int
-	scenes     map[int]bool
-	firstScene int
-	scores     map[core.NoteType]int
-	snippet    string
-	aliases    []string
+	title       string
+	mentions    int
+	midSentence int
+	scenes      map[int]bool
+	firstScene  int
+	scores      map[core.NoteType]int
+	snippet     string
+	aliases     []string
 }
 
 type edgeAcc struct {
@@ -135,20 +137,22 @@ func scanParagraphForCandidates(cands map[string]*entityCandidate, plain string,
 		return
 	}
 	for _, m := range honorificPrefix.FindAllStringSubmatchIndex(plain, -1) {
-		phrase := strings.TrimSpace(plain[m[0]:m[1]])
-		recordCandidate(cands, phrase, plain, m[0], m[1], sceneNum, core.NoteTypeCharacter, weightHonorific)
+		phrase := normalizeCandidatePhrase(strings.TrimSpace(plain[m[0]:m[1]]))
+		recordCandidate(cands, phrase, plain, m[0], m[1], sceneNum, core.NoteTypeCharacter, weightHonorific, true)
 	}
 	for _, loc := range properPhraseRe.FindAllStringIndex(plain, -1) {
 		raw := strings.TrimSpace(plain[loc[0]:loc[1]])
-		if isIgnoredProperCandidate(raw, plain[:loc[0]]) {
+		before := plain[:loc[0]]
+		if isIgnoredProperCandidate(raw, before) {
 			continue
 		}
 		norm := normalizeCandidatePhrase(raw)
-		if norm == "" {
+		if norm == "" || isIgnoredProperCandidate(norm, before) {
 			continue
 		}
 		hintType, hintWeight := classifyContext(norm, plain, loc[0], loc[1])
-		recordCandidate(cands, norm, plain, loc[0], loc[1], sceneNum, hintType, hintWeight)
+		mid := !sentenceStartSep.MatchString(before) || strings.HasSuffix(raw, "'s") || strings.HasSuffix(raw, "’s")
+		recordCandidate(cands, norm, plain, loc[0], loc[1], sceneNum, hintType, hintWeight, mid)
 	}
 }
 
@@ -158,6 +162,7 @@ func recordCandidate(
 	start, end, sceneNum int,
 	hintType core.NoteType,
 	weight int,
+	midSentence bool,
 ) {
 	c, exists := cands[title]
 	if !exists {
@@ -171,6 +176,9 @@ func recordCandidate(
 		cands[title] = c
 	}
 	c.mentions++
+	if midSentence {
+		c.midSentence++
+	}
 	c.scenes[sceneNum] = true
 	if sceneNum < c.firstScene {
 		c.firstScene = sceneNum
@@ -180,8 +188,18 @@ func recordCandidate(
 	}
 }
 
+func isContraction(phrase string) bool {
+	lower := strings.ToLower(phrase)
+	for _, suf := range []string{"'t", "’t", "'m", "’m", "'re", "’re", "'ve", "’ve", "'ll", "’ll", "'d", "’d"} {
+		if strings.HasSuffix(lower, suf) {
+			return true
+		}
+	}
+	return false
+}
+
 func isIgnoredProperCandidate(phrase, before string) bool {
-	if len([]rune(phrase)) < minAliasMatchLen {
+	if len([]rune(phrase)) < minAliasMatchLen || isContraction(phrase) {
 		return true
 	}
 	words := strings.Fields(phrase)
@@ -203,6 +221,12 @@ func isIgnoredProperCandidate(phrase, before string) bool {
 func normalizeCandidatePhrase(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	words := strings.Fields(trimmed)
+	for i, w := range words {
+		w = strings.TrimSuffix(w, "’s")
+		w = strings.TrimSuffix(w, "'s")
+		words[i] = w
+	}
+	trimmed = strings.Join(words, " ")
 	if len(words) > 1 && words[0] == "The" && len(words[1]) > minAliasMatchLen {
 		// Keep "The <Place/Order>" canonical for multi-word named entities unless it's just "The <Name>".
 		return trimmed
@@ -277,9 +301,20 @@ func clusterCandidateAliases(cands map[string]*entityCandidate, minMentions int)
 		}
 	}
 
+	return filterAndSortCandidates(cands, absorbed, minMentions)
+}
+
+func filterAndSortCandidates(
+	cands map[string]*entityCandidate,
+	absorbed map[string]bool,
+	minMentions int,
+) []*entityCandidate {
 	var kept []*entityCandidate
 	for _, c := range cands {
 		if absorbed[c.title] || c.mentions < minMentions {
+			continue
+		}
+		if len(strings.Fields(c.title)) == 1 && c.mentions >= minMidSentenceThreshold && c.midSentence == 0 {
 			continue
 		}
 		kept = append(kept, c)
@@ -703,14 +738,18 @@ var (
 		"Sunday": true, "January": true, "February": true, "March": true, "April": true,
 		"May": true, "June": true, "July": true, "August": true, "September": true,
 		"October": true, "November": true, "December": true, "Chapter": true, "Part": true,
+		"One": true, "Two": true, "Three": true, "Four": true, "Five": true,
+		"Six": true, "Seven": true, "Eight": true, "Nine": true, "Ten": true,
 	}
 	commonSentenceOpeners = map[string]bool{ //nolint:gochecknoglobals // immutable sentence-start stopword set
 		"After": true, "Before": true, "Under": true, "Over": true, "Inside": true,
-		"Outside": true, "Maybe": true, "Perhaps": true, "Still": true, "Later": true,
+		"Outside": true, "Behind": true, "Across": true, "Beneath": true, "Beside": true,
+		"Maybe": true, "Perhaps": true, "Still": true, "Later": true, "Cold": true,
 		"Soon": true, "Today": true, "Tonight": true, "Tomorrow": true, "Yesterday": true,
 		"Once": true, "Twice": true, "First": true, "Second": true, "Finally": true,
 		"Everything": true, "Nothing": true, "Someone": true, "Anyone": true, "Everyone": true,
 		"Another": true, "Other": true, "Each": true, "Every": true, "Only": true, "Just": true,
+		"Look": true, "Give": true, "Stay": true, "Right": true, "Back": true, "Wait": true,
 	}
 	honorificTokens = map[string]bool{ //nolint:gochecknoglobals // immutable title prefix set
 		"Captain": true, "Capt.": true, "Lord": true, "Lady": true, "Dr.": true,

@@ -429,6 +429,15 @@ type (
 	snapIn struct {
 		Kind string `json:"kind,omitempty" jsonschema:"Snapshot tag (default m)"`
 	}
+	stampAttributionIn struct {
+		Mode   string `json:"mode,omitempty"   jsonschema:"ai (default) | human | human_accepted"`
+		Author string `json:"author,omitempty" jsonschema:"Author identity override"`
+	}
+	stampAttributionOut struct {
+		StampedSentences int    `json:"stampedSentences"`
+		Mode             string `json:"mode"`
+		Author           string `json:"author"`
+	}
 	leaseIn struct {
 		Resource string `json:"resource"`
 		Owner    string `json:"owner"`
@@ -620,6 +629,10 @@ func (s *Server) registerBibleAndOutlineTools() {
 		Name:        "create_snapshot",
 		Description: "Create a NEO-compatible project snapshot.",
 	}, s.handleCreateSnapshot)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "stamp_attribution",
+		Description: "Record all existing sentences across manuscript scenes and Story Bible notes as ai or human.",
+	}, s.handleStampAttribution)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "sync_project",
 		Description: "Create a pre-sync snapshot, stamp external human edits, and 3-way merge with a shared hub or Git remote.",
@@ -1883,6 +1896,41 @@ func (s *Server) handleCreateSnapshot(
 		return nil
 	})
 	return nil, info, err
+}
+
+func (s *Server) handleStampAttribution(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in stampAttributionIn,
+) (*mcp.CallToolResult, stampAttributionOut, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, stampAttributionOut{}, err
+	}
+	mode := attribution.Mode(strings.ToLower(strings.TrimSpace(in.Mode)))
+	if mode == "" {
+		mode = attribution.ModeAI
+	}
+	var out stampAttributionOut
+	err := s.withMutationLock(ctx, "attribution", s.actor, func(proj *storage.Project) error {
+		author := attribution.ResolveAuthor(proj, firstNonEmpty(in.Author, s.author))
+		n, sErr := attribution.StampAll(proj, mode, author, s.actor)
+		if sErr != nil {
+			return sErr
+		}
+		out = stampAttributionOut{
+			StampedSentences: n,
+			Mode:             string(mode),
+			Author:           author,
+		}
+		return AppendJournal(proj, core.JournalEntry{
+			Actor:   s.actor,
+			Policy:  string(s.policy),
+			Action:  "stamp_attribution",
+			Target:  "project",
+			Summary: fmt.Sprintf("Stamped %d sentence(s) as %s (%s)", n, mode, author),
+		})
+	})
+	return nil, out, err
 }
 
 func (s *Server) handleAcquireLock(
