@@ -20,13 +20,17 @@ var commentCmd = &cobra.Command{
 }
 
 var (
-	cmtScope   string
-	cmtTarget  string
-	cmtQuote   string
-	cmtKind    string
-	cmtBody    string
-	cmtReplace string
-	cmtStatus  string
+	cmtScope         string
+	cmtTarget        string
+	cmtQuote         string
+	cmtKind          string
+	cmtBody          string
+	cmtReplace       string
+	cmtListScope     string
+	cmtListTarget    string
+	cmtListStatus    string
+	cmtListKind      string
+	cmtResolveStatus string
 )
 
 var commentAddCmd = &cobra.Command{
@@ -70,10 +74,10 @@ var commentListCmd = &cobra.Command{
 		}
 		filtered := comments.FilterComments(
 			all,
-			core.CommentScope(cmtScope),
-			cmtTarget,
-			core.CommentStatus(cmtStatus),
-			cmtKind,
+			core.CommentScope(cmtListScope),
+			cmtListTarget,
+			core.CommentStatus(cmtListStatus),
+			cmtListKind,
 		)
 		if flagJSON {
 			return printJSON(filtered)
@@ -94,7 +98,7 @@ var commentResolveCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		c, err := comments.ResolveComment(proj, args[0], core.CommentStatus(cmtStatus))
+		c, err := comments.ResolveComment(proj, args[0], core.CommentStatus(cmtResolveStatus))
 		if err != nil {
 			return err
 		}
@@ -263,12 +267,12 @@ func init() {
 	commentAddCmd.Flags().StringVar(&cmtReplace, "replace", "", "Suggested replacement text")
 	_ = commentAddCmd.MarkFlagRequired("body")
 
-	commentListCmd.Flags().StringVar(&cmtScope, "scope", "", "Filter scope")
-	commentListCmd.Flags().StringVar(&cmtTarget, "target", "", "Filter target ID")
-	commentListCmd.Flags().StringVar(&cmtStatus, "status", "", "Filter status")
-	commentListCmd.Flags().StringVar(&cmtKind, "kind", "", "Filter kind")
+	commentListCmd.Flags().StringVar(&cmtListScope, "scope", "", "Filter scope")
+	commentListCmd.Flags().StringVar(&cmtListTarget, "target", "", "Filter target ID")
+	commentListCmd.Flags().StringVar(&cmtListStatus, "status", "", "Filter status")
+	commentListCmd.Flags().StringVar(&cmtListKind, "kind", "", "Filter kind")
 
-	commentResolveCmd.Flags().StringVar(&cmtStatus, "status", "resolved", "New status")
+	commentResolveCmd.Flags().StringVar(&cmtResolveStatus, "status", "resolved", "New status")
 	commentCmd.AddCommand(commentAddCmd, commentListCmd, commentResolveCmd, commentApplyCmd)
 
 	snapshotCreateCmd.Flags().StringVar(&snapKind, "kind", "m", "Snapshot kind tag")

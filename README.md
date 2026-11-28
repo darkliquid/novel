@@ -466,6 +466,10 @@ novel sync --git --author Bob
 
 See **[docs/MULTI_AUTHOR.md](docs/MULTI_AUTHOR.md)** for risks, folder layout, and full Folder-Hub vs. Git sync workflows.
 
+![Multi-Author Split-Pane Demo](docs/demo/multi-author-demo.gif)
+
+*Recorded via `mise run demo` ([MP4](docs/demo/multi-author-demo.mp4) · [Asciinema `.cast`](docs/demo/multi-author-demo.cast)) — Alice & Bob collaborating through parallel agents, off-terminal external edits, 2D `(Author × Mode)` attribution, conflict resolution, and `pre-sync` snapshot rollback.*
+
 ---
 
 ## MCP Tool Reference (35 Tools)
@@ -518,7 +522,9 @@ mise run fmt      # Format all Go sources
 mise run lint     # Strict golangci-lint v2 check
 mise run vuln     # Run govulncheck vulnerability scan
 mise run test     # Run all unit and integration tests
+mise run e2e      # Run the 7-act multi-author end-to-end suite
 mise run fuzz     # Run fuzz smoke tests on parsers, linker, and comment re-anchoring
+mise run demo     # Record the 2-pane tmux demo (.cast, .gif, .mp4, .tape) into docs/demo/
 mise run build    # Build static pure-Go binary (./novel)
 mise run ci       # Full local CI pipeline
 ```

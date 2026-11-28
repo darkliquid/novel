@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/darkliquid/novel-mcp/pkg/attribution"
 	"github.com/darkliquid/novel-mcp/pkg/bible"
 	"github.com/darkliquid/novel-mcp/pkg/core"
 	"github.com/darkliquid/novel-mcp/pkg/interop"
@@ -30,6 +31,8 @@ var (
 	noteAliases    []string
 	noteBody       string
 	noteBodyFile   string
+	noteAuthor     string
+	noteIsAI       bool
 )
 
 var noteListCmd = &cobra.Command{
@@ -75,6 +78,12 @@ var noteUpsertCmd = &cobra.Command{
 			}
 			body = string(raw)
 		}
+		var prevBody string
+		if noteID != "" {
+			if existing, ok := bible.ResolveNote(g, noteID); ok {
+				prevBody = existing.Body
+			}
+		}
 		saved, err := bible.UpsertNote(proj, g, core.Note{
 			ID:      noteID,
 			Type:    core.NoteType(noteType),
@@ -84,6 +93,18 @@ var noteUpsertCmd = &cobra.Command{
 		})
 		if err != nil {
 			return err
+		}
+		if noteIsAI || noteAuthor != "" {
+			mode := attribution.ModeHuman
+			actor := "cli"
+			if noteIsAI {
+				mode = attribution.ModeAI
+				actor = "cli-agent"
+			}
+			_, _ = attribution.RecordDiff(
+				proj, attribution.NoteTargetID(saved.ID), prevBody, attribution.NotePlainText(saved),
+				noteAuthor, actor, mode,
+			)
 		}
 		if flagJSON {
 			return printJSON(saved)
@@ -248,6 +269,8 @@ func init() {
 	noteUpsertCmd.Flags().StringSliceVar(&noteAliases, "alias", nil, "Alias (repeatable)")
 	noteUpsertCmd.Flags().StringVar(&noteBody, "body", "", "Note body text")
 	noteUpsertCmd.Flags().StringVar(&noteBodyFile, "body-file", "", "Read note body from file")
+	noteUpsertCmd.Flags().StringVar(&noteAuthor, "author", "", "Author name for attribution tracking")
+	noteUpsertCmd.Flags().BoolVar(&noteIsAI, "ai", false, "Mark newly written note sentences as AI-contributed")
 	_ = noteUpsertCmd.MarkFlagRequired("title")
 	noteDeriveCmd.Flags().
 		IntVar(&deriveMinMentions, "min-mentions", defaultDeriveMinMentions, "Minimum mentions to create a Bible note")

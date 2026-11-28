@@ -27,7 +27,7 @@ func mergeTrees(baseProj, oursProj, theirsProj *storage.Project, res *Result) er
 	res.ChaptersMerged = chMerged
 	res.Conflicts = append(res.Conflicts, conflicts...)
 
-	notesMerged, err := mergeNotesAndEdges(oursProj, theirsProj)
+	notesMerged, err := mergeNotesAndEdges(baseProj, oursProj, theirsProj)
 	if err != nil {
 		return err
 	}
@@ -228,7 +228,7 @@ func mergeSceneParagraphs(
 	return out, conflicts
 }
 
-func mergeNotesAndEdges(ours, theirs *storage.Project) (int, error) {
+func mergeNotesAndEdges(base, ours, theirs *storage.Project) (int, error) {
 	og, err := bible.LoadGraph(ours)
 	if err != nil {
 		return 0, err
@@ -236,6 +236,12 @@ func mergeNotesAndEdges(ours, theirs *storage.Project) (int, error) {
 	tg, err := bible.LoadGraph(theirs)
 	if err != nil {
 		return 0, err
+	}
+	var baseNotes map[string]core.Note
+	if base != nil {
+		if bg, bErr := bible.LoadGraph(base); bErr == nil {
+			baseNotes = bg.Notes
+		}
 	}
 
 	mergedCount := 0
@@ -248,13 +254,11 @@ func mergeNotesAndEdges(ours, theirs *storage.Project) (int, error) {
 			mergedCount++
 			continue
 		}
-		if on.ContentHash != tn.ContentHash && tn.Body != on.Body {
-			if modTimeAfter(tn.FilePath, on.FilePath) || on.Body == "" {
-				if _, err := bible.UpsertNote(ours, og, tn); err != nil {
-					return mergedCount, err
-				}
-				mergedCount++
+		if on.ContentHash != tn.ContentHash && tn.Body != on.Body && shouldTakeTheirNote(tn, on, baseNotes) {
+			if _, err := bible.UpsertNote(ours, og, tn); err != nil {
+				return mergedCount, err
 			}
+			mergedCount++
 		}
 	}
 
@@ -264,6 +268,17 @@ func mergeNotesAndEdges(ours, theirs *storage.Project) (int, error) {
 		}
 	}
 	return mergedCount, nil
+}
+
+func shouldTakeTheirNote(tn, on core.Note, baseNotes map[string]core.Note) bool {
+	bn, hasBase := baseNotes[tn.ID]
+	if hasBase && tn.Body == bn.Body {
+		return false
+	}
+	if hasBase && on.Body == bn.Body {
+		return true
+	}
+	return on.Body == "" || modTimeAfter(tn.FilePath, on.FilePath)
 }
 
 func mergeComments(ours, theirs *storage.Project) error {

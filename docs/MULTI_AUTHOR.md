@@ -4,6 +4,34 @@
 
 ---
 
+## Live Split-Pane Multi-Author Demo & E2E Harness
+
+![Multi-Author Split-Pane Demo](demo/multi-author-demo.gif)
+
+This 7-act scenario doubles as both our visual product walkthrough and our automated end-to-end test suite (`pkg/e2e`):
+
+1. **Act I — Shared Hub & Working Copy Clones:** Initialize *The Glass Meridian* in a shared folder and clone separate working copies (`alice-work` and `bob-work`).
+2. **Act II — Parallel Agent Work (`ai`):** Alice outlines and drafts Scene 1 (`--ai --author Alice`), while Bob builds characters & links Story Bible entities over `novel mcp --author Bob`.
+3. **Act III — First Sync & Attribution Convergence:** Both authors sync (`pre-sync` snapshot + hub merge) and confirm matching word counts and 100% `ai` attribution split across `Alice:ai` and `Bob:ai`.
+4. **Act IV — Off-Terminal External Editor Intermission:** Both authors close their terminals and revise prose and Story Bible notes directly on disk in their external editors (`human` edits + `human_edited_ai` revisions).
+5. **Act V — Second Sync & 2D `(Author × Mode)` Matrix:** `novel sync` auto-stamps untracked local sentences, 3-way merges disjoint paragraph and note edits, and reports `human`, `ai`, and `human_edited_ai` across both authors.
+6. **Act VI — Same-Paragraph Conflict & Resolution:** Concurrent edits to Paragraph 2 preserve both versions non-destructively, file an anchored `sync_conflict` comment, and converge cleanly after resolution.
+7. **Act VII — Mandatory `pre-sync` Snapshot Rollback:** Recover an accidental scene overwrite using `novel stats compare` and `novel snapshot restore` against the automatic `pre-sync` snapshot.
+
+**Recorded artifacts & reproduction commands:**
+- Animated GIF: [demo/multi-author-demo.gif](demo/multi-author-demo.gif)
+- High-resolution MP4 video: [demo/multi-author-demo.mp4](demo/multi-author-demo.mp4)
+- Asciinema v2 cast (`asciinema play docs/demo/multi-author-demo.cast`): [demo/multi-author-demo.cast](demo/multi-author-demo.cast)
+- VHS reference tape: [demo/multi-author-demo.tape](demo/multi-author-demo.tape)
+
+```bash
+mise run e2e                      # Run the 7-act multi-author assertions headlessly in CI/local dev
+mise run demo                     # Record fresh split-pane tmux/ffmpeg artifacts into docs/demo/
+novel demo --verify-only          # Execute the 7-act scenario directly via the CLI binary
+```
+
+---
+
 ## Why Co-Authors Need Separate Working Copies
 
 **Do not have two authors open and edit files directly inside the same shared Dropbox / iCloud / Syncthing folder at the same time.**

@@ -100,6 +100,19 @@ func (idx *Index) classifySentence(targetID, s, defaultHumanAuthor string) Sente
 				Actor:  ent.Actor,
 			}
 		}
+		if ent.Mode == ModeHuman {
+			if bestEnt, overlap := idx.bestAIShingleMatch(targetID, s); overlap >= minHumanEditedOverlap {
+				return SentenceResult{
+					Text:           s,
+					Words:          words,
+					Class:          ClassHumanEditedAI,
+					Author:         ent.Author,
+					AIAuthor:       bestEnt.Author,
+					Actor:          ent.Actor,
+					ShingleOverlap: round2(overlap * pctScale),
+				}
+			}
+		}
 		return SentenceResult{
 			Text:   s,
 			Words:  words,
@@ -282,7 +295,9 @@ func stampTargetDelta(
 	if len(untracked) == 0 {
 		return 0, nil
 	}
-	return RecordDiff(proj, targetID, "", strings.Join(untracked, "\n"), author, "external-editor", ModeHuman)
+	// Each element in untracked had trailing sentence punctuation stripped by SplitSentences,
+	// so join with double newlines to preserve paragraph/sentence boundaries in RecordDiff.
+	return RecordDiff(proj, targetID, "", strings.Join(untracked, "\n\n"), author, "external-editor", ModeHuman)
 }
 
 // AcceptTarget records ModeHumanAccepted entries under `author` for all

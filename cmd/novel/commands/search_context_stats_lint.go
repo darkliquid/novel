@@ -223,6 +223,10 @@ func runLegacyProjectStats(proj *storage.Project) error {
 	fmt.Printf("Voice: AvgSent=%.1fw | Burstiness=%.3f | MATTR-100=%.4f | Dialogue=%.1f%% | EmDash/1k=%.2f\n",
 		rep.Stylometrics.SentenceLength.Avg, rep.Stylometrics.SentenceLength.Burstiness,
 		rep.Stylometrics.MATTR100, rep.Stylometrics.DialogueRatioPct, rep.Stylometrics.EmDashesPer1K)
+	fmt.Printf("Attribution: human=%d | ai=%d | ai->human=%d (AI=%.1f%%) | contributors=%v\n",
+		rep.Attribution.HumanWords, rep.Attribution.AIWords,
+		rep.Attribution.HumanEditedAIWords, rep.Attribution.AISharePct,
+		rep.Attribution.Contributors)
 	return nil
 }
 
