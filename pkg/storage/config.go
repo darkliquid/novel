@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -15,9 +16,14 @@ import (
 const (
 	// ProjectConfigFileName is the per-working-copy configuration file inside a project directory.
 	ProjectConfigFileName = ".novel.json"
-	// DefaultSystemConfigPath is the default system-wide fallback configuration path.
+	// DefaultSystemConfigPath is the default POSIX system-wide fallback configuration path.
 	DefaultSystemConfigPath = "/etc/novel/config.json"
-	configFilePerm          = 0o600
+	// DefaultDarwinSystemConfigPath is the standard macOS system-wide Application Support config path.
+	DefaultDarwinSystemConfigPath = "/Library/Application Support/novel/config.json"
+	configFilePerm                = 0o600
+	maxConfigAncestorWalk         = 6
+	osWindows                     = "windows"
+	osDarwin                      = "darwin"
 )
 
 // ProjectConfigPath returns the per-project config path (<projectRoot>/.novel.json).
@@ -25,24 +31,178 @@ func ProjectConfigPath(projectRoot string) string {
 	return filepath.Join(projectRoot, ProjectConfigFileName)
 }
 
-// UserConfigPath returns the per-user global config path (~/.config/novel/config.json).
+// UserConfigPath returns the primary per-user global config path for the current OS.
 func UserConfigPath() string {
-	cfgDir, err := os.UserConfigDir()
-	if err != nil || strings.TrimSpace(cfgDir) == "" {
+	paths := UserConfigPaths()
+	if len(paths) == 0 {
 		return ""
 	}
-	return filepath.Join(cfgDir, "novel", "config.json")
+	return paths[0]
 }
 
-// SystemConfigPath returns the system-wide config path (NOVEL_SYSTEM_CONFIG or /etc/novel/config.json).
-func SystemConfigPath() string {
-	if env := strings.TrimSpace(os.Getenv("NOVEL_SYSTEM_CONFIG")); env != "" {
-		return filepath.Clean(env)
+// UserConfigPaths returns ordered per-user config paths (highest precedence first).
+func UserConfigPaths() []string {
+	cfgDir, _ := os.UserConfigDir()
+	homeDir, _ := os.UserHomeDir()
+	return UserConfigPathsForOS(runtime.GOOS, cfgDir, homeDir, os.Getenv)
+}
+
+// UserConfigPathsForOS returns per-user config paths for a target OS, honoring
+// NOVEL_USER_CONFIG, XDG_CONFIG_HOME, the OS user config directory, and ~/.config fallback.
+func UserConfigPathsForOS(goos, userCfgDir, homeDir string, getenv func(string) string) []string {
+	var paths []string
+	seen := make(map[string]bool)
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		paths = append(paths, p)
 	}
-	return DefaultSystemConfigPath
+
+	if getenv != nil {
+		if explicit := strings.TrimSpace(getenv("NOVEL_USER_CONFIG")); explicit != "" {
+			add(explicit)
+		}
+		if xdg := strings.TrimSpace(getenv("XDG_CONFIG_HOME")); xdg != "" {
+			add(joinTargetOSPath(goos, xdg, "novel", "config.json"))
+		}
+	}
+	if strings.TrimSpace(userCfgDir) != "" {
+		add(joinTargetOSPath(goos, userCfgDir, "novel", "config.json"))
+	}
+	if (goos == osDarwin || goos == osWindows) && strings.TrimSpace(homeDir) != "" {
+		add(joinTargetOSPath(goos, homeDir, ".config", "novel", "config.json"))
+	}
+	return paths
 }
 
-// CandidateConfigPaths returns config paths ordered from highest to lowest precedence.
+// SystemConfigPath returns the primary system-wide config path for the current OS.
+func SystemConfigPath() string {
+	paths := SystemConfigPaths()
+	if len(paths) == 0 {
+		return DefaultSystemConfigPath
+	}
+	return paths[0]
+}
+
+// SystemConfigPaths returns system-wide config paths ordered highest to lowest for the current OS.
+func SystemConfigPaths() []string {
+	return SystemConfigPathsForOS(runtime.GOOS, os.Getenv)
+}
+
+// SystemConfigPathsForOS returns OS-appropriate system config paths:
+// Windows (%ProgramData%\novel\config.json), macOS (/Library/Application Support/... + /etc/...),
+// and Linux/Unix ($XDG_CONFIG_DIRS + /etc/novel/config.json), all overridable by NOVEL_SYSTEM_CONFIG.
+func SystemConfigPathsForOS(goos string, getenv func(string) string) []string {
+	if envVal(getenv, "NOVEL_SYSTEM_CONFIG") != "" {
+		return []string{envVal(getenv, "NOVEL_SYSTEM_CONFIG")}
+	}
+	var raw []string
+	switch goos {
+	case osWindows:
+		raw = []string{joinTargetOSPath(goos, windowsSystemConfigDir(getenv), "novel", "config.json")}
+	case osDarwin:
+		raw = []string{DefaultDarwinSystemConfigPath, DefaultSystemConfigPath}
+	default:
+		raw = append(xdgSystemConfigPaths(goos, getenv), DefaultSystemConfigPath)
+	}
+	return dedupeNonEmpty(raw)
+}
+
+func envVal(getenv func(string) string, key string) string {
+	if getenv == nil {
+		return ""
+	}
+	return strings.TrimSpace(getenv(key))
+}
+
+func windowsSystemConfigDir(getenv func(string) string) string {
+	if v := envVal(getenv, "ProgramData"); v != "" {
+		return v
+	}
+	if v := envVal(getenv, "ALLUSERSPROFILE"); v != "" {
+		return v
+	}
+	return `C:\ProgramData`
+}
+
+func xdgSystemConfigPaths(goos string, getenv func(string) string) []string {
+	var out []string
+	for dir := range strings.SplitSeq(envVal(getenv, "XDG_CONFIG_DIRS"), ":") {
+		if d := strings.TrimSpace(dir); d != "" {
+			out = append(out, joinTargetOSPath(goos, d, "novel", "config.json"))
+		}
+	}
+	return out
+}
+
+func dedupeNonEmpty(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, p := range in {
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+func joinTargetOSPath(goos string, elem ...string) string {
+	if goos == runtime.GOOS {
+		return filepath.Join(elem...)
+	}
+	sep := "/"
+	if goos == osWindows {
+		sep = `\`
+	}
+	var cleaned []string
+	for i, e := range elem {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		if i > 0 {
+			e = strings.TrimLeft(e, `/\`)
+		}
+		e = strings.TrimRight(e, `/\`)
+		if goos == osWindows {
+			e = strings.ReplaceAll(e, "/", `\`)
+		}
+		if e != "" {
+			cleaned = append(cleaned, e)
+		}
+	}
+	return strings.Join(cleaned, sep)
+}
+
+// ResolveProjectRoot walks up from dir (up to maxConfigAncestorWalk levels) to find
+// an enclosing directory containing book.json, returning absDir unchanged if none is found.
+func ResolveProjectRoot(dir string) string {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return dir
+	}
+	cur := absDir
+	for range maxConfigAncestorWalk {
+		if _, sErr := os.Stat(filepath.Join(cur, "book.json")); sErr == nil {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return absDir
+}
+
+// CandidateConfigPaths returns config paths ordered from highest to lowest precedence,
+// walking parent workspace directories up to maxConfigAncestorWalk levels before falling back
+// to per-user and system-wide config files.
 func CandidateConfigPaths(projectRoot, seriesRoot string) []string {
 	var paths []string
 	seen := make(map[string]bool)
@@ -61,14 +221,31 @@ func CandidateConfigPaths(projectRoot, seriesRoot string) []string {
 		}
 	}
 
+	homeDir, _ := os.UserHomeDir()
+	cleanHome := filepath.Clean(homeDir)
+
 	if strings.TrimSpace(projectRoot) != "" {
-		add(ProjectConfigPath(projectRoot))
+		cur, err := filepath.Abs(projectRoot)
+		if err == nil {
+			for range maxConfigAncestorWalk {
+				add(ProjectConfigPath(cur))
+				parent := filepath.Dir(cur)
+				if parent == cur || (homeDir != "" && filepath.Clean(parent) == cleanHome) {
+					break
+				}
+				cur = parent
+			}
+		}
 	}
 	if strings.TrimSpace(seriesRoot) != "" {
 		add(ProjectConfigPath(seriesRoot))
 	}
-	add(UserConfigPath())
-	add(SystemConfigPath())
+	for _, p := range UserConfigPaths() {
+		add(p)
+	}
+	for _, p := range SystemConfigPaths() {
+		add(p)
+	}
 	return paths
 }
 

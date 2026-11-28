@@ -168,6 +168,84 @@ func TestLayeredConfigPrecedence(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformAndNestedConfigDiscovery(t *testing.T) {
+	// 1. Verify OS-specific system & user config resolution (Windows, macOS, Linux).
+	winSys := storage.SystemConfigPathsForOS("windows", func(k string) string {
+		if k == "ProgramData" {
+			return `D:\ProgramData`
+		}
+		return ""
+	})
+	if len(winSys) != 1 || winSys[0] != `D:\ProgramData\novel\config.json` {
+		t.Fatalf("unexpected Windows system config paths: %v", winSys)
+	}
+
+	winUsr := storage.UserConfigPathsForOS("windows", `C:\Users\Alice\AppData\Roaming`, `C:\Users\Alice`, nil)
+	if len(winUsr) != 2 ||
+		winUsr[0] != `C:\Users\Alice\AppData\Roaming\novel\config.json` ||
+		winUsr[1] != `C:\Users\Alice\.config\novel\config.json` {
+		t.Fatalf("unexpected Windows user config paths: %v", winUsr)
+	}
+
+	macSys := storage.SystemConfigPathsForOS("darwin", nil)
+	if len(macSys) != 2 ||
+		macSys[0] != "/Library/Application Support/novel/config.json" ||
+		macSys[1] != "/etc/novel/config.json" {
+		t.Fatalf("unexpected macOS system config paths: %v", macSys)
+	}
+
+	linSys := storage.SystemConfigPathsForOS("linux", func(k string) string {
+		if k == "XDG_CONFIG_DIRS" {
+			return "/opt/xdg:/etc/xdg"
+		}
+		return ""
+	})
+	if len(linSys) != 3 ||
+		linSys[0] != "/opt/xdg/novel/config.json" ||
+		linSys[2] != "/etc/novel/config.json" {
+		t.Fatalf("unexpected Linux system config paths: %v", linSys)
+	}
+
+	// 2. Verify nested workspace/.novel.json -> workspace/book/.novel.json inheritance
+	// and ResolveProjectRoot discovery from inside nested chapters/ subdirectory.
+	ws := t.TempDir()
+	t.Setenv("NOVEL_SYSTEM_CONFIG", filepath.Join(ws, "none-sys.json"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(ws, "xdg-none"))
+
+	if err := storage.SaveConfigFile(storage.ProjectConfigPath(ws), core.LocalConfig{
+		Author:      "Workspace Author",
+		WritePolicy: core.WritePolicyCommentOnly,
+		Sync:        core.SyncConfig{Transport: "git", Remote: "origin"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	bookDir := filepath.Join(ws, "series", "book-one")
+	if _, err := storage.InitProject(bookDir, "Nested Book", "Fallback", core.ProseFormatNEOHTML); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SaveConfigFile(storage.ProjectConfigPath(bookDir), core.LocalConfig{
+		WritePolicy: core.WritePolicyAutonomous,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resolved := storage.ResolveProjectRoot(filepath.Join(bookDir, "chapters"))
+	if resolved != bookDir {
+		t.Fatalf("expected ResolveProjectRoot from chapters/ to find %s, got %s", bookDir, resolved)
+	}
+
+	proj, err := storage.OpenProject(resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proj.Config.EffectiveAuthor() != "Workspace Author" ||
+		proj.Config.WritePolicy != core.WritePolicyAutonomous ||
+		proj.EffectiveSyncConfig().Transport != "git" {
+		t.Fatalf("expected nested parent workspace inheritance + book override, got %+v", proj.Config)
+	}
+}
+
 func FuzzHTMLCodec(f *testing.F) {
 	f.Add(
 		`<p>Hello <i>world</i>.</p><p class="scene-break">***</p><p><span data-entity="character:gavin">Gav</span> ran.</p>`,

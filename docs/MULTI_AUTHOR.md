@@ -139,7 +139,7 @@ novel snapshot restore <pre-sync-snapshot-name>
 
 ## Configuring MCP Harnesses for Co-Authors
 
-The cleanest setup is to store your contributor identity, write policy, and sync preferences in **`<working-copy>/.novel.json`** or your global **`~/.config/novel/config.json`** (with `/etc/novel/config.json` as an optional system-wide fallback):
+The cleanest setup is to store your contributor identity, write policy, and sync preferences in **`<working-copy>/.novel.json`** (which also inherits nested parent workspace/series `.novel.json` files) or your OS global config (`~/.config/novel/config.json` on Linux, `~/Library/Application Support/novel/config.json` on macOS, `%AppData%\novel\config.json` on Windows, with `%ProgramData%\novel\config.json` / `/etc/novel/config.json` as system fallbacks):
 
 ```bash
 # Set your default contributor name globally once

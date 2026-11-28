@@ -189,9 +189,9 @@ novel skills export .agents/skills         # Export all SKILL.md folders (or .cl
 
 Instead of duplicating author identity, AI write policy, and sync flags across every MCP client config, `novel` automatically discovers layered JSON settings in precedence order:
 
-1. **`<project>/.novel.json`** — working-copy / project-local settings (highest precedence; automatically excluded from Git commits by `novel sync --git`)
-2. **`~/.config/novel/config.json`** *(or OS user config dir)* — per-user global defaults
-3. **`/etc/novel/config.json`** *(or `NOVEL_SYSTEM_CONFIG`)* — system-wide defaults
+1. **`<project>/.novel.json`** *(and nested parent workspace/series directories)* — working-copy / project-local settings (highest precedence; automatically excluded from Git commits by `novel sync --git`)
+2. **Per-user config** — `~/.config/novel/config.json` (Linux / `$XDG_CONFIG_HOME`), `~/Library/Application Support/novel/config.json` or `~/.config/novel/config.json` (macOS), `%AppData%\novel\config.json` (Windows)
+3. **System-wide config** — `/etc/novel/config.json` & `$XDG_CONFIG_DIRS` (Linux), `/Library/Application Support/novel/config.json` (macOS), `%ProgramData%\novel\config.json` (Windows; overridable via `NOVEL_SYSTEM_CONFIG`)
 
 ```bash
 # Persist per-user global author identity once

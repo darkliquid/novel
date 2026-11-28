@@ -45,7 +45,7 @@ func init() {
 }
 
 func openProj() (*storage.Project, error) {
-	return storage.OpenProject(flagProject)
+	return storage.OpenProject(storage.ResolveProjectRoot(flagProject))
 }
 
 func printJSON(v any) error {
