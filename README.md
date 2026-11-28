@@ -187,7 +187,9 @@ novel skills export .agents/skills         # Export all SKILL.md folders (or .cl
 
 ### Harness Configurations
 
-Replace `/abs/path/to/novel` (if not on `$PATH`, use `"command": "novel"`) and `/abs/path/to/my-novel` with your paths.
+Replace `/abs/path/to/novel` (if not on `$PATH`, use `"command": "novel"`) and `/abs/path/to/my-novel` with your paths. Passing `--author "Your Name"` (or setting `NOVEL_AUTHOR`) is recommended—especially for multi-author novels—so AI edits attribute under the active co-author rather than defaulting to `book.json`'s primary author.
+
+On startup, `novel mcp` also sends MCP protocol `instructions` (plus sync/conflict/series telemetry in `project_overview`) so compatible agents automatically know when to call `sync_project`, resolve `sync_conflict` comments, check `series_search`, and preserve offline human edits before writing.
 
 #### Antigravity (`agy`)
 
@@ -198,7 +200,7 @@ Add to `~/.gemini/antigravity/mcp_config.json` (or your Antigravity MCP config f
   "mcpServers": {
     "novel": {
       "command": "novel",
-      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--policy", "autonomous"]
+      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--author", "Alice", "--policy", "autonomous"]
     }
   }
 }
@@ -215,7 +217,7 @@ novel skills export .agents/skills
 Register via CLI or commit `.mcp.json` at the root of your novel project:
 
 ```bash
-claude mcp add --transport stdio novel -- novel mcp -p /abs/path/to/my-novel --policy autonomous
+claude mcp add --transport stdio novel -- novel mcp -p /abs/path/to/my-novel --author "Alice" --policy autonomous
 ```
 
 Or `.mcp.json`:
@@ -226,7 +228,7 @@ Or `.mcp.json`:
     "novel": {
       "type": "stdio",
       "command": "novel",
-      "args": ["mcp", "-p", ".", "--policy", "autonomous"]
+      "args": ["mcp", "-p", ".", "--author", "Alice", "--policy", "autonomous"]
     }
   }
 }
@@ -250,7 +252,7 @@ Add to `claude_desktop_config.json`:
   "mcpServers": {
     "novel": {
       "command": "/abs/path/to/novel",
-      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--policy", "autonomous"]
+      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--author", "Alice", "--policy", "autonomous"]
     }
   }
 }
@@ -263,7 +265,7 @@ Add to `~/.codex/config.toml` (or `.codex/config.toml` inside your novel folder)
 ```toml
 [mcp_servers.novel]
 command = "novel"
-args = ["mcp", "-p", "/abs/path/to/my-novel", "--policy", "autonomous"]
+args = ["mcp", "-p", "/abs/path/to/my-novel", "--author", "Alice", "--policy", "autonomous"]
 ```
 
 Codex also picks up exported skills from `.agents/skills` (`novel skills export .agents/skills`).
@@ -277,7 +279,7 @@ Add to `.cursor/mcp.json` or `.vscode/mcp.json`:
   "mcpServers": {
     "novel": {
       "command": "novel",
-      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--policy", "autonomous"]
+      "args": ["mcp", "-p", "/abs/path/to/my-novel", "--author", "Alice", "--policy", "autonomous"]
     }
   }
 }

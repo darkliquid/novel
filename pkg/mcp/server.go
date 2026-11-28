@@ -56,21 +56,70 @@ func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*S
 		version = "dev"
 	}
 	pol := ResolveWritePolicy(proj, policyOverride)
+	author := attribution.ResolveAuthor(proj, "")
 	s := &Server{
 		projectRoot: proj.Root,
 		policy:      pol,
 		actor:       "mcp-agent",
-		author:      attribution.ResolveAuthor(proj, ""),
-		mcpServer: mcp.NewServer(&mcp.Implementation{
-			Name:    "novel-mcp",
-			Version: version,
-		}, nil),
+		author:      author,
+		mcpServer: mcp.NewServer(
+			&mcp.Implementation{
+				Name:    "novel-mcp",
+				Version: version,
+			},
+			&mcp.ServerOptions{
+				Instructions: buildServerInstructions(proj, pol, author),
+			},
+		),
 	}
 	s.registerReadTools()
 	s.registerAnnotationTools()
 	s.registerProseTools()
 	s.registerBibleAndOutlineTools()
 	return s, nil
+}
+
+func buildServerInstructions(proj *storage.Project, policy core.WritePolicy, author string) string {
+	var parts []string
+	parts = append(parts,
+		"novel-mcp operating rules:",
+		"1. Always call project_overview first to check writePolicy ("+string(policy)+
+			"), activeAuthor ("+author+"), sync status, openSyncConflicts, and sharedBibleRoot.",
+	)
+	hasSync := proj.Manifest.Novel != nil &&
+		(proj.Manifest.Novel.Sync.Transport != "" ||
+			proj.Manifest.Novel.Sync.HubPath != "" ||
+			proj.Manifest.Novel.Sync.Remote != "")
+	if hasSync {
+		parts = append(parts,
+			"2. Multi-author sync is configured: call sync_project at session start (to pull co-author edits "+
+				"and stamp offline external prose) and after finishing edits. If openSyncConflicts > 0 or "+
+				"sync_project reports conflicts, inspect list_comments(kind=\"sync_conflict\", status=\"open\"), "+
+				"merge dual-kept paragraphs with write_scene/replace_passage, and call resolve_comment.",
+		)
+	} else {
+		parts = append(parts,
+			"2. If sync is configured later or openSyncConflicts > 0 in project_overview, call sync_project "+
+				"and resolve any open sync_conflict comments before rewriting scenes.",
+		)
+	}
+	parts = append(parts,
+		"3. Attribution: agent writes stamp <activeAuthor>:ai automatically, and untracked external human text "+
+			"in mutated scenes/notes is stamped human before rewriting. Never falsely accept AI prose as human-accepted.",
+	)
+	if proj.HasSharedBible() {
+		parts = append(parts,
+			"4. Series World Bible attached ("+proj.BibleRoot()+"): upsert_note, derive_bible, and link_entities "+
+				"update the shared World Bible across all books in the series. Pass fields={\"scope\": \"book\"} "+
+				"on upsert_note for book-private secret/plot notes, and consult series_overview, series_search, "+
+				"and series_stats before changing recurring canon.",
+		)
+	}
+	parts = append(parts,
+		"5. Pass expectedHash from read_chapter to write_scene/replace_passage, and use "+
+			"acquire_lock/release_lock for multi-step chapter edits.",
+	)
+	return strings.Join(parts, "\n")
 }
 
 // SetAuthor overrides the attributed author name recorded on AI mutations.
@@ -137,19 +186,23 @@ type (
 		WordCount int    `json:"wordCount"`
 	}
 	overviewOut struct {
-		Title           string       `json:"title"`
-		Author          string       `json:"author"`
-		Series          string       `json:"series,omitempty"`
-		BookNumber      int          `json:"bookNumber,omitempty"`
-		SharedBibleRoot string       `json:"sharedBibleRoot,omitempty"`
-		ProseFormat     string       `json:"proseFormat"`
-		WritePolicy     string       `json:"writePolicy"`
-		TotalWords      int          `json:"totalWords"`
-		ChapterCount    int          `json:"chapterCount"`
-		Scenes          []sceneBrief `json:"scenes"`
-		NotesCount      int          `json:"notesCount"`
-		EdgesCount      int          `json:"edgesCount"`
-		OpenComments    int          `json:"openComments"`
+		Title             string           `json:"title"`
+		Author            string           `json:"author"`
+		ActiveAuthor      string           `json:"activeAuthor"`
+		Series            string           `json:"series,omitempty"`
+		BookNumber        int              `json:"bookNumber,omitempty"`
+		SharedBibleRoot   string           `json:"sharedBibleRoot,omitempty"`
+		Sync              *core.SyncConfig `json:"sync,omitempty"`
+		ProseFormat       string           `json:"proseFormat"`
+		WritePolicy       string           `json:"writePolicy"`
+		TotalWords        int              `json:"totalWords"`
+		ChapterCount      int              `json:"chapterCount"`
+		Scenes            []sceneBrief     `json:"scenes"`
+		NotesCount        int              `json:"notesCount"`
+		EdgesCount        int              `json:"edgesCount"`
+		OpenComments      int              `json:"openComments"`
+		OpenSyncConflicts int              `json:"openSyncConflicts,omitempty"`
+		WorkflowHints     []string         `json:"workflowHints,omitempty"`
 	}
 	seriesSearchIn struct {
 		Query string `json:"query"           jsonschema:"Search query across series books and shared World Bible"`
@@ -561,9 +614,13 @@ func (s *Server) handleProjectOverview(
 	g, _ := bible.LoadGraph(proj)
 	cmts, _ := comments.LoadComments(proj)
 	openCmts := 0
+	openSyncConflicts := 0
 	for _, c := range cmts {
 		if c.Status == core.CommentOpen {
 			openCmts++
+			if c.Kind == "sync_conflict" {
+				openSyncConflicts++
+			}
 		}
 	}
 	var scenes []sceneBrief
@@ -586,28 +643,58 @@ func (s *Server) handleProjectOverview(
 		edgesN = len(g.Edges)
 	}
 	bookNum := 0
+	var syncCfg *core.SyncConfig
 	if proj.Manifest.Novel != nil {
 		bookNum = proj.Manifest.Novel.BookNumber
+		sc := proj.Manifest.Novel.Sync
+		if sc.Transport != "" || sc.HubPath != "" || sc.Remote != "" {
+			syncCfg = &sc
+		}
 	}
 	sharedBible := ""
 	if proj.HasSharedBible() {
 		sharedBible = proj.BibleRoot()
 	}
+	hints := buildOverviewHints(syncCfg, openSyncConflicts, sharedBible)
 	return nil, overviewOut{
-		Title:           proj.Manifest.Title,
-		Author:          proj.Manifest.Author,
-		Series:          proj.Manifest.Series,
-		BookNumber:      bookNum,
-		SharedBibleRoot: sharedBible,
-		ProseFormat:     string(proj.ProseFormat()),
-		WritePolicy:     string(s.policy),
-		TotalWords:      totalWords,
-		ChapterCount:    len(chapters),
-		Scenes:          scenes,
-		NotesCount:      notesN,
-		EdgesCount:      edgesN,
-		OpenComments:    openCmts,
+		Title:             proj.Manifest.Title,
+		Author:            proj.Manifest.Author,
+		ActiveAuthor:      s.author,
+		Series:            proj.Manifest.Series,
+		BookNumber:        bookNum,
+		SharedBibleRoot:   sharedBible,
+		Sync:              syncCfg,
+		ProseFormat:       string(proj.ProseFormat()),
+		WritePolicy:       string(s.policy),
+		TotalWords:        totalWords,
+		ChapterCount:      len(chapters),
+		Scenes:            scenes,
+		NotesCount:        notesN,
+		EdgesCount:        edgesN,
+		OpenComments:      openCmts,
+		OpenSyncConflicts: openSyncConflicts,
+		WorkflowHints:     hints,
 	}, nil
+}
+
+func buildOverviewHints(syncCfg *core.SyncConfig, openSyncConflicts int, sharedBible string) []string {
+	var hints []string
+	if syncCfg != nil {
+		hints = append(hints,
+			"Sync configured ("+syncCfg.Transport+
+				"): call sync_project before editing and after finishing a session.")
+	}
+	if openSyncConflicts > 0 {
+		hints = append(hints,
+			"Unresolved sync conflicts present: call list_comments(kind=\"sync_conflict\", status=\"open\"), "+
+				"unify dual-kept paragraphs, and resolve_comment.")
+	}
+	if sharedBible != "" {
+		hints = append(hints,
+			"Shared series World Bible attached: Story Bible edits affect all linked books; "+
+				"use fields={\"scope\":\"book\"} for book-private notes and series_search for cross-book continuity.")
+	}
+	return hints
 }
 
 func (s *Server) handleSeriesOverview(
@@ -1216,6 +1303,7 @@ func (s *Server) handleApplyCommentSuggestion(
 	}
 	var updated core.Comment
 	err := s.withMutationLock(ctx, "comments", s.actor, func(proj *storage.Project) error {
+		_, _ = attribution.StampUntrackedAsHuman(proj, nil, s.author)
 		c, aErr := comments.ApplySuggestion(proj, in.CommentID)
 		if aErr != nil {
 			return aErr
@@ -1319,6 +1407,7 @@ func (s *Server) applySceneWrite(proj *storage.Project, in writeSceneIn) (writeS
 	}
 	idx := sc.SceneInChap - 1
 	beforePlain := ch.Scenes[idx].PlainText
+	_, _ = attribution.StampTargetUntrackedAsHuman(proj, sc.ID, beforePlain, s.author)
 	if strings.EqualFold(in.Mode, "append") {
 		ch.Scenes[idx].Paragraphs = append(ch.Scenes[idx].Paragraphs, newParas...)
 	} else {
@@ -1422,6 +1511,7 @@ func (s *Server) applyPassageReplace(proj *storage.Project, in replacePassageIn)
 	}
 	_ = snapshot.RecordDarling(proj, ch.ID, ch.Title, "<p>"+in.Quote+"</p>", in.Quote)
 	beforePlain := ch.Scenes[idx].PlainText
+	_, _ = attribution.StampTargetUntrackedAsHuman(proj, sc.ID, beforePlain, s.author)
 	updatedPlain := strings.Replace(beforePlain, in.Quote, in.Replacement, 1)
 	newParas, err := markdownToParagraphs(proj, ch.ID, ch.Number, updatedPlain)
 	if err != nil {
@@ -1601,6 +1691,9 @@ func (s *Server) handleUpsertNote(
 			return uErr
 		}
 		saved = n
+		if prevBody != "" {
+			_, _ = attribution.StampTargetUntrackedAsHuman(proj, attribution.NoteTargetID(saved.ID), prevBody, s.author)
+		}
 		_, _ = attribution.RecordDiff(
 			proj, attribution.NoteTargetID(saved.ID), prevBody, saved.Body,
 			s.author, s.actor, attribution.ModeAI,

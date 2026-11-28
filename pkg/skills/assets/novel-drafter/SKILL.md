@@ -17,7 +17,7 @@ This returns:
 - Open editorial comments anchored to the scene
 - Hybrid FTS5 + vector RAG hits for continuity
 
-For targeted lore lookup, run `novel search "<query>"` / `search_hybrid`.
+For targeted lore lookup, run `novel search "<query>"` / `search_hybrid`. In linked multi-book series, also run `series_search` for cross-book continuity; in multi-author projects (`sync` configured), run `sync_project` before drafting and resolve any open `sync_conflict` comments first.
 
 ## 2. Write With Alias & Explicit Link Discipline
 - Refer to characters naturally in prose using names, nicknames, titles, or contextual aliases declared on their Bible cards; the `Gazetteer` resolves them automatically.
@@ -28,5 +28,6 @@ For targeted lore lookup, run `novel search "<query>"` / `search_hybrid`.
 - Capture `contentHash` from `read_chapter` and pass it as `expectedHash`:
   - **MCP:** `write_scene` (mode `replace` or `append`) or `replace_passage`
   - **CLI:** `novel scene write <ref> <markdown-file>`
-- Update new discoveries back into the Bible (`upsert_note`, `link_entities`, `set_scene_sheet`).
+- Update new discoveries back into the Bible (`upsert_note`, `link_entities`, `set_scene_sheet`). In linked series, `upsert_note` writes to the shared World Bible unless `fields: {"scope": "book"}` is set.
 - If canon facts changed earlier chapters, file follow-ups with `add_comment` rather than rewriting unguarded text.
+- If `sync` is active, call `sync_project` after finishing your scene/Bible updates so co-authors stay in sync cleanly.

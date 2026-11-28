@@ -271,6 +271,20 @@ func StampUntrackedAsHuman(proj *storage.Project, baseByTarget map[string]string
 	return totalStamped, nil
 }
 
+// StampTargetUntrackedAsHuman records any untracked sentences in currentPlain
+// as ModeHuman under author before an agent mutates the target.
+func StampTargetUntrackedAsHuman(proj *storage.Project, targetID, currentPlain, author string) (int, error) {
+	if strings.TrimSpace(currentPlain) == "" {
+		return 0, nil
+	}
+	author = ResolveAuthor(proj, author)
+	idx, err := LoadIndex(proj)
+	if err != nil {
+		return 0, err
+	}
+	return stampTargetDelta(proj, idx, targetID, "", currentPlain, author)
+}
+
 func stampTargetDelta(
 	proj *storage.Project,
 	idx *Index,

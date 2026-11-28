@@ -3,6 +3,7 @@ package mcp_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -93,11 +94,15 @@ func TestMCPWritePoliciesAndMutations(t *testing.T) {
 		t.Fatalf("project_overview failed: %v", err)
 	}
 	var ov struct {
-		TotalWords int `json:"totalWords"`
+		TotalWords   int    `json:"totalWords"`
+		ActiveAuthor string `json:"activeAuthor"`
 	}
 	_ = json.Unmarshal([]byte(resOver.Content[0].(*sdkmcp.TextContent).Text), &ov)
-	if ov.TotalWords == 0 {
-		t.Fatalf("expected non-zero totalWords in overview")
+	if ov.TotalWords == 0 || ov.ActiveAuthor != "Alice" {
+		t.Fatalf("expected non-zero totalWords and activeAuthor=Alice in overview, got %+v", ov)
+	}
+	if initRes := cs2.InitializeResult(); initRes == nil || !strings.Contains(initRes.Instructions, "sync_project") {
+		t.Fatalf("expected handshake instructions covering sync_project, got %+v", initRes)
 	}
 
 	// 3. Test derive_bible, get_granular_stats (CSV), and compare_stats (trajectory & snapshot diff).
@@ -242,6 +247,94 @@ func TestMCPSeriesSharedBibleAndCrossBookTools(t *testing.T) {
 	if err != nil || resStats.IsError ||
 		!strings.Contains(resStats.Content[0].(*sdkmcp.TextContent).Text, "First Lantern") {
 		t.Fatalf("series_stats failed: err=%v res=%+v", err, resStats)
+	}
+}
+
+func TestMCPPreMutationHumanAttributionGuardAndSyncHints(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "guarded-novel")
+	proj, err := storage.InitProject(dir, "Guarded Book", "Alice", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proj.Manifest.Novel == nil {
+		proj.Manifest.Novel = &core.NovelMeta{}
+	}
+	proj.Manifest.Novel.Sync = core.SyncConfig{Transport: "git", Remote: "origin", Branch: "main"}
+	if err := proj.SaveManifest(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate human writing Scene 1 directly on disk externally before launching MCP.
+	chID := proj.Manifest.ChapterOrder[0]
+	if _, err := proj.SaveChapter(chID, []core.Scene{{
+		ID: chID + "#s1", ChapterID: chID, ChapterNum: 1, SceneInChap: 1,
+		Paragraphs: []core.Paragraph{{
+			Index: 0, HTML: "<p>Alice typed this opening line manually offline.</p>",
+			PlainText: "Alice typed this opening line manually offline.",
+		}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	srv, err := novel_mcp.NewServer(dir, "test", core.WritePolicyAutonomous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetAuthor("Alice")
+	cs := connectInMemory(ctx, t, srv.MCPServer())
+	defer cs.Close()
+
+	resOv, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{Name: "project_overview"})
+	if err != nil || resOv.IsError {
+		t.Fatalf("project_overview failed: err=%v res=%+v", err, resOv)
+	}
+	ovText := resOv.Content[0].(*sdkmcp.TextContent).Text
+	if !strings.Contains(ovText, "sync_project") || !strings.Contains(ovText, `"activeAuthor":"Alice"`) {
+		t.Fatalf("expected sync workflow hint and activeAuthor in overview: %s", ovText)
+	}
+
+	// Agent appends an AI paragraph; pre-existing offline human line must retain ModeHuman!
+	resWrite, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "write_scene",
+		Arguments: map[string]any{
+			"scene":    "1",
+			"markdown": "The agent generated this continuation sentence.",
+			"mode":     "append",
+		},
+	})
+	if err != nil || resWrite.IsError {
+		t.Fatalf("append write_scene failed: err=%v res=%+v", err, resWrite)
+	}
+
+	resAttr, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{Name: "get_attribution"})
+	if err != nil || resAttr.IsError {
+		t.Fatalf("get_attribution failed: err=%v res=%+v", err, resAttr)
+	}
+	var attrRep struct {
+		Report struct {
+			Overall struct {
+				HumanWords int `json:"humanWords"`
+				AIWords    int `json:"aiWords"`
+			} `json:"overall"`
+		} `json:"report"`
+	}
+	_ = json.Unmarshal([]byte(resAttr.Content[0].(*sdkmcp.TextContent).Text), &attrRep)
+	if attrRep.Report.Overall.HumanWords == 0 || attrRep.Report.Overall.AIWords == 0 {
+		t.Fatalf("expected both human (pre-stamped) and ai words, got %s",
+			resAttr.Content[0].(*sdkmcp.TextContent).Text)
+	}
+	shards, err := filepath.Glob(filepath.Join(dir, "attribution", "alice.*.jsonl"))
+	if err != nil || len(shards) == 0 {
+		t.Fatalf("expected alice attribution shard, got %v (err=%v)", shards, err)
+	}
+	rawShard, err := os.ReadFile(shards[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawShard), `"mode":"human"`) || !strings.Contains(string(rawShard), `"mode":"ai"`) {
+		t.Fatalf("expected both human and ai entries stamped in shard:\n%s", string(rawShard))
 	}
 }
 
