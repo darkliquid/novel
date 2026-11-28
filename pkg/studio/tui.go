@@ -195,8 +195,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m.syncExternal()
 		return m, scheduleTick()
+	case tea.MouseClickMsg:
+		return m.handleMouseClick(ev)
 	case tea.MouseWheelMsg:
-		return m.handleMouseWheel(ev), nil
+		return m.handleMouseWheelMsg(ev), nil
 	case tea.KeyPressMsg:
 		return m.handleKey(ev)
 	default:
@@ -232,24 +234,6 @@ func (m *Model) buildCurrentManuscriptViewport() (viewport.Model, int, int, bool
 		pal, sv, m.state, width, colWidth, innerHeight, headerLines, drawerLines,
 	)
 	return vp, totalLines, availLines, true
-}
-
-func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) *Model {
-	if m.state.View == ViewBible {
-		vp, _, _, ok := m.buildCurrentBibleViewport()
-		if ok {
-			m.viewport, _ = vp.Update(msg)
-			m.state.BibleScrollOffset = m.viewport.YOffset()
-		}
-		return m
-	}
-	vp, _, _, ok := m.buildCurrentManuscriptViewport()
-	if !ok {
-		return m
-	}
-	m.viewport, _ = vp.Update(msg)
-	m.state.ScrollOffset = m.viewport.YOffset()
-	return m
 }
 
 func (m *Model) buildCurrentBibleViewport() (viewport.Model, int, int, bool) {

@@ -1,0 +1,872 @@
+package studio
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	lipgloss "charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+const (
+	scrollbarGutter         = 2
+	topChromeTabCount       = 5
+	statsBodyHeaderLines    = 2
+	panelPadTopRows         = 1
+	bibleHeaderRowIdx       = 4
+	outlineHeaderRowIdx     = 4
+	searchHeaderRowIdx      = 4
+	statsPacingRowsOffset   = 6
+	statsTimelineRowsOffset = 6
+	statsDeltaHeaderOffset  = 11
+	corkboardCardHeight     = 3
+	corkboardCardHeightSyn  = 4
+	spineHeaderOffset       = 3
+	corkboardMaxHintLen     = 11
+)
+
+type xHitSpan struct {
+	start int
+	end   int
+}
+
+func (s xHitSpan) contains(x int) bool {
+	return x >= s.start && x < s.end
+}
+
+func buildScrollbarColumn(
+	pal studioPalette,
+	trackH, totalItems, winStart, winCount, cursor int,
+) []string {
+	if trackH <= 0 {
+		return nil
+	}
+	thumbH := trackH
+	thumbTop := 0
+	if totalItems > 1 {
+		if totalItems > winCount && winCount > 0 {
+			thumbH = clampRange(trackH*winCount/totalItems, 1, max(1, trackH-1))
+			maxStart := max(1, totalItems-winCount)
+			thumbTop = clampRange(winStart*(trackH-thumbH)/maxStart, 0, trackH-thumbH)
+		} else {
+			thumbH = 1
+			thumbTop = clampRange(cursor*(trackH-1)/max(1, totalItems-1), 0, trackH-1)
+		}
+	}
+	out := make([]string, trackH)
+	for i := range trackH {
+		if i >= thumbTop && i < thumbTop+thumbH {
+			out[i] = pal.cursorBar.Render("┃")
+		} else {
+			out[i] = pal.progEmpty.Render("│")
+		}
+	}
+	return out
+}
+
+func attachListScrollbar(
+	pal studioPalette,
+	rows []string,
+	innerW, totalItems, winStart, activeCursor, selectedRowIdx int,
+) []string {
+	if len(rows) == 0 {
+		return nil
+	}
+	contentW := max(1, innerW-scrollbarGutter)
+	barCol := buildScrollbarColumn(pal, len(rows), totalItems, winStart, len(rows), activeCursor)
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		trimmed := row
+		if lipgloss.Width(trimmed) > contentW {
+			trimmed = ansi.Truncate(trimmed, contentW, "…")
+		}
+		if i == selectedRowIdx {
+			out[i] = paintSurfaceRow(trimmed, pal.colors.BgSelected, contentW) + " " + barCol[i]
+			continue
+		}
+		pad := max(0, contentW-lipgloss.Width(trimmed))
+		out[i] = trimmed + strings.Repeat(" ", pad) + " " + barCol[i]
+	}
+	return out
+}
+
+func attachViewportScrollbar(
+	pal studioPalette,
+	viewContent string,
+	vpWidth, totalLines, yOffset, availLines, cursor, totalItems int,
+) string {
+	lines := strings.Split(viewContent, "\n")
+	if len(lines) == 0 {
+		return viewContent
+	}
+	totalCount := totalLines
+	winStart := yOffset
+	winCount := availLines
+	active := yOffset
+	if totalLines <= availLines && totalItems > 1 {
+		totalCount = totalItems
+		winStart = 0
+		winCount = totalItems
+		active = cursor
+	}
+	barCol := buildScrollbarColumn(pal, len(lines), totalCount, winStart, winCount, active)
+	contentW := max(1, vpWidth-scrollbarGutter)
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		if lipgloss.Width(line) > contentW {
+			line = ansi.Truncate(line, contentW, "…")
+		}
+		pad := max(0, contentW-lipgloss.Width(line))
+		out[i] = line + strings.Repeat(" ", pad) + " " + barCol[i]
+	}
+	return strings.Join(out, "\n")
+}
+
+func topBarTitleLimit(width int) int {
+	limit := titleMaxRunes
+	if width > 0 && width < wideProgressThreshold {
+		limit = max(titleMinRunes, titleMaxRunes-(wideProgressThreshold-width)/bibleColSplitDivisor)
+	}
+	return limit
+}
+
+func topBarInteractiveBounds(
+	pal studioPalette,
+	title string,
+	snap *DataSnapshot,
+	st ViewState,
+	width int,
+) ([]xHitSpan, xHitSpan, xHitSpan) {
+	tabs := []struct {
+		mode  ViewMode
+		label string
+	}{
+		{ViewManuscript, "1:Manuscript"},
+		{ViewBible, "2:Bible"},
+		{ViewOutline, "3:Outline"},
+		{ViewStats, "4:Stats"},
+		{ViewSearch, "5:Search"},
+	}
+	prefixW := lipgloss.Width(pal.brand.Render("✦ STUDIO")) + 1 +
+		lipgloss.Width(pal.header.Render(truncateRunes(title, topBarTitleLimit(width)))) + 1
+	x := prefixW
+	tabSpans := make([]xHitSpan, topChromeTabCount)
+	for i, t := range tabs {
+		rendered := pal.tabIdle.Render(t.label)
+		if st.View == t.mode {
+			rendered = pal.tabActive.Render(t.label)
+		}
+		w := lipgloss.Width(rendered)
+		tabSpans[i] = xHitSpan{start: x, end: x + w}
+		x += w + 1
+	}
+
+	colLbl := pal.widthBadge.Render("col:" + FormatColumnWidthLabel(st.ColumnWidth, width))
+	followLbl := pal.followOff.Render("follow:OFF")
+	if st.Follow {
+		followLbl = pal.followOn.Render("follow:ON")
+	}
+	rightParts := []string{colLbl, followLbl}
+	if snap != nil && snap.OpenSyncConflicts > 0 {
+		rightParts = append(rightParts, pal.conflictTag.Render(fmt.Sprintf("⚠ %d conflict", snap.OpenSyncConflicts)))
+	}
+	rightW := lipgloss.Width(strings.Join(rightParts, " "))
+	rx := max(0, width-rightW)
+	colW := lipgloss.Width(colLbl)
+	followW := lipgloss.Width(followLbl)
+	colSpan := xHitSpan{start: rx, end: rx + colW}
+	followSpan := xHitSpan{start: rx + colW + 1, end: rx + colW + 1 + followW}
+	return tabSpans, colSpan, followSpan
+}
+
+func subBarLayerPillBounds(pal studioPalette, st ViewState) []xHitSpan {
+	x := lipgloss.Width(pal.muted.Render("Layers:")) + 1
+	layerDefs := []struct {
+		layer DisplayLayer
+		key   string
+	}{
+		{LayerEntities, "e:entities"},
+		{LayerAttribution, "a:attribution"},
+		{LayerComments, "c:comments"},
+		{LayerTags, "t:tags"},
+		{LayerLint, "l:lint"},
+	}
+	spans := make([]xHitSpan, 0, len(layerDefs)+bibleColSplitDivisor)
+	for _, ld := range layerDefs {
+		pill := pal.layerOff.Render(" " + ld.key + " ")
+		if HasLayer(st.Layers, ld.layer) {
+			pill = pal.layerOn.Render("[" + ld.key + "]")
+		}
+		w := lipgloss.Width(pill)
+		spans = append(spans, xHitSpan{start: x, end: x + w})
+		x += w + 1
+	}
+	revPill := pal.layerOff.Render(" v:review ")
+	if st.QuickReview {
+		revPill = pal.reviewActive.Render("[v:REVIEW]")
+	}
+	rw := lipgloss.Width(revPill)
+	spans = append(spans, xHitSpan{start: x, end: x + rw})
+	x += rw + 1
+
+	zenPill := pal.layerOff.Render(" z:zen ")
+	if st.ZenMode {
+		zenPill = pal.reviewActive.Render("[z:ZEN]")
+	}
+	zw := lipgloss.Width(zenPill)
+	spans = append(spans, xHitSpan{start: x, end: x + zw})
+	return spans
+}
+
+func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
+	if msg.Button != tea.MouseLeft || m.hasActiveModalInput() {
+		return m, nil
+	}
+	m.state.StatusBanner = ""
+	pal, width, colWidth, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
+
+	if !isZenManuscript(m.state) {
+		if m.handleTopChromeClick(msg.X, msg.Y, pal, width) {
+			m.keepManuscriptCursorVisible()
+			m.broadcastFocus()
+			return m, nil
+		}
+	}
+	bodyY := countLines(topChrome)
+	if isZenManuscript(m.state) {
+		bodyY = 0
+	}
+	if msg.Y >= bodyY {
+		if m.handleBodyClick(msg.X, msg.Y-bodyY, pal, width, colWidth, innerHeight) {
+			m.keepManuscriptCursorVisible()
+			m.broadcastFocus()
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) hasActiveModalInput() bool {
+	return m.state.EditMode != EditNone || m.state.PromptMode != PromptNone ||
+		m.bibleFilterInput.Focused() || m.searchInput.Focused() || m.jumpInput.Focused()
+}
+
+func (m *Model) handleTopChromeClick(x, y int, pal studioPalette, width int) bool {
+	switch y {
+	case 0:
+		return m.handleTopBarRowClick(x, pal, width)
+	case 1:
+		return m.handleSubBarRowClick(x, pal)
+	default:
+		return false
+	}
+}
+
+func (m *Model) handleTopBarRowClick(x int, pal studioPalette, width int) bool {
+	title := "Untitled"
+	if m.snap != nil && m.snap.Project != nil && m.snap.Project.Manifest.Title != "" {
+		title = m.snap.Project.Manifest.Title
+	}
+	tabSpans, colSpan, followSpan := topBarInteractiveBounds(pal, title, m.snap, m.state, width)
+	modes := []ViewMode{ViewManuscript, ViewBible, ViewOutline, ViewStats, ViewSearch}
+	for i, sp := range tabSpans {
+		if sp.contains(x) {
+			m.state.View = modes[i]
+			if modes[i] == ViewStats && m.snap != nil {
+				m.snap.EnsureStats()
+			}
+			return true
+		}
+	}
+	if colSpan.contains(x) {
+		m.cycleColumnWidth()
+		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+		return true
+	}
+	if followSpan.contains(x) {
+		m.state.Follow = !m.state.Follow
+		return true
+	}
+	return false
+}
+
+func (m *Model) handleSubBarRowClick(x int, pal studioPalette) bool {
+	spans := subBarLayerPillBounds(pal, m.state)
+	layers := []DisplayLayer{LayerEntities, LayerAttribution, LayerComments, LayerTags, LayerLint}
+	for i, layer := range layers {
+		if spans[i].contains(x) {
+			m.state.Layers = ToggleLayer(m.state.Layers, layer)
+			if layer == LayerLint && HasLayer(m.state.Layers, LayerLint) {
+				m.snap.EnsureLint(m.state.SceneIdx)
+			}
+			return true
+		}
+	}
+	if spans[len(layers)].contains(x) {
+		m.toggleQuickReviewMode()
+		return true
+	}
+	if spans[len(layers)+1].contains(x) {
+		m.toggleZenMode()
+		return true
+	}
+	return false
+}
+
+func (m *Model) toggleQuickReviewMode() {
+	if m.state.View != ViewManuscript {
+		m.state.View = ViewManuscript
+	}
+	m.state.QuickReview = !m.state.QuickReview
+	if m.state.QuickReview {
+		m.state.Layers = EnsureLayer(m.state.Layers, LayerTags)
+		m.state.StatusBanner = "quick review ON (s:SLOW  u:CONFUSING  y:CLUNKY  X:clear)"
+	} else {
+		m.state.StatusBanner = "quick review OFF"
+	}
+}
+
+func centeredSpanLeftPad(termWidth, spanW int) int {
+	if termWidth <= spanW+1 {
+		return 0
+	}
+	return max(0, (termWidth-spanW)/bibleColSplitDivisor)
+}
+
+func (m *Model) handleBodyClick(x, relY int, pal studioPalette, width, colWidth, innerHeight int) bool {
+	if m.snap == nil {
+		return false
+	}
+	switch m.state.View {
+	case ViewStats:
+		return m.handleStatsClick(x, relY, pal, width, colWidth)
+	case ViewBible:
+		return m.handleBibleClick(x, relY, pal, width, colWidth, innerHeight)
+	case ViewOutline:
+		return m.handleOutlineClick(x, relY, width, colWidth, innerHeight)
+	case ViewSearch:
+		return m.handleSearchClick(x, relY, width, colWidth, innerHeight)
+	case ViewManuscript:
+		return m.handleManuscriptClick(x, relY)
+	}
+	return false
+}
+
+func (m *Model) handleStatsClick(x, relY int, pal studioPalette, width, colWidth int) bool {
+	m.snap.EnsureStats()
+	spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
+	leftPad := centeredSpanLeftPad(width, spanW)
+	if relY == 0 {
+		tab0Lbl := " 1·Overview & Pacing "
+		tab1Lbl := fmt.Sprintf(" 2·Trends & Snapshots (%d) ", len(m.snap.Snapshots))
+		w0 := lipgloss.Width(pal.tabIdle.Render(tab0Lbl))
+		w1 := lipgloss.Width(pal.tabIdle.Render(tab1Lbl))
+		if x >= leftPad && x < leftPad+w0 {
+			m.state.StatsTab = 0
+			return true
+		}
+		if x >= leftPad+w0+1 && x < leftPad+w0+1+w1 {
+			m.state.StatsTab = 1
+			return true
+		}
+		if m.state.StatsTab == 0 && x >= leftPad+spanW-colMarginPad*corkboardCols {
+			m.state.StatsExpandChaps = !m.state.StatsExpandChaps
+			return true
+		}
+		return false
+	}
+	if m.state.StatsTab == 1 {
+		return m.handleStatsTrendsClick(x, relY, width, spanW, leftPad)
+	}
+	if spanW < splitViewMinWidth {
+		return false
+	}
+	qW := (spanW - proseGutterWidth) / bibleColSplitDivisor
+	rightStart := leftPad + qW + proseGutterWidth
+	if x < rightStart || x >= leftPad+spanW {
+		return false
+	}
+	if relY == statsPacingRowsOffset-proseGutterWidth {
+		m.state.StatsExpandChaps = !m.state.StatsExpandChaps
+		return true
+	}
+	chaps := aggregateChapterStats(m.snap)
+	if len(chaps) == 0 {
+		return false
+	}
+	cursor := clampIndex(m.state.StatsChapIdx, len(chaps))
+	start, end := 0, len(chaps)
+	if !m.state.StatsExpandChaps && len(chaps) > pacingChapterLimit {
+		start, end = windowRange(cursor, len(chaps), pacingChapterLimit)
+	}
+	idx := relY - statsPacingRowsOffset
+	if idx < 0 || idx >= end-start {
+		return false
+	}
+	clicked := start + idx
+	if clicked == m.state.StatsChapIdx {
+		m.activateStatsChapter()
+		return true
+	}
+	m.state.StatsChapIdx = clicked
+	return true
+}
+
+func (m *Model) handleStatsTrendsClick(x, relY, _, spanW, leftPad int) bool {
+	if spanW < splitViewMinWidth {
+		return false
+	}
+	leftW := resolveOutlineListWidth(spanW)
+	rightStart := leftPad + leftW + proseGutterWidth
+	if x >= leftPad && x < leftPad+leftW && len(m.snap.Snapshots) > 0 {
+		cursor := clampIndex(m.state.StatsSnapIdx, len(m.snap.Snapshots))
+		start, end := windowRange(cursor, len(m.snap.Snapshots), pacingChapterLimit)
+		idx := relY - statsTimelineRowsOffset
+		if idx >= 0 && idx < end-start {
+			m.state.StatsSnapIdx = start + idx
+			return true
+		}
+		return false
+	}
+	if x >= rightStart && x < leftPad+spanW && len(m.snap.Snapshots) > 0 {
+		chrono := orderedChronoSnapshots(m.snap.Snapshots)
+		sel := chrono[clampIndex(m.state.StatsSnapIdx, len(chrono))]
+		rep := m.snap.EnsureSnapshotComparison(sel.Name)
+		if rep == nil || len(rep.UnitDeltas) == 0 {
+			return false
+		}
+		cursor := clampIndex(m.state.StatsChapIdx, len(rep.UnitDeltas))
+		start, end := 0, len(rep.UnitDeltas)
+		if !m.state.StatsExpandChaps && len(rep.UnitDeltas) > pacingChapterLimit {
+			start, end = windowRange(cursor, len(rep.UnitDeltas), pacingChapterLimit)
+		}
+		idx := relY - statsDeltaHeaderOffset
+		if idx >= 0 && idx < end-start {
+			m.state.StatsChapIdx = start + idx
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) handleBibleClick(x, relY int, pal studioPalette, width, colWidth, innerHeight int) bool {
+	if len(m.snap.Notes) == 0 {
+		return false
+	}
+	spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
+	leftPad := centeredSpanLeftPad(width, spanW)
+	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
+	if len(filtered) == 0 {
+		return false
+	}
+	if spanW >= splitViewMinWidth {
+		listW := resolveBibleListWidth(spanW)
+		if x >= leftPad && x < leftPad+listW {
+			nIdx := clampIndex(m.state.NoteIdx, len(m.snap.Notes))
+			filteredPos := max(0, slices.Index(filtered, nIdx))
+			listRows := max(minListRows, innerHeight-corkboardCardMaxLines-proseGutterWidth-1)
+			start, end := windowRange(filteredPos, len(filtered), listRows)
+			idx := relY - bibleHeaderRowIdx
+			if idx >= 0 && idx < end-start {
+				m.state.NoteIdx = filtered[start+idx]
+				m.state.BibleLinkIdx = 0
+				m.state.BibleScrollOffset = 0
+				return true
+			}
+			return false
+		}
+		rightStart := leftPad + listW + proseGutterWidth
+		if x >= rightStart && x < leftPad+spanW && relY >= panelPadTopRows {
+			return m.handleBibleDetailClick(pal, relY-panelPadTopRows, filtered, width, colWidth, innerHeight)
+		}
+		return false
+	}
+	if relY >= 1 && relY <= bibleListCompactRows {
+		nIdx := clampIndex(m.state.NoteIdx, len(m.snap.Notes))
+		filteredPos := max(0, slices.Index(filtered, nIdx))
+		start, end := windowRange(filteredPos, len(filtered), min(bibleListCompactRows, maxListItems))
+		idx := relY - 1
+		if idx >= 0 && idx < end-start {
+			m.state.NoteIdx = filtered[start+idx]
+			m.state.BibleLinkIdx = 0
+			m.state.BibleScrollOffset = 0
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) handleBibleDetailClick(
+	pal studioPalette,
+	cardRelY int,
+	filtered []int,
+	width, colWidth, innerHeight int,
+) bool {
+	activeNote, hasActive, vpColW, maxCardLines := resolveBibleViewportMetrics(
+		pal, m.snap, m.state, filtered, width, colWidth, innerHeight,
+	)
+	if !hasActive {
+		return false
+	}
+	vp, _, _ := buildBibleViewport(pal, m.snap, m.state, activeNote, vpColW, maxCardLines)
+	lineIdx := vp.YOffset() + cardRelY
+	contentW := max(minProseWidth-cardBorderPad-scrollbarGutter, vpColW-proseGutterWidth-cardBorderPad-scrollbarGutter)
+	formLines := buildBibleFormLines(pal, m.snap, m.state, activeNote, contentW)
+
+	links := m.snap.LinkedEntitiesForNote(activeNote.ID)
+	if len(links) == 0 {
+		return false
+	}
+	relHdrIdx := -1
+	for i, l := range formLines {
+		clean := ansi.Strip(l)
+		if strings.HasPrefix(clean, "▸ Relationships:") || strings.HasPrefix(clean, "▾ Relationships:") {
+			relHdrIdx = i
+			break
+		}
+	}
+	if relHdrIdx < 0 {
+		return false
+	}
+	if lineIdx == relHdrIdx {
+		m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
+		return true
+	}
+	if m.state.BibleLinksExpanded {
+		selLink := clampIndex(m.state.BibleLinkIdx, len(links))
+		start, end := windowRange(selLink, len(links), min(bibleLinksWindowSize, len(links)))
+		rowOffset := lineIdx - (relHdrIdx + 1)
+		if rowOffset >= 0 && rowOffset < end-start {
+			clicked := start + rowOffset
+			if clicked == m.state.BibleLinkIdx {
+				m.activateCurrentItem(false)
+			} else {
+				m.state.BibleLinkIdx = clicked
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) handleOutlineClick(x, relY, width, colWidth, innerHeight int) bool {
+	if len(m.snap.Scenes) == 0 {
+		return false
+	}
+	spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
+	leftPad := centeredSpanLeftPad(width, spanW)
+	if m.state.OutlineCorkboard && spanW >= corkboardMinWidth {
+		return m.handleOutlineCorkboardClick(x, relY, spanW, leftPad)
+	}
+	if spanW >= splitViewMinWidth {
+		return m.handleOutlineSplitClick(x, relY, spanW, leftPad, innerHeight)
+	}
+	listLimit := max(minListRows, min(maxListItems, innerHeight-outlineChromeLines))
+	cursor := clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
+	start, end := windowRange(cursor, len(m.snap.Scenes), listLimit)
+	idx := relY - proseGutterWidth
+	if idx >= 0 && idx < end-start {
+		m.state.OutlineIdx = start + idx
+		m.state.SceneIdx = m.state.OutlineIdx
+		m.state.ParaIdx = 0
+		return true
+	}
+	return false
+}
+
+func (m *Model) handleOutlineSplitClick(x, relY, spanW, leftPad, innerHeight int) bool {
+	listW := resolveOutlineListWidth(spanW)
+	if x < leftPad || x >= leftPad+listW {
+		return false
+	}
+	if relY == outlineHeaderRowIdx-proseGutterWidth && x < leftPad+proseGutterWidth+corkboardMaxHintLen {
+		m.state.OutlineCorkboard = true
+		return true
+	}
+	listLimit := max(minListRows, innerHeight-corkboardCardMaxLines-proseGutterWidth)
+	cursor := clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
+	start, end := windowRange(cursor, len(m.snap.Scenes), listLimit)
+	idx := relY - outlineHeaderRowIdx
+	if idx < 0 || idx >= end-start {
+		return false
+	}
+	clicked := start + idx
+	if clicked == m.state.OutlineIdx {
+		m.activateCurrentItem(false)
+		return true
+	}
+	m.state.OutlineIdx = clicked
+	m.state.SceneIdx = clicked
+	m.state.ParaIdx = 0
+	m.state.ScrollOffset = 0
+	return true
+}
+
+func (m *Model) handleOutlineCorkboardClick(x, relY, spanW, leftPad int) bool {
+	if relY < corkboardCardMaxLines {
+		return false
+	}
+	gapsTotal := proseGutterWidth * (corkboardCols - 1)
+	colW := (spanW - gapsTotal) / corkboardCols
+	actIdx := -1
+	for a := range corkboardCols {
+		colStart := leftPad + a*(colW+proseGutterWidth)
+		if x >= colStart && x < colStart+colW {
+			actIdx = a
+			break
+		}
+	}
+	if actIdx < 0 {
+		return false
+	}
+	var sceneIndices []int
+	for i, sv := range m.snap.Scenes {
+		actBucket := 0
+		switch sv.ActName {
+		case actTwoLabel:
+			actBucket = 1
+		case actThreeLabel:
+			actBucket = actTwoID
+		}
+		if actBucket == actIdx {
+			sceneIndices = append(sceneIndices, i)
+		}
+	}
+	if len(sceneIndices) == 0 {
+		return false
+	}
+	cursor := clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
+	posInBucket := max(0, slices.Index(sceneIndices, cursor))
+	start, end := windowRange(posInBucket, len(sceneIndices), corkboardMaxPerAct)
+	curY := corkboardCardMaxLines
+	for _, scIdx := range sceneIndices[start:end] {
+		cardH := corkboardCardHeight
+		if strings.TrimSpace(m.snap.Scenes[scIdx].Sheet.Synopsis) != "" {
+			cardH = corkboardCardHeightSyn
+		}
+		if relY >= curY && relY < curY+cardH-1 {
+			m.state.OutlineIdx = scIdx
+			m.state.SceneIdx = scIdx
+			m.state.ParaIdx = 0
+			return true
+		}
+		curY += cardH
+	}
+	return false
+}
+
+func (m *Model) handleSearchClick(x, relY, width, colWidth, innerHeight int) bool {
+	hits := m.snap.SearchLocal(m.state.SearchQuery)
+	if len(hits) == 0 {
+		return false
+	}
+	spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
+	if spanW < splitViewMinWidth {
+		return false
+	}
+	leftPad := centeredSpanLeftPad(width, spanW)
+	listW := resolveSearchListWidth(spanW)
+	if x < leftPad || x >= leftPad+listW {
+		return false
+	}
+	listLimit := max(minListRows, innerHeight-corkboardCardMaxLines-proseGutterWidth)
+	cursor := clampIndex(m.state.SearchIdx, len(hits))
+	start, end := windowRange(cursor, len(hits), listLimit)
+	idx := relY - searchHeaderRowIdx
+	if idx < 0 || idx >= end-start {
+		return false
+	}
+	clicked := start + idx
+	if clicked == m.state.SearchIdx {
+		m.activateCurrentItem(false)
+		return true
+	}
+	m.state.SearchIdx = clicked
+	return true
+}
+
+func (m *Model) handleManuscriptClick(x, relY int) bool {
+	if !m.state.SpineOpen || m.state.ZenMode || len(m.snap.Scenes) == 0 {
+		return false
+	}
+	width := max(defaultWidth, m.state.Width)
+	if width < spineSplitMinWidth || x >= resolveSpineWidth(width) {
+		return false
+	}
+	if relY == panelPadTopRows {
+		m.state.SpineOpen = false
+		return true
+	}
+	return m.jumpSpineRowAt(relY)
+}
+
+func (m *Model) jumpSpineRowAt(relY int) bool {
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	curChap := m.snap.Scenes[sIdx].ChapterNum
+	chapRows := collectDistinctChapterNums(m.snap.Scenes)
+	start, end := windowRange(max(0, slices.Index(chapRows, curChap)), len(chapRows), maxListItems)
+	rowY := spineHeaderOffset
+	for _, cNum := range chapRows[start:end] {
+		if cNum != curChap {
+			if relY == rowY {
+				if first := m.snap.FindChapterNumFirstScene(cNum); first >= 0 {
+					m.jumpToSceneIndex(first, 0)
+					return true
+				}
+			}
+			rowY++
+			continue
+		}
+		rowY++
+		for i, sc := range m.snap.Scenes {
+			if sc.ChapterNum != curChap {
+				continue
+			}
+			if relY == rowY {
+				m.jumpToSceneIndex(i, 0)
+				return true
+			}
+			rowY++
+		}
+	}
+	return false
+}
+
+func collectDistinctChapterNums(scenes []SceneViewData) []int {
+	var out []int
+	seen := make(map[int]bool)
+	for _, item := range scenes {
+		if !seen[item.ChapterNum] {
+			seen[item.ChapterNum] = true
+			out = append(out, item.ChapterNum)
+		}
+	}
+	return out
+}
+
+func (m *Model) handleMouseWheelMsg(msg tea.MouseWheelMsg) *Model {
+	if m.hasActiveModalInput() {
+		return m
+	}
+	delta := 1
+	if msg.Button == tea.MouseWheelUp {
+		delta = -1
+	}
+	switch m.state.View {
+	case ViewManuscript:
+		m.handleManuscriptWheel(msg, delta)
+	case ViewBible:
+		m.handleBibleWheel(msg, delta)
+	case ViewOutline:
+		if m.snap != nil && len(m.snap.Scenes) > 0 {
+			m.moveOutlineCursor(delta, scopePara)
+		}
+	case ViewStats:
+		m.handleStatsWheel(msg.X, delta)
+	case ViewSearch:
+		if m.snap != nil {
+			hits := m.snap.SearchLocal(m.state.SearchQuery)
+			if len(hits) > 0 {
+				m.state.SearchIdx = clampIndex(m.state.SearchIdx+delta, len(hits))
+			}
+		}
+	}
+	m.broadcastFocus()
+	return m
+}
+
+func (m *Model) handleManuscriptWheel(msg tea.MouseWheelMsg, delta int) {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
+		return
+	}
+	width := max(defaultWidth, m.state.Width)
+	if m.state.SpineOpen && !m.state.ZenMode && width >= spineSplitMinWidth && msg.X < resolveSpineWidth(width) {
+		m.stepScene(delta)
+		m.keepManuscriptCursorVisible()
+		return
+	}
+	m.stepPara(delta)
+	m.keepManuscriptCursorVisible()
+}
+
+func (m *Model) handleBibleWheel(msg tea.MouseWheelMsg, delta int) {
+	if m.snap == nil || len(m.snap.Notes) == 0 {
+		return
+	}
+	pal, width, colWidth, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
+	spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
+	if spanW < splitViewMinWidth {
+		m.moveBibleCursor(delta, scopePara)
+		return
+	}
+	leftPad := centeredSpanLeftPad(width, spanW)
+	listW := resolveBibleListWidth(spanW)
+	if msg.X >= leftPad && msg.X < leftPad+listW {
+		m.moveBibleCursor(delta, scopePara)
+		return
+	}
+	m.handleBibleRightWheel(pal, msg.Y, countLines(topChrome), width, colWidth, innerHeight, delta)
+}
+
+func (m *Model) handleBibleRightWheel(
+	pal studioPalette,
+	mouseY, topLines, width, colWidth, innerHeight, delta int,
+) {
+	if m.state.BibleLinksExpanded {
+		filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
+		activeNote, hasActive, vpColW, maxCardLines := resolveBibleViewportMetrics(
+			pal, m.snap, m.state, filtered, width, colWidth, innerHeight,
+		)
+		if hasActive {
+			vp, _, _ := buildBibleViewport(pal, m.snap, m.state, activeNote, vpColW, maxCardLines)
+			lineIdx := vp.YOffset() + (mouseY - topLines - panelPadTopRows)
+			contentW := max(
+				minProseWidth-cardBorderPad-scrollbarGutter,
+				vpColW-proseGutterWidth-cardBorderPad-scrollbarGutter,
+			)
+			formLines := buildBibleFormLines(pal, m.snap, m.state, activeNote, contentW)
+			if isOverBibleRelTree(formLines, lineIdx) {
+				m.stepBibleLink(delta)
+				return
+			}
+		}
+	}
+	m.scrollLine(delta)
+}
+
+func isOverBibleRelTree(formLines []string, lineIdx int) bool {
+	for i, l := range formLines {
+		clean := ansi.Strip(l)
+		if strings.HasPrefix(clean, "▾ Relationships:") {
+			return lineIdx >= i
+		}
+	}
+	return false
+}
+
+func (m *Model) handleStatsWheel(x, delta int) {
+	m.snap.EnsureStats()
+	if m.state.StatsTab == 1 {
+		width := max(defaultWidth, m.state.Width)
+		colWidth := resolveColumnWidth(width, m.state.ColumnWidth)
+		spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
+		leftPad := centeredSpanLeftPad(width, spanW)
+		leftW := resolveOutlineListWidth(spanW)
+		if spanW >= splitViewMinWidth && x >= leftPad+leftW+proseGutterWidth {
+			chaps := aggregateChapterStats(m.snap)
+			if len(chaps) > 0 {
+				m.state.StatsChapIdx = clampIndex(m.state.StatsChapIdx+delta, len(chaps))
+			}
+			return
+		}
+		if len(m.snap.Snapshots) > 0 {
+			m.state.StatsSnapIdx = clampIndex(m.state.StatsSnapIdx+delta, len(m.snap.Snapshots))
+		}
+		return
+	}
+	chaps := aggregateChapterStats(m.snap)
+	if len(chaps) > 0 {
+		m.state.StatsChapIdx = clampIndex(m.state.StatsChapIdx+delta, len(chaps))
+	}
+}

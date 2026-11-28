@@ -10,6 +10,7 @@ import (
 
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/snapshot"
+	"github.com/darkliquid/novel/pkg/stats"
 )
 
 const (
@@ -153,11 +154,6 @@ func surfacePanelBox(bgHex string, width, padX, padY, height int, content string
 	return paintSurfaceBox(content, bgHex, width, height, padY, padX)
 }
 
-func selectedSurfaceRow(pal studioPalette, label string, innerW int) string {
-	styled := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(pal.colors.FgBright)).Render("▌ " + label)
-	return paintSurfaceRow(styled, pal.colors.BgSelected, innerW)
-}
-
 func renderManuscriptSpine(
 	pal studioPalette,
 	snap *DataSnapshot,
@@ -180,14 +176,17 @@ func renderManuscriptSpine(
 		}
 	}
 	start, end := windowRange(max(0, slices.Index(chapRows, curChap)), len(chapRows), maxListItems)
+	var listRows []string
+	selIdx := -1
+	contentW := innerW - scrollbarGutter
 	for _, cNum := range chapRows[start:end] {
 		if cNum != curChap {
-			lines = append(lines, pal.muted.Render(truncateRunes(fmt.Sprintf("▸ Ch %d", cNum), innerW)))
+			listRows = append(listRows, pal.muted.Render(truncateRunes(fmt.Sprintf("▸ Ch %d", cNum), contentW)))
 			continue
 		}
-		lines = append(
-			lines,
-			pal.sectionHdr.Render(truncateRunes(fmt.Sprintf("▾ Ch %d: %s", cNum, sv.ChapterTitle), innerW)),
+		listRows = append(
+			listRows,
+			pal.sectionHdr.Render(truncateRunes(fmt.Sprintf("▾ Ch %d: %s", cNum, sv.ChapterTitle), contentW)),
 		)
 		for i, sc := range snap.Scenes {
 			if sc.ChapterNum != curChap {
@@ -195,15 +194,19 @@ func renderManuscriptSpine(
 			}
 			lbl := truncateRunes(
 				fmt.Sprintf("%d.%d %s", sc.ChapterNum, sc.Scene.SceneInChap, nonEmpty(sc.Scene.Title, sc.Scene.ID)),
-				innerW-proseGutterWidth,
+				contentW-proseGutterWidth,
 			)
 			if i == sIdx {
-				lines = append(lines, selectedSurfaceRow(pal, lbl, innerW))
+				selIdx = len(listRows)
+				listRows = append(listRows, pal.selectedRow.Render("▌ "+lbl))
 			} else {
-				lines = append(lines, pal.muted.Render("  "+lbl))
+				listRows = append(listRows, pal.muted.Render("  "+lbl))
 			}
 		}
 	}
+	curChapPos := max(0, slices.Index(chapRows, curChap))
+	lines = append(lines, attachListScrollbar(pal, listRows, innerW, max(len(chapRows), len(listRows)),
+		start, curChapPos, selIdx)...)
 
 	ents := snap.EntitiesInParagraph(sIdx, st.ParaIdx)
 	if len(ents) > 0 {
@@ -403,7 +406,9 @@ func renderBibleView(
 	} else {
 		vp, totalLines, availLines := buildBibleViewport(pal, snap, st, activeNote, vpColW, maxCardLines)
 		var content strings.Builder
-		content.WriteString(vp.View())
+		content.WriteString(attachViewportScrollbar(
+			pal, vp.View(), vp.Width()+scrollbarGutter, totalLines, vp.YOffset(), availLines, 0, 1,
+		))
 		if totalLines > maxCardLines {
 			pct := math.Round(vp.ScrollPercent() * pctFactor)
 			content.WriteByte('\n')
@@ -446,6 +451,9 @@ func renderBibleDirectoryPanel(
 	}
 	listRows := max(minListRows, targetH-len(lines)-proseGutterWidth-1)
 	start, end := windowRange(filteredPos, len(filtered), listRows)
+	rows := make([]string, 0, end-start)
+	selRowIdx := -1
+	contentW := innerW - scrollbarGutter
 	for i := start; i < end; i++ {
 		pos := filtered[i]
 		item := snap.Notes[pos]
@@ -458,13 +466,15 @@ func renderBibleDirectoryPanel(
 		if mentions != "" {
 			suffix = mentions + "x"
 		}
-		rowText := truncateRunes(fmt.Sprintf("%s %s (%s)", dot, item.Title, suffix), innerW-proseGutterWidth)
+		rowText := truncateRunes(fmt.Sprintf("%s %s (%s)", dot, item.Title, suffix), contentW-proseGutterWidth)
 		if pos == nIdx {
-			lines = append(lines, selectedSurfaceRow(pal, rowText, innerW))
+			selRowIdx = len(rows)
+			rows = append(rows, pal.selectedRow.Render("▌ "+rowText))
 		} else {
-			lines = append(lines, pal.muted.Render("  "+rowText))
+			rows = append(rows, pal.muted.Render("  "+rowText))
 		}
 	}
+	lines = append(lines, attachListScrollbar(pal, rows, innerW, len(filtered), start, filteredPos, selRowIdx)...)
 	return surfacePanelBox(pal.colors.BgPanel, panelW, proseGutterWidth, 1, targetH, strings.Join(lines, "\n"))
 }
 
@@ -521,7 +531,7 @@ func (s *DataSnapshot) EntitiesInScene(sceneIdx int) []core.Note {
 	return out
 }
 
-func buildBibleRelTreeLines(pal studioPalette, snap *DataSnapshot, st ViewState, n core.Note) []string {
+func buildBibleRelTreeLines(pal studioPalette, snap *DataSnapshot, st ViewState, n core.Note, width int) []string {
 	links := snap.LinkedEntitiesForNote(n.ID)
 	if len(links) == 0 {
 		return []string{"", pal.muted.Render("Relationships: none linked")}
@@ -543,6 +553,8 @@ func buildBibleRelTreeLines(pal studioPalette, snap *DataSnapshot, st ViewState,
 	}
 	start, end := windowRange(selLink, len(links), min(bibleLinksWindowSize, len(links)))
 	prefixPad := strings.Repeat(" ", lipgloss.Width(n.Title)+treeTrunkOffset)
+	rows := make([]string, 0, end-start)
+	selRowIdx := -1
 	for i := start; i < end; i++ {
 		ln := links[i]
 		var branch string
@@ -565,11 +577,13 @@ func buildBibleRelTreeLines(pal studioPalette, snap *DataSnapshot, st ViewState,
 			branch, cursorMark, ln.Type, ln.Direction, ln.Title, ln.Category, ln.Label,
 		)
 		if i == selLink {
-			lines = append(lines, pal.selectedRow.Render(row))
+			selRowIdx = len(rows)
+			rows = append(rows, pal.selectedRow.Render(row))
 		} else {
-			lines = append(lines, pal.muted.Render(row))
+			rows = append(rows, pal.muted.Render(row))
 		}
 	}
+	lines = append(lines, attachListScrollbar(pal, rows, width, len(links), start, selLink, selRowIdx)...)
 	return lines
 }
 
@@ -629,11 +643,15 @@ func renderOutlineSplit(pal studioPalette, snap *DataSnapshot, st ViewState, tot
 	listLimit := max(minListRows, innerHeight-len(leftLines)-proseGutterWidth)
 	cursor := clampIndex(st.OutlineIdx, len(snap.Scenes))
 	start, end := windowRange(cursor, len(snap.Scenes), listLimit)
+	rows := make([]string, 0, end-start)
+	selRowIdx := -1
+	contentW := innerListW - scrollbarGutter
 	for i := start; i < end; i++ {
 		sv := snap.Scenes[i]
 		pol := nonEmpty(string(sv.Sheet.Polarity), "-")
-		titleCell := truncateRunes(nonEmpty(sv.Scene.Title, sv.Scene.ID), titleColW)
-		if pad := titleColW - lipgloss.Width(titleCell); pad > 0 {
+		titleMaxW := max(outlineTitleMin, titleColW-scrollbarGutter)
+		titleCell := truncateRunes(nonEmpty(sv.Scene.Title, sv.Scene.ID), titleMaxW)
+		if pad := titleMaxW - lipgloss.Width(titleCell); pad > 0 {
 			titleCell += strings.Repeat(" ", pad)
 		}
 		lbl := truncateRunes(fmt.Sprintf(
@@ -644,13 +662,18 @@ func renderOutlineSplit(pal studioPalette, snap *DataSnapshot, st ViewState, tot
 			truncateRunes(nonEmpty(sv.Sheet.POV, "-"), povColTruncWidth),
 			sv.Scene.WordCount,
 			pol,
-		), innerListW-proseGutterWidth)
+		), contentW-proseGutterWidth)
 		if i == cursor {
-			leftLines = append(leftLines, selectedSurfaceRow(pal, lbl, innerListW))
+			selRowIdx = len(rows)
+			rows = append(rows, pal.selectedRow.Render("▌ "+lbl))
 		} else {
-			leftLines = append(leftLines, pal.prose.Render("  "+lbl))
+			rows = append(rows, pal.prose.Render("  "+lbl))
 		}
 	}
+	leftLines = append(
+		leftLines,
+		attachListScrollbar(pal, rows, innerListW, len(snap.Scenes), start, cursor, selRowIdx)...,
+	)
 
 	sel := snap.Scenes[cursor]
 	leftPanel := surfacePanelBox(
@@ -740,6 +763,8 @@ func renderCorkboardActColumn(
 	}
 	posInBucket := max(0, slices.Index(sceneIndices, cursor))
 	start, end := windowRange(posInBucket, len(sceneIndices), corkboardMaxPerAct)
+	cardW := max(minProseWidth/bibleColSplitDivisor, innerW-scrollbarGutter)
+	var cardLinesOut []string
 	for _, scIdx := range sceneIndices[start:end] {
 		sv := snap.Scenes[scIdx]
 		cardBg := pal.colors.BgCard
@@ -752,21 +777,29 @@ func renderCorkboardActColumn(
 			pal.sectionHdr.Render(truncateRunes(
 				fmt.Sprintf("%s%d.%d %s · %dw", hdrPrefix, sv.ChapterNum, sv.Scene.SceneInChap,
 					nonEmpty(sv.Scene.Title, sv.Scene.ID), sv.Scene.WordCount),
-				innerW-proseGutterWidth,
+				cardW-proseGutterWidth,
 			)),
 			pal.muted.Render(truncateRunes(
 				fmt.Sprintf("POV: %s | Pol: %s | beat=%s",
 					nonEmpty(sv.Sheet.POV, "-"), nonEmpty(string(sv.Sheet.Polarity), "-"), nonEmpty(sv.BeatID, "-")),
-				innerW-proseGutterWidth,
+				cardW-proseGutterWidth,
 			)),
 		}
 		if syn := strings.TrimSpace(sv.Sheet.Synopsis); syn != "" {
 			cardLines = append(
 				cardLines,
-				pal.muted.Render(truncateRunes(syn, innerW-proseGutterWidth)),
+				pal.muted.Render(truncateRunes(syn, cardW-proseGutterWidth)),
 			)
 		}
-		lines = append(lines, surfacePanelBox(cardBg, innerW, 1, 0, 0, strings.Join(cardLines, "\n")), "")
+		box := surfacePanelBox(cardBg, cardW, 1, 0, 0, strings.Join(cardLines, "\n"))
+		cardLinesOut = append(cardLinesOut, strings.Split(box, "\n")...)
+		cardLinesOut = append(cardLinesOut, "")
+	}
+	if len(cardLinesOut) > 0 {
+		lines = append(
+			lines,
+			attachListScrollbar(pal, cardLinesOut, innerW, len(sceneIndices), start, posInBucket, -1)...,
+		)
 	}
 	if len(sceneIndices) == 0 {
 		lines = append(lines, pal.muted.Render("(no scenes in act)"))
@@ -784,19 +817,24 @@ func renderOutlineStacked(pal studioPalette, snap *DataSnapshot, st ViewState, c
 	listLimit := max(minListRows, min(maxListItems, innerHeight-outlineChromeLines))
 	cursor := clampIndex(st.OutlineIdx, len(snap.Scenes))
 	start, end := windowRange(cursor, len(snap.Scenes), listLimit)
+	rows := make([]string, 0, end-start)
+	selRowIdx := -1
+	contentW := innerW - scrollbarGutter
 	for i := start; i < end; i++ {
 		sv := snap.Scenes[i]
 		label := truncateRunes(fmt.Sprintf("Ch %d.%d (%s)  %dw  [%s]  %s  beat=%s  syn=%s",
 			sv.ChapterNum, sv.Scene.SceneInChap, nonEmpty(sv.Scene.Title, sv.Scene.ID),
 			sv.Scene.WordCount, nonEmpty(string(sv.Sheet.Status), "draft"), sv.ActName,
 			nonEmpty(sv.BeatID, "-"), nonEmpty(truncateRunes(sv.Sheet.Synopsis, synopsisMaxRunes), "-"),
-		), innerW-proseGutterWidth)
+		), contentW-proseGutterWidth)
 		if i == cursor {
-			lines = append(lines, selectedSurfaceRow(pal, label, innerW))
+			selRowIdx = len(rows)
+			rows = append(rows, pal.selectedRow.Render("▌ "+label))
 		} else {
-			lines = append(lines, pal.prose.Render("  "+label))
+			rows = append(rows, pal.prose.Render("  "+label))
 		}
 	}
+	lines = append(lines, attachListScrollbar(pal, rows, innerW, len(snap.Scenes), start, cursor, selRowIdx)...)
 	sel := snap.Scenes[cursor]
 	lines = append(lines, "", renderSceneSheetDossierPanel(pal, sel, innerW, 0))
 	return surfacePanelBox(pal.colors.BgPanel, colWidth, proseGutterWidth, 1, 0, strings.Join(lines, "\n"))
@@ -957,7 +995,9 @@ func statsPacingLines(pal studioPalette, snap *DataSnapshot, st ViewState, inner
 			maxW = ch.words
 		}
 	}
-	barW := clampRange(innerW-pacingBarPad, minQuadBarWidth, maxQuadBarWidth)
+	barW := clampRange(innerW-pacingBarPad-scrollbarGutter, minQuadBarWidth, maxQuadBarWidth)
+	rows := make([]string, 0, end-start)
+	selRowIdx := -1
 	for i := start; i < end; i++ {
 		ch := chaps[i]
 		bar := renderWideBar(pal.progFill, pal.progEmpty, safeRatio(ch.words, maxW), barW)
@@ -967,13 +1007,13 @@ func statsPacingLines(pal studioPalette, snap *DataSnapshot, st ViewState, inner
 		}
 		prefix := fmt.Sprintf("Ch %02d  %5dw  ", ch.num, ch.words)
 		if i == cursor {
-			lbl := pal.selectedRow.Render("▌ " + prefix)
-			row := lbl + bar + pal.muted.Render(tagStr)
-			lines = append(lines, paintSurfaceRow(row, pal.colors.BgSelected, innerW))
-			continue
+			selRowIdx = len(rows)
+			rows = append(rows, pal.selectedRow.Render("▌ "+prefix)+bar+pal.muted.Render(tagStr))
+		} else {
+			rows = append(rows, pal.muted.Render("  "+prefix)+bar+pal.muted.Render(tagStr))
 		}
-		lines = append(lines, pal.muted.Render("  "+prefix)+bar+pal.muted.Render(tagStr))
 	}
+	lines = append(lines, attachListScrollbar(pal, rows, innerW, len(chaps), start, cursor, selRowIdx)...)
 	return lines
 }
 
@@ -1125,8 +1165,10 @@ func statsSnapshotTimelineLines(
 		pal.muted.Render(fmt.Sprintf(" (%dw → %dw)", chronoSnaps[0].TotalWords, snap.TotalWords)), "")
 
 	cursor := clampIndex(st.StatsSnapIdx, len(chronoSnaps))
-	barW := clampRange(innerW-statsSnapLineReserve, statsSnapBarMin, statsSnapBarMax)
+	barW := clampRange(innerW-statsSnapLineReserve-scrollbarGutter, statsSnapBarMin, statsSnapBarMax)
 	start, end := windowRange(cursor, len(chronoSnaps), pacingChapterLimit)
+	rows := make([]string, 0, end-start)
+	selRowIdx := -1
 	for i := start; i < end; i++ {
 		info := chronoSnaps[i]
 		tsLabel := truncateRunes(nonEmpty(info.At, info.Name), statsTimestampRunes)
@@ -1137,12 +1179,13 @@ func statsSnapshotTimelineLines(
 		bar := renderWideBar(pal.progFill, pal.progEmpty, safeRatio(info.TotalWords, maxWords), barW)
 		rowMeta := fmt.Sprintf("%s [%s] %5dw (%6s) ", tsLabel, nonEmpty(info.Kind, "m"), info.TotalWords, diffStr)
 		if i == cursor {
-			row := pal.selectedRow.Render("▌ "+rowMeta) + bar
-			lines = append(lines, paintSurfaceRow(row, pal.colors.BgSelected, innerW))
+			selRowIdx = len(rows)
+			rows = append(rows, pal.selectedRow.Render("▌ "+rowMeta)+bar)
 		} else {
-			lines = append(lines, pal.muted.Render("  "+rowMeta)+bar)
+			rows = append(rows, pal.muted.Render("  "+rowMeta)+bar)
 		}
 	}
+	lines = append(lines, attachListScrollbar(pal, rows, innerW, len(chronoSnaps), start, cursor, selRowIdx)...)
 	workDelta := snap.TotalWords - chronoSnaps[len(chronoSnaps)-1].TotalWords
 	workBar := renderWideBar(pal.progChap, pal.progEmpty, safeRatio(snap.TotalWords, maxWords), barW)
 	lines = append(lines, "",
@@ -1191,14 +1234,35 @@ func statsSnapshotDeltaLines(
 		"",
 		pal.cursorBar.Render(fmt.Sprintf("CHAPTER CHANGES (%d chapters)", len(rep.UnitDeltas))),
 	)
+	lines = append(lines, renderStatsDeltaUnitRows(pal, st, rep.UnitDeltas, innerW)...)
+	return lines
+}
+
+func renderStatsDeltaUnitRows(
+	pal studioPalette,
+	st ViewState,
+	units []stats.MetricDelta,
+	innerW int,
+) []string {
+	if len(units) == 0 {
+		return nil
+	}
 	maxAbsDelta := targetWordsPerChap / bibleColSplitDivisor
-	for _, u := range rep.UnitDeltas {
+	for _, u := range units {
 		if absD := int(math.Abs(float64(u.WordCountDelta))); absD > maxAbsDelta {
 			maxAbsDelta = absD
 		}
 	}
-	barW := clampRange(innerW-statsDeltaChapPad, minQuadBarWidth, maxQuadBarWidth/bibleColSplitDivisor)
-	for _, u := range rep.UnitDeltas {
+	chapCursor := clampIndex(st.StatsChapIdx, len(units))
+	start, end := 0, len(units)
+	if !st.StatsExpandChaps && len(units) > pacingChapterLimit {
+		start, end = windowRange(chapCursor, len(units), pacingChapterLimit)
+	}
+	barW := clampRange(innerW-statsDeltaChapPad-scrollbarGutter, minQuadBarWidth, maxQuadBarWidth/bibleColSplitDivisor)
+	rows := make([]string, 0, end-start)
+	selRowIdx := -1
+	for i := start; i < end; i++ {
+		u := units[i]
 		title := truncateRunes(nonEmpty(u.ToTitle, nonEmpty(u.ToID, u.FromID)), povColTruncWidth*bibleColSplitDivisor)
 		if pad := povColTruncWidth*bibleColSplitDivisor - lipgloss.Width(title); pad > 0 {
 			title += strings.Repeat(" ", pad)
@@ -1209,16 +1273,22 @@ func statsSnapshotDeltaLines(
 		}
 		absDelta := int(math.Abs(float64(u.WordCountDelta)))
 		bar := renderWideBar(barStyle, pal.progEmpty, safeRatio(absDelta, maxAbsDelta), barW)
-		row := fmt.Sprintf("  %s %5dw %s %s  FK %s",
+		prefix := "  "
+		if i == chapCursor {
+			selRowIdx = len(rows)
+			prefix = "▌ "
+		}
+		row := fmt.Sprintf("%s%s %5dw %s %s  FK %s",
+			prefix,
 			title,
 			u.ToWords,
 			colorDelta(pal, fmt.Sprintf("%7s", formatIntDelta(u.WordCountDelta)), float64(u.WordCountDelta)),
 			bar,
-			colorDelta(pal, formatFloatDelta(u.FKGradeDelta, 1), u.FKGradeDelta),
+			colorDelta(pal, formatFloatDelta(u.FKGradeDelta, precOne), u.FKGradeDelta),
 		)
-		lines = append(lines, row)
+		rows = append(rows, row)
 	}
-	return lines
+	return attachListScrollbar(pal, rows, innerW, len(units), start, chapCursor, selRowIdx)
 }
 
 func renderWordSparkline(pal studioPalette, values []int, width int) string {
@@ -1310,15 +1380,20 @@ func renderSearchSplit(
 	listLimit := max(minListRows, innerHeight-len(leftLines)-proseGutterWidth)
 	cursor := clampIndex(st.SearchIdx, len(hits))
 	start, end := windowRange(cursor, len(hits), listLimit)
+	rows := make([]string, 0, end-start)
+	selRowIdx := -1
+	contentW := innerListW - scrollbarGutter
 	for i := start; i < end; i++ {
 		h := hits[i]
-		row := truncateRunes(fmt.Sprintf("%s — %s", h.Title, h.Snippet), innerListW-proseGutterWidth)
+		row := truncateRunes(fmt.Sprintf("%s — %s", h.Title, h.Snippet), contentW-proseGutterWidth)
 		if i == cursor {
-			leftLines = append(leftLines, selectedSurfaceRow(pal, row, innerListW))
+			selRowIdx = len(rows)
+			rows = append(rows, pal.selectedRow.Render("▌ "+row))
 		} else {
-			leftLines = append(leftLines, pal.muted.Render("  "+row))
+			rows = append(rows, pal.muted.Render("  "+row))
 		}
 	}
+	leftLines = append(leftLines, attachListScrollbar(pal, rows, innerListW, len(hits), start, cursor, selRowIdx)...)
 	left := surfacePanelBox(pal.colors.BgPanel, listW, proseGutterWidth, 1, innerHeight, strings.Join(leftLines, "\n"))
 	right := renderSearchPreviewPanel(pal, snap, hits[cursor], detailW, innerHeight)
 	return centerColumnBlock(joinHorizontalPanels(pal, left, right), spanW, width)
@@ -1414,18 +1489,22 @@ func renderSearchStacked(
 	start, end := windowRange(cursor, len(hits), listLimit)
 	innerW := colWidth - colMarginPad
 	var rows []string
+	selRowIdx := -1
+	contentW := innerW - scrollbarGutter
 	for i := start; i < end; i++ {
 		h := hits[i]
-		line := truncateRunes(fmt.Sprintf("%s — %s", h.Title, h.Snippet), innerW-proseGutterWidth)
+		line := truncateRunes(fmt.Sprintf("%s — %s", h.Title, h.Snippet), contentW-proseGutterWidth)
 		if i == cursor {
-			rows = append(rows, selectedSurfaceRow(pal, line, innerW))
+			selRowIdx = len(rows)
+			rows = append(rows, pal.selectedRow.Render("▌ "+line))
 		} else {
 			rows = append(rows, pal.muted.Render("  "+line))
 		}
 	}
+	scrolledRows := attachListScrollbar(pal, rows, innerW, len(hits), start, cursor, selRowIdx)
 	lines = append(
 		lines,
-		surfacePanelBox(pal.colors.BgDetail, colWidth, proseGutterWidth, 1, 0, strings.Join(rows, "\n")),
+		surfacePanelBox(pal.colors.BgDetail, colWidth, proseGutterWidth, 1, 0, strings.Join(scrolledRows, "\n")),
 	)
 	return strings.Join(lines, "\n")
 }

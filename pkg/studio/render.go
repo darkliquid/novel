@@ -703,13 +703,20 @@ func renderManuscript(
 	vp, totalLines, availLines, leftPad, sideAnnotations := buildManuscriptViewport(
 		pal, sv, st, proseTotalW, colWidth, innerHeight, headerLines, drawerLines,
 	)
+	vpView := vp.View()
+	if !st.ZenMode {
+		pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
+		vpView = attachViewportScrollbar(
+			pal, vpView, vp.Width(), totalLines, vp.YOffset(), availLines, pCursor, len(sv.Scene.Paragraphs),
+		)
+	}
 	var sb strings.Builder
 	sb.WriteString(centerColumnBlock(strings.TrimRight(headerStr, "\n"), colWidth, proseTotalW))
 	sb.WriteByte('\n')
 	if sideAnnotations {
-		sb.WriteString(indentBlock(vp.View(), leftPad))
+		sb.WriteString(indentBlock(vpView, leftPad))
 	} else {
-		sb.WriteString(centerColumnBlock(vp.View(), colWidth, proseTotalW))
+		sb.WriteString(centerColumnBlock(vpView, colWidth, proseTotalW))
 	}
 	if totalLines > availLines {
 		pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
@@ -863,8 +870,11 @@ func buildManuscriptViewport(
 	st ViewState,
 	width, colWidth, innerHeight, headerLines, drawerLines int,
 ) (viewport.Model, int, int, int, bool) {
-	proseWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
 	leftPad, rightMargin, sideAnnotations := manuscriptMarginLayout(width, colWidth, st)
+	proseWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	if !st.ZenMode && !sideAnnotations {
+		proseWidth = max(minProseWidth-proseGutterWidth-scrollbarGutter, proseWidth-scrollbarGutter)
+	}
 	allLines, activeStart, activeEnd := buildManuscriptProseLines(
 		pal, sv, st, proseWidth, colWidth, rightMargin, sideAnnotations,
 	)
@@ -961,6 +971,9 @@ func attachSideMarginAnnotations(
 	colWidth, rightMargin int,
 ) []string {
 	marginAvail := rightMargin - proseGutterWidth
+	if !st.ZenMode {
+		marginAvail -= scrollbarGutter
+	}
 	if marginAvail <= 0 || len(pLines) == 0 {
 		return pLines
 	}
@@ -1516,11 +1529,14 @@ func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth, 
 	selLines := countLines(selectorBlock)
 	maxCardLines := max(minBibleViewportLines, innerHeight-selLines-cardBorderLines)
 	vp, totalLines, availLines := buildBibleViewport(pal, snap, st, activeNote, colWidth, maxCardLines)
+	vpRendered := attachViewportScrollbar(
+		pal, vp.View(), vp.Width()+scrollbarGutter, totalLines, vp.YOffset(), availLines, 0, 1,
+	)
 
 	var sb strings.Builder
 	sb.WriteString(selectorBlock)
 	sb.WriteByte('\n')
-	sb.WriteString(paintSurfaceBox(vp.View(), pal.colors.BgDetail, colWidth, 0, 1, proseGutterWidth))
+	sb.WriteString(paintSurfaceBox(vpRendered, pal.colors.BgDetail, colWidth, 0, 1, proseGutterWidth))
 	if totalLines > maxCardLines {
 		pct := math.Round(vp.ScrollPercent() * pctFactor)
 		sb.WriteByte('\n')
@@ -1557,16 +1573,23 @@ func renderBibleSelector(
 		nIdx = filtered[0]
 	}
 	start, end := windowRange(filteredPos, len(filtered), min(bibleListCompactRows, maxListItems))
+	rows := make([]string, 0, end-start)
+	selRowIdx := -1
 	for i := start; i < end; i++ {
 		notePos := filtered[i]
 		item := snap.Notes[notePos]
 		line := fmt.Sprintf("  [%s] %s (%s)", item.Type, item.Title, item.ID)
-		sb.WriteByte('\n')
 		if notePos == nIdx {
-			sb.WriteString(pal.selectedRow.Render("▶ " + strings.TrimSpace(line)))
+			selRowIdx = len(rows)
+			rows = append(rows, pal.selectedRow.Render("▶ "+strings.TrimSpace(line)))
 		} else {
-			sb.WriteString(pal.muted.Render(line))
+			rows = append(rows, pal.muted.Render(line))
 		}
+	}
+	for _, r := range attachListScrollbar(pal, rows, minProseWidth*bibleColSplitDivisor-colMarginPad,
+		len(filtered), start, filteredPos, selRowIdx) {
+		sb.WriteByte('\n')
+		sb.WriteString(r)
 	}
 	return sb.String(), snap.Notes[nIdx], true
 }
@@ -1580,7 +1603,7 @@ func buildBibleViewport(
 	colWidth, maxCardLines int,
 ) (viewport.Model, int, int) {
 	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
-	contentWidth := max(minProseWidth-cardBorderPad, innerWidth-cardBorderPad)
+	contentWidth := max(minProseWidth-cardBorderPad-scrollbarGutter, innerWidth-cardBorderPad-scrollbarGutter)
 	lines := buildBibleFormLines(pal, snap, st, n, contentWidth)
 	availLines := maxCardLines
 	if len(lines) > maxCardLines {
@@ -1647,7 +1670,7 @@ func buildBibleFormLines(
 		cardLines = append(cardLines, pal.muted.Render("  (no notes yet — press E to draft)"))
 	}
 
-	cardLines = append(cardLines, buildBibleLinksSection(pal, snap, st, n)...)
+	cardLines = append(cardLines, buildBibleLinksSection(pal, snap, st, n, contentWidth)...)
 	return cardLines
 }
 
@@ -1738,8 +1761,14 @@ func formatBibleArchetypeFormRows(pal studioPalette, n core.Note, contentWidth i
 	return rows
 }
 
-func buildBibleLinksSection(pal studioPalette, snap *DataSnapshot, st ViewState, n core.Note) []string {
-	lines := buildBibleRelLines(pal, snap, st, n)
+func buildBibleLinksSection(
+	pal studioPalette,
+	snap *DataSnapshot,
+	st ViewState,
+	n core.Note,
+	contentWidth int,
+) []string {
+	lines := buildBibleRelLines(pal, snap, st, n, contentWidth)
 	if backlinks := snap.NoteBacklinks[n.ID]; len(backlinks) > 0 {
 		shown := backlinks
 		suffix := ""
@@ -1755,8 +1784,8 @@ func buildBibleLinksSection(pal studioPalette, snap *DataSnapshot, st ViewState,
 	return lines
 }
 
-func buildBibleRelLines(pal studioPalette, snap *DataSnapshot, st ViewState, n core.Note) []string {
-	return buildBibleRelTreeLines(pal, snap, st, n)
+func buildBibleRelLines(pal studioPalette, snap *DataSnapshot, st ViewState, n core.Note, contentWidth int) []string {
+	return buildBibleRelTreeLines(pal, snap, st, n, contentWidth)
 }
 
 func windowRange(cursor, total, limit int) (int, int) {

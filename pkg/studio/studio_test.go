@@ -1825,3 +1825,150 @@ func TestStatsChapterPacingScrollExpandAndTrendsTab(t *testing.T) {
 		t.Fatalf("expected updated delta +9w when comparing second snapshot -> working:\n%s", tab1Next)
 	}
 }
+
+func findSubstringCol(line, sub string) (int, bool) {
+	pre, _, ok := strings.Cut(line, sub)
+	if !ok {
+		return 0, false
+	}
+	return lipgloss.Width(pre) + 1, true
+}
+
+func TestMouseClickTabsTogglesAndWheelScrollingWithScrollbars(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	reloaded, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := studio.BuildDataSnapshot(reloaded, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  132,
+		Height: 28,
+	})
+
+	// 1. Visual scrollbars appear on Manuscript (non-Zen), Bible, Outline, Stats, and Search views, and disappear in Zen mode.
+	msFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if !strings.Contains(msFrame, "┃") && !strings.Contains(msFrame, "│") {
+		t.Fatalf("expected vertical scrollbar glyph in Manuscript viewport:\n%s", msFrame)
+	}
+
+	// 2. Click top bar tabs: find exact X column of "2:Bible" and "4:Stats" on Row 0.
+	row0 := ansi.Strip(strings.Split(msFrame, "\n")[0])
+	bibleTabX, ok := findSubstringCol(row0, "2:Bible")
+	if !ok {
+		t.Fatalf("missing 2:Bible tab in row0: %q", row0)
+	}
+	m.Update(tea.MouseClickMsg{X: bibleTabX + 1, Y: 0, Button: tea.MouseLeft})
+	if m.State().View != studio.ViewBible {
+		t.Fatalf("expected clicking '2:Bible' tab at x=%d to switch to ViewBible, got %s", bibleTabX, m.State().View)
+	}
+
+	bibleFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if !strings.Contains(bibleFrame, "┃") {
+		t.Fatalf("expected scrollbar thumb in Bible directory/dossier:\n%s", bibleFrame)
+	}
+
+	// Expand Bible relationships ('x'), verify scrollbar & click/wheel inside relationship graph tree.
+	m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	bibleExpanded := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	relY := -1
+	for i, line := range strings.Split(bibleExpanded, "\n") {
+		if strings.Contains(line, "▾ Relationships:") {
+			relY = i
+			break
+		}
+	}
+	if relY < 0 {
+		t.Fatalf("expected expanded Relationships tree in Bible view:\n%s", bibleExpanded)
+	}
+
+	// Wheel down over the Bible directory (left side, x=10) moves NoteIdx to second entity.
+	startNote := m.State().NoteIdx
+	m.Update(tea.MouseWheelMsg{X: 10, Y: 8, Button: tea.MouseWheelDown})
+	if m.State().NoteIdx == startNote {
+		t.Fatalf("expected wheel down over Bible directory to advance NoteIdx from %d", startNote)
+	}
+	// Reset NoteIdx to char-clara and wheel down over expanded Relationships tree (right panel, x=55).
+	m.Update(tea.MouseWheelMsg{X: 10, Y: 8, Button: tea.MouseWheelUp})
+	startLink := m.State().BibleLinkIdx
+	m.Update(tea.MouseWheelMsg{X: 55, Y: relY + 1, Button: tea.MouseWheelDown})
+	if m.State().BibleLinkIdx == startLink {
+		t.Fatalf("expected wheel down over Bible graph tree to advance BibleLinkIdx from %d", startLink)
+	}
+
+	// 3. Click '4:Stats' tab on row 0, then click '2·Trends & Snapshots' sub-tab on stats sub-bar.
+	statsTabX, ok := findSubstringCol(row0, "4:Stats")
+	if !ok {
+		t.Fatalf("missing 4:Stats tab in row0: %q", row0)
+	}
+	m.Update(tea.MouseClickMsg{X: statsTabX + 1, Y: 0, Button: tea.MouseLeft})
+	if m.State().View != studio.ViewStats {
+		t.Fatalf("expected clicking '4:Stats' tab to switch to ViewStats, got %s", m.State().View)
+	}
+	statsFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	subTabY, subTabX := -1, -1
+	for i, line := range strings.Split(statsFrame, "\n") {
+		if col, found := findSubstringCol(line, "2·Trends & Snapshots"); found {
+			subTabY = i
+			subTabX = col + 1
+			break
+		}
+	}
+	if subTabY < 0 {
+		t.Fatalf("expected Stats sub-tab bar:\n%s", statsFrame)
+	}
+	m.Update(tea.MouseClickMsg{X: subTabX, Y: subTabY, Button: tea.MouseLeft})
+	if m.State().StatsTab != 1 {
+		t.Fatalf("expected clicking Stats sub-tab 2 to set StatsTab=1, got %d", m.State().StatsTab)
+	}
+
+	// 4. Click 'col:' width badge and 'follow:' badge on row 0, and 'z:zen' pill on row 1.
+	colX, ok := findSubstringCol(row0, "col:")
+	if !ok {
+		t.Fatalf("missing col badge in row0: %q", row0)
+	}
+	m.Update(tea.MouseClickMsg{X: colX, Y: 0, Button: tea.MouseLeft})
+	if m.State().ColumnWidth != studio.ColWidth120 {
+		t.Fatalf("expected clicking 'col:' badge to cycle width to 120, got %d", m.State().ColumnWidth)
+	}
+
+	followX, ok := findSubstringCol(row0, "follow:")
+	if !ok {
+		t.Fatalf("missing follow badge in row0: %q", row0)
+	}
+	m.Update(tea.MouseClickMsg{X: followX, Y: 0, Button: tea.MouseLeft})
+	if !m.State().Follow {
+		t.Fatal("expected clicking 'follow:OFF' to enable Follow=true")
+	}
+
+	row1 := ansi.Strip(strings.Split(msFrame, "\n")[1])
+	attrX, ok := findSubstringCol(row1, "a:attribution")
+	if !ok {
+		t.Fatalf("missing a:attribution pill in row1: %q", row1)
+	}
+	m.Update(tea.MouseClickMsg{X: attrX, Y: 1, Button: tea.MouseLeft})
+	if !studio.HasLayer(m.State().Layers, studio.LayerAttribution) {
+		t.Fatal("expected clicking 'a:attribution' pill on row 1 to enable Attribution layer")
+	}
+
+	zenX, ok := findSubstringCol(row1, "z:zen")
+	if !ok {
+		t.Fatalf("missing z:zen pill in row1: %q", row1)
+	}
+	m.Update(tea.MouseClickMsg{X: zenX, Y: 1, Button: tea.MouseLeft})
+	if !m.State().ZenMode || m.State().View != studio.ViewManuscript {
+		t.Fatalf("expected clicking 'z:zen' pill to enable ZenMode in Manuscript, got zen=%v view=%s",
+			m.State().ZenMode, m.State().View)
+	}
+	// Zen mode omits scrollbars so prose stays distraction-free.
+	zenOut := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if strings.Contains(zenOut, "┃") || strings.Contains(zenOut, "│") {
+		t.Fatalf("expected no scrollbars in Zen mode:\n%s", zenOut)
+	}
+}
