@@ -788,6 +788,7 @@ func (m *Model) scrollLine(delta int) {
 		return
 	}
 	maxOffset := max(0, totalLines-availLines)
+	m.state.ManualScroll = true
 	m.state.ScrollOffset = clampRange(vp.YOffset()+delta, 0, maxOffset)
 	m.viewport = vp
 	m.viewport.SetYOffset(m.state.ScrollOffset)
@@ -1091,6 +1092,7 @@ func (m *Model) keepManuscriptCursorVisible() {
 	if m.state.View != ViewManuscript || m.snap == nil {
 		return
 	}
+	m.state.ManualScroll = false
 	m.state.ScrollOffset = ComputeManuscriptScrollOffset(m.snap, m.state)
 }
 

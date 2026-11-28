@@ -476,8 +476,42 @@ func TestManuscriptViewportScrollFollowsCursor(t *testing.T) {
 		t.Fatalf("did not expect paragraph 22 visible before scrolling down:\n%s", topFrame)
 	}
 
-	// Move cursor down 22 paragraphs via 'j' key presses -> viewport must follow!
-	for range 22 {
+	// Move cursor down 12 paragraphs to middle of scene -> active paragraph stays vertically centered
+	// with both earlier and later paragraphs visible around it!
+	for range 12 {
+		m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	}
+	midSt := m.State()
+	if midSt.ParaIdx != 12 || midSt.ScrollOffset == 0 {
+		t.Fatalf("expected ParaIdx=12 and positive ScrollOffset in middle of scene, got ParaIdx=%d ScrollOffset=%d",
+			midSt.ParaIdx, midSt.ScrollOffset)
+	}
+	midFrame := ansi.Strip(studio.RenderFrame(snap, midSt))
+	if !strings.Contains(midFrame, "unique_marker_l") || !strings.Contains(midFrame, "unique_marker_m") ||
+		!strings.Contains(midFrame, "unique_marker_n") {
+		t.Fatalf("expected preceding (l), active (m), and following (n) paragraphs around vertical center:\n%s",
+			midFrame)
+	}
+	var cursorY, firstY, lastY int
+	midLines := strings.Split(midFrame, "\n")
+	for i, line := range midLines {
+		if strings.Contains(line, "unique_marker_l") {
+			firstY = i
+		}
+		if strings.Contains(line, "unique_marker_m") {
+			cursorY = i
+		}
+		if strings.Contains(line, "unique_marker_n") {
+			lastY = i
+		}
+	}
+	if firstY >= cursorY || cursorY >= lastY {
+		t.Fatalf("expected centered cursor between surrounding paragraphs (first=%d cursor=%d last=%d):\n%s",
+			firstY, cursorY, lastY, midFrame)
+	}
+
+	// Move cursor down 10 more paragraphs to 22 -> viewport reaches near bottom edge!
+	for range 10 {
 		m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	}
 	st := m.State()

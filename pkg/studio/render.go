@@ -78,6 +78,7 @@ type ViewState struct {
 	SceneIdx           int
 	ParaIdx            int
 	ScrollOffset       int
+	ManualScroll       bool
 	NoteIdx            int
 	BibleLinkIdx       int
 	BibleScrollOffset  int
@@ -895,15 +896,25 @@ func buildManuscriptViewport(
 	vp.FillHeight = false
 	vp.SetContentLines(allLines)
 
-	yOffset := st.ScrollOffset
-	if activeEnd > yOffset+availLines {
-		yOffset = activeEnd - availLines
-	}
-	if activeStart < yOffset {
-		yOffset = activeStart
+	yOffset := clampRange(st.ScrollOffset, 0, max(0, len(allLines)-availLines))
+	if !st.ManualScroll {
+		yOffset = centeredManuscriptOffset(activeStart, activeEnd, availLines, len(allLines))
 	}
 	vp.SetYOffset(yOffset)
 	return vp, len(allLines), availLines, leftPad, sideAnnotations
+}
+
+func centeredManuscriptOffset(activeStart, activeEnd, availLines, totalLines int) int {
+	if totalLines <= availLines || availLines <= 0 {
+		return 0
+	}
+	maxOffset := totalLines - availLines
+	if activeEnd-activeStart >= availLines {
+		return clampRange(activeStart, 0, maxOffset)
+	}
+	activeMid := activeStart + (activeEnd-activeStart)/bibleColSplitDivisor
+	ideal := activeMid - availLines/bibleColSplitDivisor
+	return clampRange(ideal, 0, maxOffset)
 }
 
 func renderManuscriptDrawers(pal studioPalette, snap *DataSnapshot, st ViewState, sIdx, colWidth int) string {
@@ -1051,7 +1062,7 @@ func renderReviewTagPill(pal studioPalette, tag core.ReviewTag) string {
 	}
 }
 
-// ComputeManuscriptScrollOffset returns the viewport YOffset keeping the active paragraph visible.
+// ComputeManuscriptScrollOffset returns the viewport YOffset keeping the active paragraph vertically centered.
 func ComputeManuscriptScrollOffset(snap *DataSnapshot, st ViewState) int {
 	if snap == nil || len(snap.Scenes) == 0 {
 		return 0
@@ -1068,6 +1079,7 @@ func ComputeManuscriptScrollOffset(snap *DataSnapshot, st ViewState) int {
 		_, headerLines = renderManuscriptHeader(pal, sv, st, colWidth)
 		drawerLines = countLines(renderManuscriptDrawers(pal, snap, st, sIdx, colWidth))
 	}
+	st.ManualScroll = false
 	vp, _, _, _, _ := buildManuscriptViewport(
 		pal, sv, st, width, colWidth, innerHeight, headerLines, drawerLines,
 	)
