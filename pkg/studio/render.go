@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	lipgloss "charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
+	xhtml "golang.org/x/net/html"
 
 	"github.com/darkliquid/novel-mcp/pkg/attribution"
 	"github.com/darkliquid/novel-mcp/pkg/core"
@@ -65,6 +66,8 @@ type ViewState struct {
 	ParaIdx           int
 	ScrollOffset      int
 	NoteIdx           int
+	BibleLinkIdx      int
+	NoteHistory       []int
 	OutlineIdx        int
 	SearchIdx         int
 	SearchQuery       string
@@ -72,10 +75,16 @@ type ViewState struct {
 	SearchInputView   string
 	JumpInputActive   bool
 	JumpInputView     string
+	EditMode          EditKind
+	EditorTitle       string
+	EditorView        string
+	PromptMode        PromptKind
+	PromptView        string
 	ShowFullHelp      bool
 	Layers            []DisplayLayer
 	Follow            bool
 	ColumnWidth       int
+	KeyOverrides      map[string][]string
 	HighlightText     string
 	LastSource        string
 	StatusBanner      string
@@ -380,7 +389,7 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 	if st.LastSource != "" {
 		layerLeft += "  " + pal.muted.Render("via "+st.LastSource)
 	}
-	navHint := pal.muted.Render("j/k:¶  n/p:Sc  N/P:Ch  (/):Act  g/G:Start/End  J:Jump  w/+/-:Width")
+	navHint := pal.muted.Render("j/k:¶  n/p:Sc  N/P:Ch  E:Edit  o:New¶  C:Comment  R:Resolve  J:Jump  w:Width")
 	layerLine := fullWidthRow(layerLeft, navHint, width)
 	return topLine + "\n" + layerLine
 }
@@ -484,6 +493,17 @@ func formatCompactWords(words int) string {
 }
 
 func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
+	if st.EditMode != EditNone {
+		left := pal.sectionHdr.Render("EDIT MODE: " + nonEmpty(st.EditorTitle, "Draft"))
+		right := pal.muted.Render(
+			"Ctrl+S/Alt+Enter: Save  •  Esc: Cancel  •  Ctrl+B: **bold**  •  Alt+I/Ctrl+T: *italic*",
+		)
+		return fullWidthRow(left, right, width)
+	}
+	if st.PromptMode != PromptNone {
+		left := nonEmpty(st.PromptView, pal.sectionHdr.Render("Input: █"))
+		return fullWidthRow(left, pal.muted.Render("(Enter:submit  Esc:cancel)"), width)
+	}
 	if st.JumpInputActive {
 		prompt := st.JumpInputView
 		if prompt == "" {
@@ -502,7 +522,7 @@ func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width 
 		)
 	}
 	pal.help.ShowAll = st.ShowFullHelp
-	helpText := pal.help.View(defaultKeyMap())
+	helpText := pal.help.View(NewKeyMap(st.KeyOverrides))
 	right := ""
 	if st.StatusBanner != "" {
 		right = pal.followOn.Render("● " + st.StatusBanner)
@@ -514,6 +534,14 @@ func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width 
 		}
 	}
 	return fullWidthRow(helpText, right, width)
+}
+
+func renderEditorCard(pal studioPalette, st ViewState, colWidth int) string {
+	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	title := pal.cursorBar.Render("✎ " + nonEmpty(st.EditorTitle, "Distraction-Free Editor"))
+	hint := pal.muted.Render("Markdown supported: **bold**, *italic*, [[entity|alias]]  •  Blank line splits ¶")
+	content := title + "\n" + hint + "\n\n" + st.EditorView
+	return pal.sceneCard.Width(innerWidth).Render(content)
 }
 
 func renderManuscript(
@@ -528,13 +556,20 @@ func renderManuscript(
 	sIdx := clampIndex(st.SceneIdx, len(snap.Scenes))
 	sv := snap.Scenes[sIdx]
 	headerStr, headerLines := renderManuscriptHeader(pal, sv, st.Layers, colWidth)
+	if isManuscriptEditMode(st.EditMode) {
+		var sb strings.Builder
+		sb.WriteString(centerColumnBlock(strings.TrimRight(headerStr, "\n"), colWidth, width))
+		sb.WriteByte('\n')
+		sb.WriteString(centerColumnBlock(renderEditorCard(pal, st, colWidth), colWidth, width))
+		return sb.String()
+	}
 	drawer := renderManuscriptDrawers(pal, snap, st, sIdx, colWidth)
 	drawerLines := countLines(drawer)
 
 	if len(sv.Scene.Paragraphs) == 0 {
 		var sb strings.Builder
 		sb.WriteString(headerStr)
-		sb.WriteString(pal.muted.Render("  (empty scene — ready for drafting)"))
+		sb.WriteString(pal.muted.Render("  (empty scene — press 'E' or 'o' to start drafting)"))
 		if drawer != "" {
 			sb.WriteByte('\n')
 			sb.WriteString(drawer)
@@ -727,19 +762,19 @@ func renderManuscriptPara(
 	st ViewState,
 	proseWidth int,
 ) string {
-	renderedText := p.PlainText
+	var mentions []linker.Mention
 	if HasLayer(st.Layers, LayerEntities) {
-		renderedText = applyEntityHighlights(pal, renderedText, sv.MentionsByPara[p.Index])
+		mentions = sv.MentionsByPara[p.Index]
 	}
-	if st.HighlightText != "" && strings.Contains(strings.ToLower(p.PlainText), strings.ToLower(st.HighlightText)) {
-		renderedText = pal.selectedRow.Render("★ ") + renderedText
-	}
-
 	gutter := "  "
 	proseStyle := pal.prose
 	if active {
 		gutter = pal.cursorBar.Render("▌ ")
 		proseStyle = pal.proseActive
+	}
+	renderedText := renderStyledParagraphText(pal, proseStyle, p, mentions)
+	if st.HighlightText != "" && strings.Contains(strings.ToLower(p.PlainText), strings.ToLower(st.HighlightText)) {
+		renderedText = pal.selectedRow.Render("★ ") + renderedText
 	}
 
 	body := proseStyle.Width(proseWidth).Render(renderedText)
@@ -823,20 +858,150 @@ func applyEntityHighlights(pal studioPalette, plain string, mentions []linker.Me
 		}
 		sb.WriteString(plain[cursor:m.StartByte])
 		surface := plain[m.StartByte:m.EndByte]
-		switch m.NoteType {
-		case core.NoteTypeCharacter:
-			sb.WriteString(pal.entityChar.Render(surface))
-		case core.NoteTypeLocation:
-			sb.WriteString(pal.entityLoc.Render(surface))
-		default:
-			sb.WriteString(pal.entityOther.Render(surface))
-		}
+		sb.WriteString(styleMentionSurface(pal, surface, m.NoteType, false, false))
 		cursor = m.EndByte
 	}
 	if cursor < len(plain) {
 		sb.WriteString(plain[cursor:])
 	}
 	return sb.String()
+}
+
+type inlineStyleSpan struct {
+	text   string
+	bold   bool
+	italic bool
+}
+
+func renderStyledParagraphText(
+	pal studioPalette,
+	baseStyle lipgloss.Style,
+	p core.Paragraph,
+	mentions []linker.Mention,
+) string {
+	if !strings.ContainsAny(p.HTML, "<>") {
+		return applyEntityHighlights(pal, p.PlainText, mentions)
+	}
+	spans, combinedLen := collectInlineSpans(p.HTML)
+	if combinedLen != len(p.PlainText) || len(spans) == 0 {
+		return applyEntityHighlights(pal, p.PlainText, mentions)
+	}
+	sorted := slices.Clone(mentions)
+	slices.SortFunc(sorted, func(a, b linker.Mention) int {
+		return a.StartByte - b.StartByte
+	})
+
+	var sb strings.Builder
+	offset := 0
+	for _, sp := range spans {
+		segEnd := offset + len(sp.text)
+		writeStyledSpanSegment(&sb, pal, baseStyle, sp, offset, segEnd, sorted)
+		offset = segEnd
+	}
+	return sb.String()
+}
+
+func collectInlineSpans(rawHTML string) ([]inlineStyleSpan, int) {
+	root, err := xhtml.Parse(strings.NewReader("<div>" + rawHTML + "</div>"))
+	if err != nil {
+		return nil, 0
+	}
+	var rawSpans []inlineStyleSpan
+	var walk func(n *xhtml.Node, bold, italic bool)
+	walk = func(n *xhtml.Node, bold, italic bool) {
+		if n.Type == xhtml.TextNode {
+			if n.Data != "" {
+				rawSpans = append(rawSpans, inlineStyleSpan{text: n.Data, bold: bold, italic: italic})
+			}
+			return
+		}
+		b, it := bold, italic
+		if n.Type == xhtml.ElementNode {
+			switch n.Data {
+			case "br":
+				rawSpans = append(rawSpans, inlineStyleSpan{text: "\n", bold: bold, italic: italic})
+				return
+			case "strong", "b":
+				b = true
+			case "em", "i":
+				it = true
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c, b, it)
+		}
+	}
+	walk(root, false, false)
+
+	var totalLen int
+	for _, sp := range rawSpans {
+		totalLen += len(sp.text)
+	}
+	return rawSpans, totalLen
+}
+
+func writeStyledSpanSegment(
+	sb *strings.Builder,
+	pal studioPalette,
+	baseStyle lipgloss.Style,
+	sp inlineStyleSpan,
+	segStart, segEnd int,
+	mentions []linker.Mention,
+) {
+	cursor := segStart
+	for _, m := range mentions {
+		if m.EndByte <= cursor || m.StartByte >= segEnd {
+			continue
+		}
+		ovStart := max(cursor, m.StartByte)
+		ovEnd := min(segEnd, m.EndByte)
+		if ovStart > cursor {
+			plainPart := sp.text[cursor-segStart : ovStart-segStart]
+			sb.WriteString(applyInlineStyle(baseStyle, plainPart, sp.bold, sp.italic))
+		}
+		if ovEnd > ovStart {
+			entPart := sp.text[ovStart-segStart : ovEnd-segStart]
+			sb.WriteString(styleMentionSurface(pal, entPart, m.NoteType, sp.bold, sp.italic))
+			cursor = ovEnd
+		}
+	}
+	if cursor < segEnd {
+		tail := sp.text[cursor-segStart:]
+		sb.WriteString(applyInlineStyle(baseStyle, tail, sp.bold, sp.italic))
+	}
+}
+
+func applyInlineStyle(base lipgloss.Style, text string, bold, italic bool) string {
+	if !bold && !italic {
+		return text
+	}
+	st := base
+	if bold {
+		st = st.Bold(true)
+	}
+	if italic {
+		st = st.Italic(true)
+	}
+	return st.Render(text)
+}
+
+func styleMentionSurface(pal studioPalette, surface string, nt core.NoteType, bold, italic bool) string {
+	var st lipgloss.Style
+	switch nt {
+	case core.NoteTypeCharacter:
+		st = pal.entityChar
+	case core.NoteTypeLocation:
+		st = pal.entityLoc
+	default:
+		st = pal.entityOther
+	}
+	if bold {
+		st = st.Bold(true)
+	}
+	if italic {
+		st = st.Italic(true)
+	}
+	return st.Render(surface)
 }
 
 func renderEntityDrawer(pal studioPalette, snap *DataSnapshot, sceneIdx, paraIdx, colWidth int) string {
@@ -934,7 +1099,10 @@ func renderLintDrawer(pal studioPalette, sv SceneViewData, colWidth int) string 
 
 func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth int) string {
 	if snap == nil || len(snap.Notes) == 0 {
-		return pal.muted.Render("No Story Bible notes found yet.")
+		if st.EditMode == EditBibleNote {
+			return renderEditorCard(pal, st, colWidth)
+		}
+		return pal.muted.Render("No Story Bible notes found yet (press 'S' to create one).")
 	}
 	nIdx := clampIndex(st.NoteIdx, len(snap.Notes))
 	n := snap.Notes[nIdx]
@@ -954,6 +1122,11 @@ func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth i
 		sb.WriteByte('\n')
 	}
 
+	if st.EditMode == EditBibleNote {
+		sb.WriteString(renderEditorCard(pal, st, colWidth))
+		return sb.String()
+	}
+
 	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
 	var cardLines []string
 	cardLines = append(cardLines, pal.sectionHdr.Render(fmt.Sprintf("%s  [%s]  id=%s", n.Title, n.Type, n.ID)))
@@ -971,12 +1144,18 @@ func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth i
 	if body := strings.TrimSpace(n.Body); body != "" {
 		cardLines = append(cardLines, "", pal.prose.Width(innerWidth).Render(body))
 	}
-	if edges := snap.NoteEdges[n.ID]; len(edges) > 0 {
-		cardLines = append(cardLines, "", pal.sectionHdr.Render("Relationships:"))
-		for _, e := range edges {
-			cardLines = append(cardLines, pal.muted.Render(
-				fmt.Sprintf("  • %s —[%s:%s]→ %s", e.From, e.Category, e.Label, e.To),
-			))
+	if links := snap.LinkedEntitiesForNote(n.ID); len(links) > 0 {
+		cardLines = append(cardLines, "", pal.sectionHdr.Render(
+			"Relationships: ([/] select • ↵/i jump • Bksp/B back)",
+		))
+		selLink := clampIndex(st.BibleLinkIdx, len(links))
+		for i, ln := range links {
+			label := fmt.Sprintf("[%s] %s %s (%s: %s)", ln.Type, ln.Direction, ln.Title, ln.Category, ln.Label)
+			if i == selLink {
+				cardLines = append(cardLines, pal.selectedRow.Render("  ▶ "+label))
+			} else {
+				cardLines = append(cardLines, pal.muted.Render("    "+label))
+			}
 		}
 	}
 	if backlinks := snap.NoteBacklinks[n.ID]; len(backlinks) > 0 {
@@ -1018,6 +1197,11 @@ func renderOutline(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth
 			sb.WriteString(pal.prose.Render("  " + label))
 		}
 		sb.WriteByte('\n')
+	}
+
+	if st.EditMode == EditSceneSheet {
+		sb.WriteString(renderEditorCard(pal, st, colWidth))
+		return sb.String()
 	}
 
 	sel := snap.Scenes[cursor]

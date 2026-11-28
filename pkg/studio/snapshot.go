@@ -535,6 +535,16 @@ func (s *DataSnapshot) FindNoteIndex(ref string) int {
 	return -1
 }
 
+// LinkedEntity describes a Story Bible neighbor connected via graph edges or shared scene co-mentions.
+type LinkedEntity struct {
+	NoteID    string
+	Title     string
+	Type      core.NoteType
+	Direction string
+	Category  core.EdgeCategory
+	Label     string
+}
+
 // EntitiesInParagraph returns unique Story Bible notes mentioned in a given scene & paragraph.
 func (s *DataSnapshot) EntitiesInParagraph(sceneIdx, paraIdx int) []core.Note {
 	if s == nil || sceneIdx < 0 || sceneIdx >= len(s.Scenes) || s.Graph == nil {
@@ -556,6 +566,104 @@ func (s *DataSnapshot) EntitiesInParagraph(sceneIdx, paraIdx int) []core.Note {
 		}
 	}
 	return out
+}
+
+// LinkedEntitiesForNote returns graph neighbors (explicit edges plus co-mentioned entities) for noteID.
+func (s *DataSnapshot) LinkedEntitiesForNote(noteID string) []LinkedEntity {
+	if s == nil || noteID == "" {
+		return nil
+	}
+	var out []LinkedEntity
+	seenNote := map[string]bool{noteID: true}
+	for _, e := range s.NoteEdges[noteID] {
+		neighborID := e.To
+		dir := "→"
+		if e.From != noteID {
+			neighborID = e.From
+			dir = "←"
+		}
+		if neighborID == "" || neighborID == noteID {
+			continue
+		}
+		title, typ := s.resolveNeighborMeta(neighborID)
+		seenNote[neighborID] = true
+		out = append(out, LinkedEntity{
+			NoteID:    neighborID,
+			Title:     title,
+			Type:      typ,
+			Direction: dir,
+			Category:  e.Category,
+			Label:     nonEmptyEdgeLabel(e.Label, e.Category),
+		})
+	}
+	return s.appendCoMentionedEntities(out, noteID, seenNote)
+}
+
+func (s *DataSnapshot) resolveNeighborMeta(id string) (string, core.NoteType) {
+	if s.Graph != nil {
+		if n, ok := s.Graph.Notes[id]; ok {
+			return n.Title, n.Type
+		}
+	}
+	return id, ""
+}
+
+func nonEmptyEdgeLabel(label string, cat core.EdgeCategory) string {
+	if strings.TrimSpace(label) != "" {
+		return label
+	}
+	return string(cat)
+}
+
+func (s *DataSnapshot) appendCoMentionedEntities(
+	out []LinkedEntity,
+	noteID string,
+	seen map[string]bool,
+) []LinkedEntity {
+	const coMentionCategory = core.EdgeCategory("co-mention")
+	for _, sv := range s.Scenes {
+		idsInScene := sceneEntitySet(sv)
+		if !idsInScene[noteID] {
+			continue
+		}
+		sceneRef := fmt.Sprintf("Sc %d.%d", sv.ChapterNum, sv.Scene.SceneInChap)
+		for otherID := range idsInScene {
+			if seen[otherID] {
+				continue
+			}
+			title, typ := s.resolveNeighborMeta(otherID)
+			seen[otherID] = true
+			out = append(out, LinkedEntity{
+				NoteID:    otherID,
+				Title:     title,
+				Type:      typ,
+				Direction: "↔",
+				Category:  coMentionCategory,
+				Label:     sceneRef,
+			})
+		}
+	}
+	return out
+}
+
+func sceneEntitySet(sv SceneViewData) map[string]bool {
+	set := make(map[string]bool)
+	for _, id := range sv.Sheet.CastIDs {
+		if id != "" {
+			set[id] = true
+		}
+	}
+	if sv.Sheet.LocationID != "" {
+		set[sv.Sheet.LocationID] = true
+	}
+	for _, ms := range sv.MentionsByPara {
+		for _, m := range ms {
+			if m.EntityID != "" {
+				set[m.EntityID] = true
+			}
+		}
+	}
+	return set
 }
 
 // SearchLocal matches manuscript paragraphs and Story Bible notes against query.

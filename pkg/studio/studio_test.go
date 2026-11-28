@@ -16,6 +16,7 @@ import (
 	"github.com/darkliquid/novel-mcp/pkg/comments"
 	"github.com/darkliquid/novel-mcp/pkg/core"
 	"github.com/darkliquid/novel-mcp/pkg/outline"
+	"github.com/darkliquid/novel-mcp/pkg/snapshot"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
 	"github.com/darkliquid/novel-mcp/pkg/studio"
 )
@@ -741,5 +742,248 @@ func TestWideTerminalCenteringColumnWidthsMultiProgressAndNavigation(t *testing.
 	if m.State().SceneIdx != 0 || m.State().ParaIdx != 0 {
 		t.Fatalf("expected Quick-Jump 'start' to land at (0, 0), got (%d, %d)",
 			m.State().SceneIdx, m.State().ParaIdx)
+	}
+}
+
+func TestCustomKeybindingsFromConfig(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	err := storage.SaveConfigFile(storage.ProjectConfigPath(proj.Root), core.LocalConfig{
+		Studio: core.StudioConfig{
+			ColumnWidth: "120",
+			Keybindings: map[string][]string{
+				"edit":        {"f9"},
+				"add_comment": {"M"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := studio.BuildDataSnapshot(reopened, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{View: studio.ViewManuscript, Width: 140, Height: 30})
+	if m.State().ColumnWidth != studio.ColWidth120 {
+		t.Fatalf("expected config ColumnWidth=120, got %d", m.State().ColumnWidth)
+	}
+	// Old default 'E' should no longer enter edit mode once overridden in config.
+	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if m.State().EditMode != studio.EditNone {
+		t.Fatalf("expected overridden 'E' not to trigger edit mode, got %v", m.State().EditMode)
+	}
+	// Custom F9 key enters edit mode, Esc exits cleanly.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyF9})
+	if m.State().EditMode != studio.EditParagraph {
+		t.Fatalf("expected custom F9 to enter EditParagraph, got %v", m.State().EditMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().EditMode != studio.EditNone {
+		t.Fatalf("expected Esc to exit edit mode, got %v", m.State().EditMode)
+	}
+	// Non-overridden defaults like 'j' continue to work.
+	m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if m.State().ParaIdx != 1 {
+		t.Fatalf("expected default 'j' to move ParaIdx to 1, got %d", m.State().ParaIdx)
+	}
+}
+
+func TestBibleLinkedEntitiesGraphNavigation(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := snap.LinkedEntitiesForNote("char-clara")
+	if len(links) < 2 {
+		t.Fatalf("expected at least 2 linked entities (Julian + Blackwood Station) for Clara, got %+v", links)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View: studio.ViewBible,
+		Note: "char-clara",
+	})
+	claraIdx := m.State().NoteIdx
+	// Press Enter -> jump to first linked entity (Julian).
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if snap.Notes[m.State().NoteIdx].ID != "char-julian" {
+		t.Fatalf("expected jump to char-julian, got %s", snap.Notes[m.State().NoteIdx].ID)
+	}
+	// Press Backspace -> return to Clara.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if m.State().NoteIdx != claraIdx {
+		t.Fatalf("expected Backspace to return to Clara idx %d, got %d", claraIdx, m.State().NoteIdx)
+	}
+	// Press ']' to select second linked entity (Blackwood Station), Enter to jump there.
+	m.Update(tea.KeyPressMsg{Code: ']', Text: "]"})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if snap.Notes[m.State().NoteIdx].ID != "loc-blackwood" {
+		t.Fatalf("expected jump to loc-blackwood, got %s", snap.Notes[m.State().NoteIdx].ID)
+	}
+}
+
+func TestStudioProseEditingFormattingAndHumanAttribution(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Paragraph 1 in Scene 0 starts as AI-attributed; edit it via 'E' + formatting + Ctrl+S.
+	m := studio.NewModel(snap, studio.Options{
+		View:    studio.ViewManuscript,
+		ParaIdx: 1,
+		Width:   110,
+		Height:  30,
+	})
+	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if m.State().EditMode != studio.EditParagraph {
+		t.Fatalf("expected EditParagraph after pressing 'E', got %v", m.State().EditMode)
+	}
+	// Revise the existing AI sentence in-place (replace trailing period so shingle match triggers human_edited_ai).
+	m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	m.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
+	m.Update(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
+	for _, r := range "Human" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
+	m.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
+	m.Update(tea.KeyPressMsg{Code: 'i', Mod: tea.ModAlt})
+	for _, r := range "revision." {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: 'i', Mod: tea.ModAlt})
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.State().EditMode != studio.EditNone {
+		t.Fatalf("expected EditMode reset after Ctrl+S save, got %v", m.State().EditMode)
+	}
+
+	// Insert a brand-new paragraph below via 'o' and save -> classified as pure human prose.
+	m.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
+	if m.State().EditMode != studio.EditInsertBelow {
+		t.Fatalf("expected EditInsertBelow after 'o', got %v", m.State().EditMode)
+	}
+	for _, r := range "Brass chimes echoed across the tracks." {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+
+	reopened, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters, err := reopened.LoadAllChapters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc0 := chapters[0].Scenes[0]
+	if len(sc0.Paragraphs) != 3 {
+		t.Fatalf("expected 3 paragraphs after insert, got %d", len(sc0.Paragraphs))
+	}
+	if !strings.Contains(sc0.Paragraphs[1].HTML, "<strong>Human</strong>") ||
+		!strings.Contains(sc0.Paragraphs[1].HTML, "<em>revision.</em>") {
+		t.Fatalf("expected bold/italic HTML tags persisted in para 1, got %q", sc0.Paragraphs[1].HTML)
+	}
+	frame := studio.RenderFrame(snap, m.State())
+	if strings.Contains(frame, "<strong>") || strings.Contains(frame, "<em>") {
+		t.Fatalf("expected reader view to strip HTML tags even on styled prose:\n%s", frame)
+	}
+
+	rep, err := attribution.AnalyzeProject(reopened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Overall.HumanEditedAIWords == 0 || rep.Overall.HumanWords == 0 {
+		t.Fatalf("expected human and human_edited_ai attribution from studio edits, got %+v", rep.Overall)
+	}
+	snaps, err := snapshot.ListSnapshots(reopened)
+	if err != nil || len(snaps) == 0 {
+		t.Fatalf("expected studio safety snapshot created on first save, got %+v err=%v", snaps, err)
+	}
+}
+
+func TestStudioCommentsAndBibleOutlineEditing(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:    studio.ViewManuscript,
+		ParaIdx: 0,
+		Width:   110,
+		Height:  30,
+	})
+	// Add paragraph comment via 'C'.
+	m.Update(tea.KeyPressMsg{Code: 'C', Text: "C"})
+	for _, r := range "todo:Tighten opening image" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	// Move to paragraph 1 (has Bob's sync_conflict) and resolve it via 'R'.
+	m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m.Update(tea.KeyPressMsg{Code: 'R', Text: "R"})
+
+	reopened, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allCmts, err := comments.LoadComments(reopened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openTodos := comments.FilterComments(allCmts, "", "", core.CommentOpen, "todo")
+	if len(openTodos) != 1 || openTodos[0].Body != "Tighten opening image" {
+		t.Fatalf("expected added open todo comment, got %+v", allCmts)
+	}
+	openConflicts := comments.FilterComments(allCmts, "", "", core.CommentOpen, "sync_conflict")
+	if len(openConflicts) != 0 {
+		t.Fatalf("expected sync_conflict to be resolved, got %+v", openConflicts)
+	}
+
+	// Switch to Bible view -> create new note via 'S' -> save body via Ctrl+S.
+	m.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
+	m.Update(tea.KeyPressMsg{Code: 'S', Text: "S"})
+	for _, r := range "location:Clocktower Vault" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().EditMode != studio.EditBibleNote {
+		t.Fatalf("expected EditBibleNote opened for newly created note, got %v", m.State().EditMode)
+	}
+	for _, r := range "Secret brass vault below platform 9." {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+
+	g, err := bible.LoadGraph(reopened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := bible.ResolveNote(g, "Clocktower Vault"); !ok || !strings.Contains(n.Body, "brass vault") {
+		t.Fatalf("expected created/edited note in Bible graph, ok=%v note=%+v", ok, n)
+	}
+
+	// Switch to Outline view -> edit scene sheet via 'E' -> save.
+	m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
+	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if m.State().EditMode != studio.EditSceneSheet {
+		t.Fatalf("expected EditSceneSheet in Outline view, got %v", m.State().EditMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.State().EditMode != studio.EditNone {
+		t.Fatalf("expected EditNone after saving scene sheet, got %v", m.State().EditMode)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -27,31 +28,37 @@ const (
 
 // Options configures how novel studio initializes and synchronizes focus.
 type Options struct {
-	View        ViewMode
-	Scene       string
-	Note        string
-	ParaIdx     int
-	Layers      []DisplayLayer
-	Follow      bool
-	ColumnWidth int
-	Width       int
-	Height      int
+	View         ViewMode
+	Scene        string
+	Note         string
+	ParaIdx      int
+	Layers       []DisplayLayer
+	Follow       bool
+	ColumnWidth  int
+	KeyOverrides map[string][]string
+	Width        int
+	Height       int
 }
 
 type tickMsg time.Time
 
 // Model implements the Bubble Tea v2 Elm-architecture state machine for one studio pane
-// using official Bubbles v2 viewport, textinput, key, and help components.
+// using official Bubbles v2 viewport, textinput, textarea, key, and help components.
 type Model struct {
-	projectRoot    string
-	snap           *DataSnapshot
-	state          ViewState
-	viewport       viewport.Model
-	searchInput    textinput.Model
-	jumpInput      textinput.Model
-	keys           studioKeyMap
-	lastStateHash  string
-	lastStateMtime int64
+	projectRoot         string
+	snap                *DataSnapshot
+	state               ViewState
+	viewport            viewport.Model
+	searchInput         textinput.Model
+	jumpInput           textinput.Model
+	promptInput         textinput.Model
+	editor              textarea.Model
+	keys                studioKeyMap
+	lastStateHash       string
+	lastStateMtime      int64
+	activeLeaseResource string
+	activeLeaseToken    string
+	sessionSnapTaken    bool
 }
 
 // NewModel builds an initialized Model for the given project snapshot and options.
@@ -72,7 +79,16 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 	if h <= 0 {
 		h = defaultHeight
 	}
+	keyOverrides := opts.KeyOverrides
+	if keyOverrides == nil && snap != nil && snap.Project != nil {
+		keyOverrides = snap.Project.Config.Studio.Keybindings
+	}
 	colW := opts.ColumnWidth
+	if colW == 0 && snap != nil && snap.Project != nil && snap.Project.Config.Studio.ColumnWidth != "" {
+		if parsed, err := ParseColumnWidth(snap.Project.Config.Studio.ColumnWidth); err == nil {
+			colW = parsed
+		}
+	}
 	if colW == 0 {
 		colW = ColWidth80
 	}
@@ -93,17 +109,19 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 		viewport:    viewport.New(viewport.WithWidth(resolveColumnWidth(w, colW)), viewport.WithHeight(vpHeight)),
 		searchInput: ti,
 		jumpInput:   ji,
-		keys:        defaultKeyMap(),
+		keys:        NewKeyMap(keyOverrides),
 		state: ViewState{
-			View:        view,
-			ParaIdx:     opts.ParaIdx,
-			Layers:      layers,
-			Follow:      opts.Follow,
-			ColumnWidth: colW,
-			Width:       w,
-			Height:      h,
+			View:         view,
+			ParaIdx:      opts.ParaIdx,
+			Layers:       layers,
+			Follow:       opts.Follow,
+			ColumnWidth:  colW,
+			KeyOverrides: keyOverrides,
+			Width:        w,
+			Height:       h,
 		},
 	}
+	m.initEditorAndPrompt(w, h, colW)
 	if opts.Scene != "" {
 		if idx := snap.FindSceneIndex(opts.Scene); idx >= 0 {
 			m.state.SceneIdx = idx
@@ -150,6 +168,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.state.Height = ev.Height
 		m.searchInput.SetWidth(max(minSearchWidth, ev.Width-searchInputPad))
 		m.jumpInput.SetWidth(max(minSearchWidth, ev.Width-jumpInputPad))
+		m.promptInput.SetWidth(max(minSearchWidth, ev.Width-promptInputPad))
+		m.configureEditorSize(ev.Width, ev.Height, m.state.ColumnWidth)
 		m.keepManuscriptCursorVisible()
 		return m, nil
 	case tickMsg:
@@ -211,45 +231,85 @@ func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) *Model {
 }
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.state.EditMode != EditNone {
+		return m.handleEditorKey(msg)
+	}
+	if m.state.PromptMode != PromptNone {
+		return m.handlePromptKey(msg)
+	}
 	if m.searchInput.Focused() {
 		return m.handleSearchKey(msg)
 	}
 	if m.jumpInput.Focused() {
 		return m.handleJumpKey(msg)
 	}
+	if cmd, handled := m.handleOverlayOrActionKey(msg); handled {
+		return m, cmd
+	}
+	m.state.StatusBanner = ""
+	if m.handleNavOrToggleKey(msg) {
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+	}
+	return m, nil
+}
+
+func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
 	case key.Matches(msg, m.keys.Quit):
-		return m, tea.Quit
+		return tea.Quit, true
 	case key.Matches(msg, m.keys.Help):
 		m.state.ShowFullHelp = !m.state.ShowFullHelp
-		return m, nil
+		return nil, true
 	case key.Matches(msg, m.keys.ToggleFollow):
 		m.state.Follow = !m.state.Follow
 		m.state.StatusBanner = ""
-		return m, nil
+		return nil, true
 	case key.Matches(msg, m.keys.Reload):
 		m.reloadSnapshot()
 		m.state.StatusBanner = "reloaded"
-		return m, nil
+		return nil, true
 	case key.Matches(msg, m.keys.Search):
 		m.state.View = ViewSearch
 		m.searchInput.SetValue(m.state.SearchQuery)
 		cmd := m.searchInput.Focus()
 		m.syncSearchState()
-		return m, cmd
+		return cmd, true
 	case key.Matches(msg, m.keys.Jump):
 		m.jumpInput.SetValue("")
 		cmd := m.jumpInput.Focus()
 		m.syncJumpState()
-		return m, cmd
+		return cmd, true
+	case key.Matches(msg, m.keys.Edit):
+		return m.beginEditAction(EditParagraph), true
+	case key.Matches(msg, m.keys.InsertBelow) && m.state.View == ViewManuscript:
+		return m.beginManuscriptEdit(EditInsertBelow), true
+	case key.Matches(msg, m.keys.InsertAbove) && m.state.View == ViewManuscript:
+		return m.beginManuscriptEdit(EditInsertAbove), true
+	case key.Matches(msg, m.keys.NewItem):
+		return m.beginNewItemPrompt(), true
+	case key.Matches(msg, m.keys.AddComment) && m.state.View == ViewManuscript:
+		return m.beginPrompt(PromptAddComment), true
+	case key.Matches(msg, m.keys.ResolveComment) && m.state.View == ViewManuscript:
+		m.resolveActiveComment()
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+		return nil, true
 	case key.Matches(msg, m.keys.CycleWidth):
 		m.cycleColumnWidth()
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+		return nil, true
 	case key.Matches(msg, m.keys.WidenCol):
 		m.adjustColumnWidth(ColWidthStep)
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+		return nil, true
 	case key.Matches(msg, m.keys.NarrowCol):
 		m.adjustColumnWidth(-ColWidthStep)
-	case key.Matches(msg, m.keys.Inspect):
-		m.activateCurrentItem(true)
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+		return nil, true
 	case key.Matches(msg, m.keys.LineDown, m.keys.LineUp):
 		m.state.StatusBanner = ""
 		delta := 1
@@ -257,20 +317,33 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			delta = -1
 		}
 		m.scrollLine(delta)
-		return m, nil
-	default:
-		m.state.StatusBanner = ""
-		if !m.handleNavOrToggleKey(msg) {
-			return m, nil
-		}
+		return nil, true
 	}
-	m.keepManuscriptCursorVisible()
-	m.broadcastFocus()
-	return m, nil
+	return nil, false
+}
+
+func (m *Model) beginNewItemPrompt() tea.Cmd {
+	switch m.state.View {
+	case ViewBible:
+		return m.beginPrompt(PromptNewNote)
+	case ViewManuscript, ViewOutline:
+		return m.beginPrompt(PromptNewScene)
+	case ViewStats, ViewSearch:
+		return nil
+	}
+	return nil
 }
 
 func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 	switch {
+	case m.state.View == ViewBible && key.Matches(msg, m.keys.NextLink):
+		m.stepBibleLink(1)
+	case m.state.View == ViewBible && key.Matches(msg, m.keys.PrevLink):
+		m.stepBibleLink(-1)
+	case m.state.View == ViewBible && key.Matches(msg, m.keys.BackNote):
+		m.popNoteHistory()
+	case key.Matches(msg, m.keys.Inspect):
+		m.activateCurrentItem(true)
 	case key.Matches(msg, m.keys.NextView):
 		m.cycleView(1)
 	case key.Matches(msg, m.keys.PrevView):
@@ -300,11 +373,11 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 
 func (m *Model) handleSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case "esc":
+	case keyNameEsc:
 		m.searchInput.Blur()
 		m.syncSearchState()
 		return m, nil
-	case "enter":
+	case keyNameEnter:
 		m.searchInput.Blur()
 		m.state.SearchIdx = 0
 		m.syncSearchState()
@@ -327,11 +400,11 @@ func (m *Model) syncSearchState() {
 
 func (m *Model) handleJumpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case "esc":
+	case keyNameEsc:
 		m.jumpInput.Blur()
 		m.syncJumpState()
 		return m, nil
-	case "enter":
+	case keyNameEnter:
 		target := m.jumpInput.Value()
 		m.jumpInput.Blur()
 		m.syncJumpState()
@@ -390,9 +463,11 @@ func (m *Model) moveCursorKey(msg tea.KeyPressMsg) {
 		if len(m.snap.Notes) > 0 {
 			if scope == scopeSceneEdge || scope == scopeNovelEdge {
 				m.state.NoteIdx = edgeIndex(delta, len(m.snap.Notes))
+				m.state.BibleLinkIdx = 0
 				return
 			}
 			m.state.NoteIdx = clampIndex(m.state.NoteIdx+delta, len(m.snap.Notes))
+			m.state.BibleLinkIdx = 0
 		}
 	case ViewOutline:
 		if len(m.snap.Scenes) > 0 {
@@ -774,7 +849,48 @@ func (m *Model) activateCurrentItem(switchToBible bool) {
 			m.state.NoteIdx = h.NoteIdx
 			m.state.View = ViewBible
 		}
-	case ViewBible, ViewStats:
+	case ViewBible:
+		if len(m.snap.Notes) == 0 {
+			return
+		}
+		cur := m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))]
+		links := m.snap.LinkedEntitiesForNote(cur.ID)
+		if len(links) == 0 {
+			return
+		}
+		target := links[clampIndex(m.state.BibleLinkIdx, len(links))]
+		if idx := m.snap.FindNoteIndex(target.NoteID); idx >= 0 {
+			m.state.NoteHistory = append(m.state.NoteHistory, clampIndex(m.state.NoteIdx, len(m.snap.Notes)))
+			m.state.NoteIdx = idx
+			m.state.BibleLinkIdx = 0
+			m.state.StatusBanner = "jumped to " + target.Title
+		}
+	case ViewStats:
+	}
+}
+
+func (m *Model) stepBibleLink(delta int) {
+	if m.snap == nil || len(m.snap.Notes) == 0 {
+		return
+	}
+	cur := m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))]
+	links := m.snap.LinkedEntitiesForNote(cur.ID)
+	if len(links) == 0 {
+		return
+	}
+	m.state.BibleLinkIdx = clampIndex(m.state.BibleLinkIdx+delta, len(links))
+}
+
+func (m *Model) popNoteHistory() {
+	if len(m.state.NoteHistory) == 0 {
+		return
+	}
+	last := m.state.NoteHistory[len(m.state.NoteHistory)-1]
+	m.state.NoteHistory = m.state.NoteHistory[:len(m.state.NoteHistory)-1]
+	m.state.NoteIdx = clampIndex(last, len(m.snap.Notes))
+	m.state.BibleLinkIdx = 0
+	if len(m.snap.Notes) > 0 {
+		m.state.StatusBanner = "back to " + m.snap.Notes[m.state.NoteIdx].Title
 	}
 }
 

@@ -1,0 +1,828 @@
+package studio
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textarea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/darkliquid/novel-mcp/pkg/attribution"
+	"github.com/darkliquid/novel-mcp/pkg/bible"
+	"github.com/darkliquid/novel-mcp/pkg/comments"
+	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel-mcp/pkg/lock"
+	"github.com/darkliquid/novel-mcp/pkg/snapshot"
+	"github.com/darkliquid/novel-mcp/pkg/storage"
+)
+
+// EditKind identifies which distraction-free textarea editor is currently open.
+type EditKind int
+
+const (
+	EditNone EditKind = iota
+	EditParagraph
+	EditInsertBelow
+	EditInsertAbove
+	EditBibleNote
+	EditSceneSheet
+)
+
+// PromptKind identifies which single-line studio prompt bar is currently active.
+type PromptKind int
+
+const (
+	PromptNone PromptKind = iota
+	PromptAddComment
+	PromptNewNote
+	PromptNewScene
+)
+
+const (
+	editorLeaseTTL      = 5 * time.Minute
+	editorLockTimeout   = 2 * time.Second
+	editorMinHeight     = 6
+	editorMaxHeight     = 14
+	editorHeightReserve = 14
+	editorCardChrome    = 6
+	promptInputPad      = 38
+	sheetSplitFields    = 2
+	noteHeaderSep       = "---"
+)
+
+func isManuscriptEditMode(k EditKind) bool {
+	return k == EditParagraph || k == EditInsertBelow || k == EditInsertAbove
+}
+
+func (m *Model) initEditorAndPrompt(w, h, colW int) {
+	ed := textarea.New()
+	ed.Prompt = ""
+	ed.ShowLineNumbers = false
+	m.editor = ed
+	m.configureEditorSize(w, h, colW)
+
+	pi := textinput.New()
+	pi.Prompt = "Input: "
+	pi.SetWidth(max(minSearchWidth, w-promptInputPad))
+	m.promptInput = pi
+}
+
+func (m *Model) configureEditorSize(w, h, colW int) {
+	cw := resolveColumnWidth(w, colW)
+	innerW := max(minProseWidth-editorCardChrome, cw-editorCardChrome)
+	edH := clampRange(h-editorHeightReserve, editorMinHeight, editorMaxHeight)
+	m.editor.SetWidth(innerW)
+	m.editor.SetHeight(edH)
+}
+
+func (m *Model) acquireEditLease(resource string) bool {
+	if m.projectRoot == "" || m.snap == nil || m.snap.Project == nil {
+		return true
+	}
+	mgr := lock.NewManager(m.projectRoot)
+	if _, err := mgr.CheckExternalLocks(); err != nil {
+		m.state.StatusBanner = err.Error()
+		return false
+	}
+	owner := "studio:" + attribution.ResolveAuthor(m.snap.Project, "")
+	ctx, cancel := context.WithTimeout(context.Background(), editorLockTimeout)
+	defer cancel()
+	lease, err := mgr.AcquireLease(ctx, resource, owner, editorLeaseTTL)
+	if err != nil {
+		m.state.StatusBanner = err.Error()
+		return false
+	}
+	m.activeLeaseResource = resource
+	m.activeLeaseToken = lease.Token
+	return true
+}
+
+func (m *Model) releaseEditLease() {
+	if m.projectRoot == "" || m.activeLeaseResource == "" {
+		return
+	}
+	mgr := lock.NewManager(m.projectRoot)
+	ctx, cancel := context.WithTimeout(context.Background(), editorLockTimeout)
+	defer cancel()
+	_ = mgr.ReleaseLease(ctx, m.activeLeaseResource, m.activeLeaseToken)
+	m.activeLeaseResource = ""
+	m.activeLeaseToken = ""
+}
+
+func (m *Model) ensureSessionSnapshot(proj *storage.Project) {
+	if m.sessionSnapTaken || proj == nil {
+		return
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "studio"); err == nil {
+		m.sessionSnapTaken = true
+	}
+}
+
+func (m *Model) beginEditAction(kind EditKind) tea.Cmd {
+	switch m.state.View {
+	case ViewManuscript:
+		return m.beginManuscriptEdit(kind)
+	case ViewBible:
+		return m.beginBibleNoteEdit()
+	case ViewOutline:
+		return m.beginSceneSheetEdit()
+	case ViewStats, ViewSearch:
+		return nil
+	}
+	return nil
+}
+
+func (m *Model) beginManuscriptEdit(kind EditKind) tea.Cmd {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
+		return nil
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if !m.acquireEditLease(sv.ChapterID) {
+		return nil
+	}
+	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+
+	effectiveKind := kind
+	initial := ""
+	title := fmt.Sprintf("New paragraph in Scene %d.%d", sv.ChapterNum, sv.Scene.SceneInChap)
+	if len(sv.Scene.Paragraphs) == 0 && kind == EditParagraph {
+		effectiveKind = EditInsertBelow
+	}
+	if effectiveKind == EditParagraph && len(sv.Scene.Paragraphs) > 0 {
+		pIdx := clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))
+		p := sv.Scene.Paragraphs[pIdx]
+		initial = storage.HTMLParaToMarkdown(p.HTML)
+		if initial == "" {
+			initial = p.PlainText
+		}
+		title = fmt.Sprintf("Editing ¶ %d/%d in Scene %d.%d",
+			pIdx+1, len(sv.Scene.Paragraphs), sv.ChapterNum, sv.Scene.SceneInChap)
+	}
+	m.editor.SetValue(initial)
+	m.editor.MoveToEnd()
+	cmd := m.editor.Focus()
+	m.state.EditMode = effectiveKind
+	m.state.EditorTitle = title
+	m.state.EditorView = m.editor.View()
+	return cmd
+}
+
+func (m *Model) beginBibleNoteEdit() tea.Cmd {
+	if m.snap == nil || len(m.snap.Notes) == 0 {
+		return nil
+	}
+	nIdx := clampIndex(m.state.NoteIdx, len(m.snap.Notes))
+	n := m.snap.Notes[nIdx]
+	if !m.acquireEditLease("note:" + n.ID) {
+		return nil
+	}
+	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+	content := formatBibleNoteForEditor(n)
+	m.editor.SetValue(content)
+	m.editor.MoveToEnd()
+	cmd := m.editor.Focus()
+	m.state.EditMode = EditBibleNote
+	m.state.EditorTitle = fmt.Sprintf("Editing Note: %s (%s)", n.Title, n.ID)
+	m.state.EditorView = m.editor.View()
+	return cmd
+}
+
+func (m *Model) beginSceneSheetEdit() tea.Cmd {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
+		return nil
+	}
+	sIdx := clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if !m.acquireEditLease(sv.ChapterID) {
+		return nil
+	}
+	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+	m.editor.SetValue(formatSceneSheetForEditor(sv))
+	m.editor.MoveToEnd()
+	cmd := m.editor.Focus()
+	m.state.EditMode = EditSceneSheet
+	m.state.EditorTitle = fmt.Sprintf("Editing Scene Sheet: %s", sv.Scene.ID)
+	m.state.EditorView = m.editor.View()
+	return cmd
+}
+
+func formatBibleNoteForEditor(n core.Note) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Title: %s\n", n.Title)
+	fmt.Fprintf(&sb, "Aliases: %s\n", strings.Join(n.Aliases, ", "))
+	sb.WriteString(noteHeaderSep + "\n")
+	if strings.TrimSpace(n.Body) != "" {
+		sb.WriteString(strings.TrimSpace(n.Body))
+	}
+	return sb.String()
+}
+
+func formatSceneSheetForEditor(sv SceneViewData) string {
+	sh := sv.Sheet
+	title := nonEmpty(sh.Title, sv.Scene.Title)
+	return strings.Join([]string{
+		"Title: " + title,
+		"Status: " + nonEmpty(string(sh.Status), string(core.StatusDraft)),
+		"POV: " + sh.POV,
+		"Polarity: " + string(sh.Polarity),
+		"Goal: " + sh.Goal,
+		"Conflict: " + sh.Conflict,
+		"Turn: " + sh.Turn,
+		"Synopsis: " + sh.Synopsis,
+	}, "\n")
+}
+
+func (m *Model) handleEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case key.Matches(msg, m.keys.EditorSave):
+		m.commitActiveEdit()
+		m.editor.Blur()
+		m.releaseEditLease()
+		m.state.EditMode = EditNone
+		m.state.EditorView = ""
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+		return m, nil
+	case key.Matches(msg, m.keys.EditorCancel):
+		m.editor.Blur()
+		m.releaseEditLease()
+		m.state.EditMode = EditNone
+		m.state.EditorView = ""
+		m.state.StatusBanner = "edit canceled"
+		return m, nil
+	case key.Matches(msg, m.keys.EditorBold):
+		m.editor.InsertString("**")
+		m.state.EditorView = m.editor.View()
+		return m, nil
+	case key.Matches(msg, m.keys.EditorItalic):
+		m.editor.InsertString("*")
+		m.state.EditorView = m.editor.View()
+		return m, nil
+	default:
+		var cmd tea.Cmd
+		m.editor, cmd = m.editor.Update(msg)
+		m.state.EditorView = m.editor.View()
+		return m, cmd
+	}
+}
+
+func (m *Model) commitActiveEdit() {
+	switch m.state.EditMode {
+	case EditParagraph, EditInsertBelow, EditInsertAbove:
+		m.saveManuscriptEdit()
+	case EditBibleNote:
+		m.saveBibleNoteEdit()
+	case EditSceneSheet:
+		m.saveSceneSheetEdit()
+	case EditNone:
+	}
+}
+
+func (m *Model) saveManuscriptEdit() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+		return
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		m.state.StatusBanner = "open failed: " + err.Error()
+		return
+	}
+	m.ensureSessionSnapshot(proj)
+
+	parsedParas, err := storage.ParseMarkdownParagraphs(m.editor.Value())
+	if err != nil {
+		m.state.StatusBanner = "parse failed: " + err.Error()
+		return
+	}
+	ch, scenes, scenePos, ok := loadChapterAndScenePos(proj, sv.ChapterID, sv.Scene.SceneInChap)
+	if !ok {
+		m.state.StatusBanner = "scene not found on disk"
+		return
+	}
+	beforePlain := ch.Scenes[scenePos].PlainText
+	updatedParas, nextParaIdx := applyParagraphSplice(
+		ch.Scenes[scenePos].Paragraphs, m.state.ParaIdx, m.state.EditMode, parsedParas,
+	)
+	ch.Scenes[scenePos].Paragraphs = updatedParas
+	ch.Scenes[scenePos].PlainText = joinParagraphsPlain(updatedParas)
+	ch.Scenes[scenePos].HTML = joinParagraphsHTML(updatedParas)
+	ch.Scenes[scenePos].WordCount = storage.CountWords(ch.Scenes[scenePos].PlainText)
+	scenes[scenePos] = ch.Scenes[scenePos]
+
+	if _, err := proj.SaveChapter(ch.ID, scenes); err != nil {
+		m.state.StatusBanner = "save failed: " + err.Error()
+		return
+	}
+	_, _ = proj.RecalcWordCount()
+
+	author := attribution.ResolveAuthor(proj, "")
+	_, _ = attribution.RecordDiff(
+		proj, sv.Scene.ID, beforePlain, ch.Scenes[scenePos].PlainText, author, "studio", attribution.ModeHuman,
+	)
+	m.forceReloadSnapshot()
+	m.state.SceneIdx = clampIndex(sIdx, len(m.snap.Scenes))
+	m.state.OutlineIdx = m.state.SceneIdx
+	m.state.ParaIdx = nextParaIdx
+	m.state.StatusBanner = fmt.Sprintf("saved human edit (Sc %d.%d)", sv.ChapterNum, sv.Scene.SceneInChap)
+}
+
+func loadChapterAndScenePos(proj *storage.Project, chID string, scInChap int) (core.Chapter, []core.Scene, int, bool) {
+	chapters, err := proj.LoadAllChapters()
+	if err != nil {
+		return core.Chapter{}, nil, -1, false
+	}
+	for _, ch := range chapters {
+		if ch.ID != chID {
+			continue
+		}
+		for idx, sc := range ch.Scenes {
+			if sc.SceneInChap == scInChap {
+				return ch, slices.Clone(ch.Scenes), idx, true
+			}
+		}
+	}
+	return core.Chapter{}, nil, -1, false
+}
+
+func applyParagraphSplice(
+	existing []core.Paragraph,
+	curParaIdx int,
+	kind EditKind,
+	replacement []core.Paragraph,
+) ([]core.Paragraph, int) {
+	var out []core.Paragraph
+	var nextFocus int
+	switch kind {
+	case EditParagraph:
+		if len(existing) == 0 {
+			out = slices.Clone(replacement)
+		} else {
+			pIdx := clampIndex(curParaIdx, len(existing))
+			out = append(out, existing[:pIdx]...)
+			out = append(out, replacement...)
+			out = append(out, existing[pIdx+1:]...)
+			nextFocus = pIdx
+		}
+	case EditInsertBelow:
+		if len(existing) == 0 {
+			out = slices.Clone(replacement)
+		} else {
+			pIdx := clampIndex(curParaIdx, len(existing))
+			out = append(out, existing[:pIdx+1]...)
+			out = append(out, replacement...)
+			out = append(out, existing[pIdx+1:]...)
+			nextFocus = pIdx + 1
+		}
+	case EditInsertAbove:
+		pIdx := 0
+		if len(existing) > 0 {
+			pIdx = clampIndex(curParaIdx, len(existing))
+		}
+		out = append(out, existing[:pIdx]...)
+		out = append(out, replacement...)
+		out = append(out, existing[pIdx:]...)
+		nextFocus = pIdx
+	case EditNone, EditBibleNote, EditSceneSheet:
+		out = slices.Clone(existing)
+		nextFocus = curParaIdx
+	}
+	for i := range out {
+		out[i].Index = i
+	}
+	if len(out) == 0 {
+		return out, 0
+	}
+	return out, clampIndex(nextFocus, len(out))
+}
+
+func joinParagraphsPlain(paras []core.Paragraph) string {
+	parts := make([]string, 0, len(paras))
+	for _, p := range paras {
+		if strings.TrimSpace(p.PlainText) != "" {
+			parts = append(parts, p.PlainText)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func joinParagraphsHTML(paras []core.Paragraph) string {
+	var sb strings.Builder
+	for _, p := range paras {
+		sb.WriteString(p.HTML)
+	}
+	return sb.String()
+}
+
+func (m *Model) saveBibleNoteEdit() {
+	if m.snap == nil || len(m.snap.Notes) == 0 || m.projectRoot == "" {
+		return
+	}
+	nIdx := clampIndex(m.state.NoteIdx, len(m.snap.Notes))
+	orig := m.snap.Notes[nIdx]
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		m.state.StatusBanner = "open failed: " + err.Error()
+		return
+	}
+	m.ensureSessionSnapshot(proj)
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		m.state.StatusBanner = "graph load failed: " + err.Error()
+		return
+	}
+	updated := parseBibleNoteFromEditor(orig, m.editor.Value())
+	saved, err := bible.UpsertNote(proj, g, updated)
+	if err != nil {
+		m.state.StatusBanner = "save note failed: " + err.Error()
+		return
+	}
+	author := attribution.ResolveAuthor(proj, "")
+	_, _ = attribution.RecordDiff(proj, saved.ID, orig.Body, saved.Body, author, "studio", attribution.ModeHuman)
+	m.forceReloadSnapshot()
+	if idx := m.snap.FindNoteIndex(saved.ID); idx >= 0 {
+		m.state.NoteIdx = idx
+	}
+	m.state.BibleLinkIdx = 0
+	m.state.StatusBanner = "saved note: " + saved.Title
+}
+
+func parseBibleNoteFromEditor(orig core.Note, raw string) core.Note {
+	out := orig
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	sepIdx := slices.IndexFunc(lines, func(s string) bool {
+		return strings.TrimSpace(s) == noteHeaderSep
+	})
+	if sepIdx < 0 {
+		out.Body = strings.TrimSpace(raw)
+		return out
+	}
+	for _, hdr := range lines[:sepIdx] {
+		k, v, ok := strings.Cut(hdr, ":")
+		if !ok {
+			continue
+		}
+		keyName := strings.ToLower(strings.TrimSpace(k))
+		val := strings.TrimSpace(v)
+		switch keyName {
+		case "title":
+			if val != "" {
+				out.Title = val
+			}
+		case "aliases":
+			out.Aliases = splitCommaTrimmed(val)
+		}
+	}
+	out.Body = strings.TrimSpace(strings.Join(lines[sepIdx+1:], "\n"))
+	return out
+}
+
+func splitCommaTrimmed(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(s, ",") {
+		if t := strings.TrimSpace(part); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (m *Model) saveSceneSheetEdit() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+		return
+	}
+	sIdx := clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		m.state.StatusBanner = "open failed: " + err.Error()
+		return
+	}
+	sheets, _ := proj.LoadSceneSheets(sv.ChapterID)
+	updated := parseSceneSheetFromEditor(sv, m.editor.Value())
+	replaced := false
+	for i := range sheets {
+		if sheets[i].SceneInChap == sv.Scene.SceneInChap {
+			sheets[i] = updated
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		sheets = append(sheets, updated)
+	}
+	if err := proj.SaveSceneSheets(sv.ChapterID, sheets); err != nil {
+		m.state.StatusBanner = "save sheet failed: " + err.Error()
+		return
+	}
+	m.forceReloadSnapshot()
+	m.state.StatusBanner = "saved sheet: " + sv.Scene.ID
+}
+
+func parseSceneSheetFromEditor(sv SceneViewData, raw string) core.SceneSheet {
+	sh := sv.Sheet
+	if sh.ID == "" {
+		sh.ID = sv.Scene.ID
+	}
+	if sh.ChapterID == "" {
+		sh.ChapterID = sv.ChapterID
+	}
+	if sh.SceneInChap == 0 {
+		sh.SceneInChap = sv.Scene.SceneInChap
+	}
+	for line := range strings.SplitSeq(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		parts := strings.SplitN(line, ":", sheetSplitFields)
+		if len(parts) < sheetSplitFields {
+			continue
+		}
+		k := strings.ToLower(strings.TrimSpace(parts[0]))
+		v := strings.TrimSpace(parts[1])
+		switch k {
+		case "title":
+			sh.Title = v
+		case "status":
+			sh.Status = core.SceneStatus(v)
+		case "pov":
+			sh.POV = v
+		case "polarity":
+			sh.Polarity = core.Polarity(v)
+		case "goal":
+			sh.Goal = v
+		case "conflict":
+			sh.Conflict = v
+		case "turn":
+			sh.Turn = v
+		case "synopsis":
+			sh.Synopsis = v
+		}
+	}
+	return sh
+}
+
+func (m *Model) beginPrompt(kind PromptKind) tea.Cmd {
+	m.promptInput.SetValue("")
+	switch kind {
+	case PromptAddComment:
+		if m.snap == nil || len(m.snap.Scenes) == 0 {
+			return nil
+		}
+		m.promptInput.Prompt = "Comment: "
+		m.promptInput.Placeholder = "note on ¶ (prefix todo: or conflict: optional)"
+	case PromptNewNote:
+		m.promptInput.Prompt = "New Note: "
+		m.promptInput.Placeholder = "type:Title (e.g. character:Inspector Vance)"
+	case PromptNewScene:
+		m.promptInput.Prompt = "New Scene: "
+		m.promptInput.Placeholder = "Scene title"
+	case PromptNone:
+		return nil
+	}
+	cmd := m.promptInput.Focus()
+	m.state.PromptMode = kind
+	m.state.PromptView = m.promptInput.View()
+	return cmd
+}
+
+func (m *Model) handlePromptKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyNameEsc:
+		m.promptInput.Blur()
+		m.state.PromptMode = PromptNone
+		m.state.PromptView = ""
+		return m, nil
+	case keyNameEnter:
+		val := strings.TrimSpace(m.promptInput.Value())
+		kind := m.state.PromptMode
+		m.promptInput.Blur()
+		m.state.PromptMode = PromptNone
+		m.state.PromptView = ""
+		if val == "" {
+			return m, nil
+		}
+		switch kind {
+		case PromptAddComment:
+			m.submitComment(val)
+		case PromptNewNote:
+			if editCmd := m.submitNewNote(val); editCmd != nil {
+				m.keepManuscriptCursorVisible()
+				m.broadcastFocus()
+				return m, editCmd
+			}
+		case PromptNewScene:
+			if editCmd := m.submitNewScene(val); editCmd != nil {
+				m.keepManuscriptCursorVisible()
+				m.broadcastFocus()
+				return m, editCmd
+			}
+		case PromptNone:
+		}
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+		return m, nil
+	default:
+		var cmd tea.Cmd
+		m.promptInput, cmd = m.promptInput.Update(msg)
+		m.state.PromptView = m.promptInput.View()
+		return m, cmd
+	}
+}
+
+func (m *Model) submitComment(raw string) {
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+		return
+	}
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		return
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	kind := "comment"
+	body := raw
+	for _, candidate := range []string{"todo:", "conflict:", "note:", "comment:"} {
+		if rest, ok := strings.CutPrefix(strings.ToLower(raw), candidate); ok {
+			_ = rest
+			kind = strings.TrimSuffix(candidate, ":")
+			if kind == "conflict" {
+				kind = kindSyncConflict
+			}
+			body = strings.TrimSpace(raw[len(candidate):])
+			break
+		}
+	}
+	if body == "" {
+		return
+	}
+	cmt := core.Comment{
+		Scope:        core.ScopeScene,
+		TargetID:     sv.Scene.ID,
+		SceneNum:     sv.Scene.GlobalNum,
+		Kind:         kind,
+		Author:       attribution.ResolveAuthor(proj, ""),
+		Body:         body,
+		ParagraphIdx: 0,
+	}
+	if len(sv.Scene.Paragraphs) > 0 {
+		pIdx := clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))
+		cmt.Scope = core.ScopeParagraph
+		cmt.ParagraphIdx = pIdx
+		cmt.Quote = sv.Scene.Paragraphs[pIdx].PlainText
+	}
+	saved, cErr := comments.AddComment(proj, cmt)
+	if cErr != nil {
+		m.state.StatusBanner = "comment failed: " + cErr.Error()
+		return
+	}
+	if !HasLayer(m.state.Layers, LayerComments) {
+		m.state.Layers = ToggleLayer(m.state.Layers, LayerComments)
+	}
+	m.forceReloadSnapshot()
+	m.state.StatusBanner = "added " + saved.Kind + " " + saved.ID
+}
+
+func (m *Model) resolveActiveComment() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+		return
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if len(sv.Comments) == 0 {
+		m.state.StatusBanner = "no open comments in scene"
+		return
+	}
+	target := sv.Comments[0]
+	if len(sv.Scene.Paragraphs) > 0 {
+		pIdx := clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))
+		p := sv.Scene.Paragraphs[pIdx]
+		if paraCmts := commentsForPara(sv.Comments, p.Index, p.PlainText); len(paraCmts) > 0 {
+			target = paraCmts[0]
+		}
+	}
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		return
+	}
+	if _, err := comments.ResolveComment(proj, target.ID, core.CommentResolved); err != nil {
+		m.state.StatusBanner = "resolve failed: " + err.Error()
+		return
+	}
+	m.forceReloadSnapshot()
+	m.state.StatusBanner = "resolved " + target.ID
+}
+
+func (m *Model) submitNewNote(spec string) tea.Cmd {
+	if m.projectRoot == "" {
+		return nil
+	}
+	noteType := core.NoteTypeCharacter
+	title := strings.TrimSpace(spec)
+	if rawType, rawTitle, ok := strings.Cut(spec, ":"); ok {
+		cand := core.NoteType(strings.ToLower(strings.TrimSpace(rawType)))
+		if core.ValidNoteType(cand) && strings.TrimSpace(rawTitle) != "" {
+			noteType = cand
+			title = strings.TrimSpace(rawTitle)
+		}
+	}
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		return nil
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	created, err := bible.UpsertNote(proj, g, core.Note{
+		Type:  noteType,
+		Title: title,
+		Body:  "",
+	})
+	if err != nil {
+		m.state.StatusBanner = "create note failed: " + err.Error()
+		return nil
+	}
+	m.forceReloadSnapshot()
+	m.state.View = ViewBible
+	if idx := m.snap.FindNoteIndex(created.ID); idx >= 0 {
+		m.state.NoteIdx = idx
+	}
+	m.state.BibleLinkIdx = 0
+	m.state.StatusBanner = "created note: " + created.Title
+	return m.beginBibleNoteEdit()
+}
+
+func (m *Model) submitNewScene(title string) tea.Cmd {
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+		return nil
+	}
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		return nil
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	chapters, err := proj.LoadAllChapters()
+	if err != nil {
+		return nil
+	}
+	var targetCh *core.Chapter
+	for i := range chapters {
+		if chapters[i].ID == sv.ChapterID {
+			targetCh = &chapters[i]
+			break
+		}
+	}
+	if targetCh == nil {
+		return nil
+	}
+	newNum := len(targetCh.Scenes) + 1
+	newID := fmt.Sprintf("%s#s%d", targetCh.ID, newNum)
+	targetCh.Scenes = append(targetCh.Scenes, core.Scene{
+		ID:          newID,
+		ChapterID:   targetCh.ID,
+		ChapterNum:  targetCh.Number,
+		SceneInChap: newNum,
+		GlobalNum:   len(m.snap.Scenes) + 1,
+		Title:       strings.TrimSpace(title),
+	})
+	if _, err := proj.SaveChapter(targetCh.ID, targetCh.Scenes); err != nil {
+		m.state.StatusBanner = "new scene failed: " + err.Error()
+		return nil
+	}
+	m.forceReloadSnapshot()
+	if idx := m.snap.FindSceneIndex(newID); idx >= 0 {
+		m.state.SceneIdx = idx
+		m.state.OutlineIdx = idx
+		m.state.ParaIdx = 0
+	}
+	m.state.View = ViewManuscript
+	m.state.StatusBanner = "created scene " + newID
+	return m.beginManuscriptEdit(EditInsertBelow)
+}
+
+func (m *Model) forceReloadSnapshot() {
+	if m.projectRoot == "" {
+		return
+	}
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		return
+	}
+	fresh, err := BuildDataSnapshot(proj, HasLayer(m.state.Layers, LayerLint))
+	if err != nil {
+		return
+	}
+	m.snap = fresh
+	m.state.SceneIdx = clampIndex(m.state.SceneIdx, len(fresh.Scenes))
+	m.state.OutlineIdx = clampIndex(m.state.OutlineIdx, len(fresh.Scenes))
+	m.state.NoteIdx = clampIndex(m.state.NoteIdx, len(fresh.Notes))
+}

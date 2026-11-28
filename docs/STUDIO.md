@@ -57,7 +57,7 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | `Ctrl+J` / `Alt+↓`, `Ctrl+K` / `Alt+↑` | Scroll viewport 1 **line** down / up |
 | `j` / `↓`, `k` / `↑` | Move **paragraph** / item cursor down / up |
 | `PgDn` / `Ctrl+D` / `Space`, `PgUp` / `Ctrl+U` / `b` | Jump 1 **page** down / up |
-| `n` / `]` / `→`, `p` / `[` / `←` | Next / previous **scene** |
+| `n` / `]` / `→`, `p` / `[` / `←` | Next / previous **scene** (in Bible view: select next/previous linked entity) |
 | `N` / `}`, `P` / `{` | Next / previous **chapter** |
 | `)` / `>`, `(` / `<` | Next / previous **act** (`Act I` / `II` / `III`) |
 | `Home` / `0`, `End` / `$` | First / last paragraph of current scene |
@@ -66,12 +66,38 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | `w`, `+` / `=`, `-` | Cycle **column width** (`80 → 120 → full`) or widen/narrow by 10 cols |
 | `e`, `a`, `c`, `l` | Toggle Entities, Attribution, Comments/Conflicts, or Lint layer |
 | `f` | Toggle **Follow** mode (ON by default) |
-| `Enter` or `i` | Inspect active paragraph's entity in Story Bible (or open Outline/Search hit) |
+| `Enter` or `i` | Inspect active paragraph's entity in Story Bible (or follow selected graph link / hit) |
+| `Backspace` or `B` | Jump back to the previous entity in Story Bible link history |
+| `E` or `Ctrl+E` | **Edit** active paragraph, Bible note, or Outline Scene Sheet in NEO-style editor |
+| `o`, `O` | Insert a new paragraph **below** (`o`) or **above** (`O`) active paragraph |
+| `S` | Create a new **scene** (Manuscript/Outline) or **Story Bible note** (`type:Title`) |
+| `C`, `R` | Add anchored **comment/todo** (`C`) or **resolve** open comment/conflict (`R`) |
+| `Ctrl+S` / `Alt+Enter`, `Esc` | Save human-attributed edit (`Ctrl+S`) or cancel (`Esc`) inside the editor |
+| `Ctrl+B` / `Alt+B`, `Alt+I` / `Ctrl+T` | Insert `**bold**` or `*italic*` Markdown formatting markers inside the editor |
 | `1`–`5` / `F1`–`F5` / `Tab` | Switch pane view (`Manuscript`, `Bible`, `Outline`, `Stats`, `Search`) |
 | `/` | Enter Search query (`Enter` apply, `Esc` cancel) |
 | `?` | Toggle expanded keybinding help |
 | `r` | Force reload from disk |
 | `q` / `Ctrl+C` | Quit |
+
+### Custom Keybindings & Column Defaults (`.novel.json` / `config.json`)
+
+Every action keybinding can be overridden per-project (`.novel.json`) or globally (`~/.config/novel/config.json`) under `"studio"`:
+
+```json
+{
+  "studio": {
+    "columnWidth": "120",
+    "keybindings": {
+      "edit": ["f9"],
+      "insert_below": ["ctrl+o"],
+      "add_comment": ["M"]
+    }
+  }
+}
+```
+
+Unset actions keep their default bindings shown above. Human edits made in `novel studio` automatically acquire a cooperative lock lease, create a session snapshot before the first save, and record 2D `Author × human` attribution (`human` for new sentences, `human_edited_ai` when revising AI prose).
 
 ---
 

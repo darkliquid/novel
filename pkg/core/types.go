@@ -168,6 +168,12 @@ type AuthorConfig struct {
 	Role  string `json:"role,omitempty"`
 }
 
+// StudioConfig stores terminal UI defaults and customizable action-to-key bindings.
+type StudioConfig struct {
+	ColumnWidth string              `json:"columnWidth,omitempty"`
+	Keybindings map[string][]string `json:"keybindings,omitempty"`
+}
+
 // LocalConfig represents layered configuration loaded with precedence:
 // <project>/.novel.json -> <series>/.novel.json -> ~/.config/novel/config.json -> /etc/novel/config.json.
 type LocalConfig struct {
@@ -179,6 +185,7 @@ type LocalConfig struct {
 	ProseFormat ProseFormat  `json:"proseFormat,omitempty"`
 	Sync        SyncConfig   `json:"sync,omitzero"`
 	Embed       EmbedConfig  `json:"embed,omitzero"`
+	Studio      StudioConfig `json:"studio,omitzero"`
 }
 
 // EffectiveAuthor returns Author if set, falling back to AuthorInfo.Name.

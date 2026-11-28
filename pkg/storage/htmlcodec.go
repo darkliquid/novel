@@ -257,6 +257,35 @@ func convertInlineMarkdownLinksToHTML(s string) string {
 	return s
 }
 
+// HTMLParaToMarkdown converts a single NEO HTML paragraph into editable Markdown.
+func HTMLParaToMarkdown(pHTML string) string {
+	return htmlParaToMarkdown(pHTML)
+}
+
+// ParseMarkdownParagraphs converts edited Markdown into normalized NEO HTML/plain paragraphs.
+func ParseMarkdownParagraphs(md string) ([]core.Paragraph, error) {
+	trimmed := strings.TrimSpace(md)
+	if trimmed == "" {
+		return nil, nil
+	}
+	rawHTML, err := MarkdownToNEOHTML(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	scenes, err := ParseNEOHTML("edit", 1, rawHTML)
+	if err != nil {
+		return nil, err
+	}
+	var out []core.Paragraph
+	for _, sc := range scenes {
+		for _, p := range sc.Paragraphs {
+			p.Index = len(out)
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func htmlParaToMarkdown(pHTML string) string {
 	wrapped := "<div>" + pHTML + "</div>"
 	root, err := xhtml.Parse(strings.NewReader(wrapped))

@@ -315,6 +315,31 @@ func MergeLocalConfig(high, low core.LocalConfig) core.LocalConfig {
 	}
 	out.Sync = MergeSyncConfig(high.Sync, low.Sync)
 	out.Embed = MergeEmbedConfig(high.Embed, low.Embed)
+	out.Studio = MergeStudioConfig(high.Studio, low.Studio)
+	return out
+}
+
+// MergeStudioConfig overlays high-precedence StudioConfig fields and keybindings onto base defaults.
+func MergeStudioConfig(high, base core.StudioConfig) core.StudioConfig {
+	out := base
+	if v := strings.TrimSpace(high.ColumnWidth); v != "" {
+		out.ColumnWidth = v
+	}
+	if len(base.Keybindings) > 0 || len(high.Keybindings) > 0 {
+		merged := make(map[string][]string, len(base.Keybindings)+len(high.Keybindings))
+		for k, keys := range base.Keybindings {
+			merged[k] = slices.Clone(keys)
+		}
+		for k, keys := range high.Keybindings {
+			name := strings.TrimSpace(k)
+			if name != "" && len(keys) > 0 {
+				merged[name] = slices.Clone(keys)
+			}
+		}
+		if len(merged) > 0 {
+			out.Keybindings = merged
+		}
+	}
 	return out
 }
 
