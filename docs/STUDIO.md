@@ -39,14 +39,17 @@ novel studio manuscript --once --layers entities,attribution,comments --column-w
 
 ## Clean Prose & Display Layers
 
-In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`PlainText`) with **zero raw HTML or Markdown link syntax**. Four independent **Display Layers** can be toggled on top of clean prose:
+In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`PlainText`) with **zero raw HTML or Markdown link syntax**. Independent **Display Layers** can be toggled on top of clean prose (and on wide terminals, paragraph annotations for `attribution`, `comments`, and `tags` align cleanly in the right-hand outer margin alongside their paragraphs instead of interrupting reading flow underneath):
 
 | Key | Layer Flag | Backing Engine | What It Shows |
 | :---: | :--- | :--- | :--- |
 | **`e`** | `entities` *(default ON)* | [`Gazetteer`](../pkg/linker/linker.go) + `EntityRefs` | Highlights Story Bible entity mentions by archetype color and previews cards in the active paragraph. |
-| **`a`** | `attribution` | [`AnalyzePlain`](../pkg/attribution/analyze.go) | Shows per-scene percentages and 2D `(Author × Mode)` sentence badges (`[H:author]`, `[H+AI:author]`, `[AI:author]`). |
-| **`c`** | `comments` *(default ON)* | [`comments`](../pkg/comments/comments.go) | Displays anchored todos, continuity notes, and `⚠ SYNC_CONFLICT` warnings inline beneath their paragraph. |
+| **`a`** | `attribution` | [`AnalyzePlain`](../pkg/attribution/analyze.go) | Shows per-scene percentages and 2D `(Author × Mode)` sentence badges (`[H:author]`, `[H+AI:author]`, `[AI:author]`) in the right margin (or inline when narrow). |
+| **`c`** | `comments` *(default ON)* | [`comments`](../pkg/comments/comments.go) | Displays anchored todos, continuity notes, and `⚠ SYNC_CONFLICT` warnings alongside their paragraph in the right margin (or inline when narrow). |
+| **`t`** | `tags` *(default ON)* | [`comments`](../pkg/comments/review.go) | Toggles paragraph review tags (`SLOW`, `CONFUSING`, `CLUNKY`) in the right margin (or inline when narrow). |
 | **`l`** | `lint` *(default OFF)* | [`AnalyzeNative`](../pkg/lint/native.go) | On-demand fiction diagnostics (filter words/1k, `-ly` adverbs/1k, crutch words, AI-tell pattern hits). |
+| **`v`** | `quick review` | [`comments`](../pkg/comments/review.go) | Enters Quick Review mode to tag paragraphs `SLOW`, `CONFUSING`, or `CLUNKY` with single-key shortcuts. |
+| **`z`** | `zen` | Manuscript View | **Zen Mode** — strips all bars, progress strips, cards, drawers, and overlay layers to show only centered manuscript prose (when paired with Quick Review `v`, the review tag layer remains visible). |
 
 ---
 
@@ -62,9 +65,13 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | `)` / `>`, `(` / `<` | Next / previous **act** (`Act I` / `II` / `III`) |
 | `Home` / `0`, `End` / `$` | First / last paragraph of current scene |
 | `g`, `G` | Jump directly to **start** (`Ch 1.1 ¶1`) / **end** of **novel** |
-| `J` or `:` | Open **Quick-Jump** bar (`start`, `end`, `ch2`, `2.1`, `#5`, `act2`, `p8`) |
+| `J` or `:` | Open **Quick-Jump** bar (`start`, `end`, `ch2`, `2.1`, `#5`, `act2`, `p8`, `tag`, `slow`, `confusing`, `clunky`, `zen`) |
+| `v` | Toggle **Quick Review** mode in Manuscript reader view |
+| `z` | Toggle **Zen Mode** (prose only, no chrome or layers) |
+| `s`, `u`, `y`, `X` *(in Quick Review)* | Toggle paragraph tag: **`SLOW`** (`s`), **`CONFUSING`** (`u`), **`CLUNKY`** (`y`), or clear tags (`X`/`Bksp`) |
+| `.` / `'`, `,` / `;` | Jump to **next / previous** review-tagged paragraph across the manuscript |
 | `w`, `+` / `=`, `-` | Cycle **column width** (`80 → 120 → full`) or widen/narrow by 10 cols |
-| `e`, `a`, `c`, `l` | Toggle Entities, Attribution, Comments/Conflicts, or Lint layer |
+| `e`, `a`, `c`, `t`, `l` | Toggle Entities, Attribution, Comments/Conflicts, Review Tags, or Lint layer |
 | `f` | Toggle **Follow** mode (ON by default) |
 | `Enter` or `i` | Inspect active paragraph's entity in Story Bible (or follow selected graph link / hit) |
 | `x` | Expand or collapse the **Relationships** graph links panel in Story Bible view |

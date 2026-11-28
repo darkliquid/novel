@@ -45,8 +45,17 @@ type studioKeyMap struct {
 	ToggleEntity   key.Binding
 	ToggleAttr     key.Binding
 	ToggleComment  key.Binding
+	ToggleTags     key.Binding
 	ToggleLint     key.Binding
 	ToggleFollow   key.Binding
+	ToggleReview   key.Binding
+	ToggleZen      key.Binding
+	TagSlow        key.Binding
+	TagConfusing   key.Binding
+	TagClunky      key.Binding
+	ClearTag       key.Binding
+	NextTag        key.Binding
+	PrevTag        key.Binding
 	Inspect        key.Binding
 	NextLink       key.Binding
 	PrevLink       key.Binding
@@ -138,11 +147,20 @@ func keyMapSpecs(k *studioKeyMap) []keyBindingSpec {
 		{"view_outline", &k.View3, []string{"3", "f3"}, "", ""},
 		{"view_stats", &k.View4, []string{"4", "f4"}, "", ""},
 		{"view_search", &k.View5, []string{"5", "f5"}, "", ""},
-		{"toggle_entities", &k.ToggleEntity, []string{"e"}, "e/a/c/l", "layers"},
+		{"toggle_entities", &k.ToggleEntity, []string{"e"}, "e/a/c/t/l", "layers"},
 		{"toggle_attribution", &k.ToggleAttr, []string{"a"}, "", ""},
 		{"toggle_comments", &k.ToggleComment, []string{"c"}, "", ""},
+		{"toggle_tags", &k.ToggleTags, []string{"t"}, "", ""},
 		{"toggle_lint", &k.ToggleLint, []string{"l"}, "", ""},
 		{"toggle_follow", &k.ToggleFollow, []string{"f"}, "f", "follow"},
+		{"toggle_review", &k.ToggleReview, []string{"v"}, "v", "review"},
+		{"toggle_zen", &k.ToggleZen, []string{"z"}, "z", "zen"},
+		{"tag_slow", &k.TagSlow, []string{"s"}, "s", "SLOW"},
+		{"tag_confusing", &k.TagConfusing, []string{"u"}, "u", "CONFUSING"},
+		{"tag_clunky", &k.TagClunky, []string{"y"}, "y", "CLUNKY"},
+		{"clear_tag", &k.ClearTag, []string{"X"}, "X", "clear tag"},
+		{"next_tag", &k.NextTag, []string{".", "'"}, ",/.", "tag nav"},
+		{"prev_tag", &k.PrevTag, []string{",", ";"}, ",", "prev tag"},
 		{"inspect", &k.Inspect, []string{keyNameEnter, "i"}, "↵/i", "inspect"},
 		{"next_link", &k.NextLink, []string{"]", "n", "right"}, "]/n", "next link"},
 		{"prev_link", &k.PrevLink, []string{"[", "p", "left"}, "[/p", "prev link"},
@@ -180,8 +198,8 @@ func cleanKeys(in []string) []string {
 func (k studioKeyMap) ShortHelp() []key.Binding {
 	return []key.Binding{
 		k.Down, k.NextScene, k.NextChapter, k.Jump, k.CycleWidth,
-		k.Edit, k.InsertBelow, k.AddComment, k.ResolveComment,
-		k.ToggleEntity, k.Inspect, k.Search, k.Help, k.Quit,
+		k.Edit, k.InsertBelow, k.ToggleReview, k.ToggleZen, k.NextTag,
+		k.AddComment, k.ResolveComment, k.ToggleEntity, k.Inspect, k.Search, k.Help, k.Quit,
 	}
 }
 
@@ -191,6 +209,7 @@ func (k studioKeyMap) FullHelp() [][]key.Binding {
 		{k.LineDown, k.Down, k.PageDown, k.PageUp, k.SceneStart, k.NovelStart},
 		{k.NextScene, k.PrevScene, k.NextChapter, k.PrevChapter, k.NextAct, k.Jump},
 		{k.Edit, k.InsertBelow, k.NewItem, k.AddComment, k.ResolveComment, k.BackNote},
+		{k.ToggleReview, k.ToggleZen, k.TagSlow, k.TagConfusing, k.TagClunky, k.ClearTag, k.NextTag, k.PrevTag},
 		{k.CycleWidth, k.ToggleEntity, k.ToggleFollow, k.Inspect, k.Search, k.Reload, k.Quit},
 	}
 }

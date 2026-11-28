@@ -77,6 +77,7 @@ type DataSnapshot struct {
 	Outline           *outline.Outline
 	Stats             *stats.ProjectStatsReport
 	Attribution       *attribution.ProjectReport
+	ReviewTags        map[string]int
 	TotalWords        int
 	ChapterCount      int
 	OpenSyncConflicts int
@@ -114,14 +115,20 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 		Notes:         bible.ListNotes(g, ""),
 		NoteBacklinks: make(map[string][]string),
 		NoteEdges:     indexNoteEdges(g),
+		ReviewTags:    make(map[string]int),
 		Outline:       outPtr,
 		ModSignature:  chaptersSignature(chapters, allComments, g),
 		DiskStamp:     ComputeDiskStamp(proj.Root),
 	}
 
 	for _, c := range allComments {
-		if c.Status == core.CommentOpen && c.Kind == kindSyncConflict {
-			snap.OpenSyncConflicts++
+		if c.Status == core.CommentOpen {
+			if c.Kind == kindSyncConflict {
+				snap.OpenSyncConflicts++
+			}
+			if tag, ok := comments.CommentReviewTag(c); ok {
+				snap.ReviewTags[string(tag)]++
+			}
 		}
 	}
 
@@ -906,7 +913,62 @@ func noteMatchesFilter(n core.Note, q string) bool {
 	return false
 }
 
-// SearchLocal matches manuscript paragraphs and Story Bible notes against query.
+// ParagraphReviewTags returns deduplicated, canonically ordered open quick-review tags for paraIdx in sv.
+func ParagraphReviewTags(sv SceneViewData, paraIdx int) []core.ReviewTag {
+	return comments.ParagraphReviewTags(sv.Comments, sv.Scene, paraIdx)
+}
+
+type taggedParaRef struct {
+	sceneIdx int
+	paraIdx  int
+	tag      core.ReviewTag
+}
+
+func (s *DataSnapshot) collectTaggedParagraphs(filterTag core.ReviewTag) []taggedParaRef {
+	var refs []taggedParaRef
+	for sIdx, sv := range s.Scenes {
+		for _, p := range sv.Scene.Paragraphs {
+			for _, tag := range ParagraphReviewTags(sv, p.Index) {
+				if filterTag == "" || tag == filterTag {
+					refs = append(refs, taggedParaRef{sceneIdx: sIdx, paraIdx: p.Index, tag: tag})
+					break
+				}
+			}
+		}
+	}
+	return refs
+}
+
+// NextTaggedParagraph finds the next (dir >= 0) or previous (dir < 0) paragraph bearing an open review tag.
+func (s *DataSnapshot) NextTaggedParagraph(
+	curSceneIdx, curParaIdx, dir int,
+	filterTag core.ReviewTag,
+) (int, int, core.ReviewTag, bool) {
+	if s == nil || len(s.Scenes) == 0 {
+		return 0, 0, "", false
+	}
+	refs := s.collectTaggedParagraphs(filterTag)
+	if len(refs) == 0 {
+		return 0, 0, "", false
+	}
+	if dir >= 0 {
+		for _, r := range refs {
+			if r.sceneIdx > curSceneIdx || (r.sceneIdx == curSceneIdx && r.paraIdx > curParaIdx) {
+				return r.sceneIdx, r.paraIdx, r.tag, true
+			}
+		}
+		return refs[0].sceneIdx, refs[0].paraIdx, refs[0].tag, true
+	}
+	for _, r := range slices.Backward(refs) {
+		if r.sceneIdx < curSceneIdx || (r.sceneIdx == curSceneIdx && r.paraIdx < curParaIdx) {
+			return r.sceneIdx, r.paraIdx, r.tag, true
+		}
+	}
+	last := refs[len(refs)-1]
+	return last.sceneIdx, last.paraIdx, last.tag, true
+}
+
+// SearchLocal matches manuscript paragraphs (including review tags) and Story Bible notes against query.
 func (s *DataSnapshot) SearchLocal(query string) []SearchItem {
 	if s == nil {
 		return nil
@@ -915,10 +977,19 @@ func (s *DataSnapshot) SearchLocal(query string) []SearchItem {
 	var hits []SearchItem
 	for sIdx, sv := range s.Scenes {
 		for _, p := range sv.Scene.Paragraphs {
-			if q == "" || strings.Contains(strings.ToLower(p.PlainText), q) {
+			tags := ParagraphReviewTags(sv, p.Index)
+			tagLabel := joinReviewTags(tags)
+			hay := strings.ToLower(p.PlainText + " " + tagLabel)
+			if tagLabel != "" {
+				hay += " review"
+			}
+			if q == "" || strings.Contains(hay, q) {
 				title := fmt.Sprintf(
 					"Ch %d.%d (%s) ¶%d", sv.ChapterNum, sv.Scene.SceneInChap, sv.Scene.ID, p.Index,
 				)
+				if tagLabel != "" {
+					title = "[" + tagLabel + "] " + title
+				}
 				hits = append(hits, SearchItem{
 					Kind:     "scene",
 					ID:       sv.Scene.ID,
@@ -946,6 +1017,17 @@ func (s *DataSnapshot) SearchLocal(query string) []SearchItem {
 		}
 	}
 	return hits
+}
+
+func joinReviewTags(tags []core.ReviewTag) string {
+	if len(tags) == 0 {
+		return ""
+	}
+	parts := make([]string, len(tags))
+	for i, t := range tags {
+		parts[i] = string(t)
+	}
+	return strings.Join(parts, " ")
 }
 
 func truncateRunes(s string, maxLen int) string {

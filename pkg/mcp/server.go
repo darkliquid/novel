@@ -123,8 +123,10 @@ func buildServerInstructions(proj *storage.Project, policy core.WritePolicy, aut
 		"5. Pass expectedHash from read_chapter to write_scene/replace_passage, and use "+
 			"acquire_lock/release_lock for multi-step chapter edits.",
 		"6. Terminal companion (novel studio): call studio_status (or inspect project_overview.studioFocus) to see "+
-			"what scene, paragraph, or Bible note the user is viewing, and call studio_focus to highlight a "+
+			"what scene, paragraph, review tags, or Bible note the user is viewing, and call studio_focus to highlight a "+
 			"scene, note, or display layer (entities|attribution|comments|lint) in their open TUI pane.",
+		"7. Quick Review tags: call get_review_tags to find paragraphs flagged SLOW (skimming), CONFUSING "+
+			"(action/layout), or CLUNKY (voice/phrasing), and set_review_tag to assign or clear tags during agent review.",
 	)
 	return strings.Join(parts, "\n")
 }
@@ -210,6 +212,7 @@ type (
 		EdgesCount        int                `json:"edgesCount"`
 		OpenComments      int                `json:"openComments"`
 		OpenSyncConflicts int                `json:"openSyncConflicts,omitempty"`
+		OpenReviewTags    map[string]int     `json:"openReviewTags,omitempty"`
 		WorkflowHints     []string           `json:"workflowHints,omitempty"`
 		StudioFocus       *studio.FocusState `json:"studioFocus,omitempty"`
 	}
@@ -300,6 +303,7 @@ type (
 		ChapterTitle    string             `json:"chapterTitle,omitempty"`
 		SceneTitle      string             `json:"sceneTitle,omitempty"`
 		ParagraphText   string             `json:"paragraphText,omitempty"`
+		ParagraphTags   []core.ReviewTag   `json:"paragraphTags,omitempty"`
 		NoteTitle       string             `json:"noteTitle,omitempty"`
 		HoveredNoteName string             `json:"hoveredNoteName,omitempty"`
 	}
@@ -357,6 +361,35 @@ type (
 	}
 	applyCommentIn struct {
 		CommentID string `json:"commentId"`
+	}
+	setReviewTagIn struct {
+		Scene        string `json:"scene"            jsonschema:"Scene ref (num, ch.scene, ID)"`
+		ParagraphIdx int    `json:"paragraphIndex"   jsonschema:"0-based paragraph index inside the scene"`
+		Tag          string `json:"tag,omitempty"    jsonschema:"SLOW | CONFUSING | CLUNKY"`
+		Note         string `json:"note,omitempty"   jsonschema:"Optional quick note for this review tag"`
+		Clear        bool   `json:"clear,omitempty"  jsonschema:"Set true to clear matching tag(s)"`
+		Author       string `json:"author,omitempty"`
+	}
+	setReviewTagOut struct {
+		ChapterID     string           `json:"chapterId"`
+		SceneID       string           `json:"sceneId"`
+		SceneNum      int              `json:"sceneNum"`
+		ParagraphIdx  int              `json:"paragraphIndex"`
+		Tags          []core.ReviewTag `json:"tags,omitempty"`
+		Cleared       int              `json:"cleared,omitempty"`
+		ParagraphText string           `json:"paragraphText"`
+		Comment       *core.Comment    `json:"comment,omitempty"`
+	}
+	getReviewTagsIn struct {
+		Scene           string `json:"scene,omitempty"           jsonschema:"Optional scene ref (number, chapter.scene, ID, or title)"`
+		Chapter         string `json:"chapter,omitempty"         jsonschema:"Optional chapter number, ID, or title"`
+		Tag             string `json:"tag,omitempty"             jsonschema:"Optional filter: SLOW | CONFUSING | CLUNKY"`
+		IncludeResolved bool   `json:"includeResolved,omitempty" jsonschema:"Include cleared/resolved historical tags"`
+	}
+	getReviewTagsOut struct {
+		Total  int                      `json:"total"`
+		Counts map[string]int           `json:"counts"`
+		Items  []comments.ReviewTagItem `json:"items"`
 	}
 	writeSceneIn struct {
 		Scene        string `json:"scene"                  jsonschema:"Scene ref (number, chapter.scene, ID, or title)"`
@@ -537,6 +570,10 @@ func (s *Server) registerReadTools() {
 		Description: "List editorial todos, margin comments, and questions filtered by scope/target/status/kind.",
 	}, s.handleListComments)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "get_review_tags",
+		Description: "List quick-review paragraph tags (SLOW, CONFUSING, CLUNKY) across scenes or chapters so agents can react to reviewed prose.",
+	}, s.handleGetReviewTags)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "visualize_graph",
 		Description: "Generate filterable Graphviz DOT or Mermaid diagrams of the Story Bible graph.",
 	}, s.handleVisualizeGraph)
@@ -587,6 +624,10 @@ func (s *Server) registerAnnotationTools() {
 		Name:        "apply_comment_suggestion",
 		Description: "Apply a comment's suggestedReplacement to the chapter (creating a pre-edit version) and resolve it.",
 	}, s.handleApplyCommentSuggestion)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "set_review_tag",
+		Description: "Assign or clear a quick-review paragraph tag (SLOW, CONFUSING, CLUNKY) on a manuscript paragraph.",
+	}, s.handleSetReviewTag)
 }
 
 func (s *Server) registerProseTools() {
@@ -664,11 +705,15 @@ func (s *Server) handleProjectOverview(
 	cmts, _ := comments.LoadComments(proj)
 	openCmts := 0
 	openSyncConflicts := 0
+	openReviewTags := make(map[string]int)
 	for _, c := range cmts {
 		if c.Status == core.CommentOpen {
 			openCmts++
 			if c.Kind == "sync_conflict" {
 				openSyncConflicts++
+			}
+			if tag, ok := comments.CommentReviewTag(c); ok {
+				openReviewTags[string(tag)]++
 			}
 		}
 	}
@@ -723,6 +768,7 @@ func (s *Server) handleProjectOverview(
 		EdgesCount:        edgesN,
 		OpenComments:      openCmts,
 		OpenSyncConflicts: openSyncConflicts,
+		OpenReviewTags:    nonEmptyTagMap(openReviewTags),
 		WorkflowHints:     hints,
 		StudioFocus:       s.studioFocusForOverview(proj),
 	}, nil
@@ -1342,6 +1388,130 @@ func (s *Server) handleAddComment(
 		})
 	})
 	return nil, created, err
+}
+
+func nonEmptyTagMap(in map[string]int) map[string]int {
+	if len(in) == 0 {
+		return nil
+	}
+	return in
+}
+
+func (s *Server) handleGetReviewTags(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in getReviewTagsIn,
+) (*mcp.CallToolResult, getReviewTagsOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, getReviewTagsOut{}, err
+	}
+	var filterTag core.ReviewTag
+	if strings.TrimSpace(in.Tag) != "" {
+		filterTag, err = comments.ParseReviewTag(in.Tag)
+		if err != nil {
+			return nil, getReviewTagsOut{}, err
+		}
+	}
+	items, counts, err := comments.ListReviewTags(proj, in.Chapter, in.Scene, filterTag, in.IncludeResolved)
+	if err != nil {
+		return nil, getReviewTagsOut{}, err
+	}
+	return nil, getReviewTagsOut{
+		Total:  len(items),
+		Counts: counts,
+		Items:  items,
+	}, nil
+}
+
+func (s *Server) handleSetReviewTag(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in setReviewTagIn,
+) (*mcp.CallToolResult, setReviewTagOut, error) {
+	if err := s.authorize(TierAnnotate); err != nil {
+		return nil, setReviewTagOut{}, err
+	}
+	var out setReviewTagOut
+	err := s.withMutationLock(ctx, "comments", s.actor, func(proj *storage.Project) error {
+		ch, sc, rErr := proj.ResolveScene(in.Scene)
+		if rErr != nil {
+			return rErr
+		}
+		if in.ParagraphIdx < 0 || in.ParagraphIdx >= len(sc.Paragraphs) {
+			return fmt.Errorf(
+				"paragraphIndex %d out of range [0, %d) for scene %s",
+				in.ParagraphIdx, len(sc.Paragraphs), sc.ID,
+			)
+		}
+		out = setReviewTagOut{
+			ChapterID:     ch.ID,
+			SceneID:       sc.ID,
+			SceneNum:      sc.GlobalNum,
+			ParagraphIdx:  in.ParagraphIdx,
+			ParagraphText: sc.Paragraphs[in.ParagraphIdx].PlainText,
+		}
+		summary, aErr := s.applyReviewTagChange(proj, sc, in, &out)
+		if aErr != nil {
+			return aErr
+		}
+		if all, lErr := comments.LoadComments(proj); lErr == nil {
+			out.Tags = comments.ParagraphReviewTags(all, sc, in.ParagraphIdx)
+		}
+		s.recordStudioSceneFocus(
+			proj,
+			ch.ID,
+			sc.ID,
+			sc.GlobalNum,
+			in.ParagraphIdx,
+			"mcp:set_review_tag",
+			studio.LayerTags,
+		)
+		return AppendJournal(proj, core.JournalEntry{
+			Actor:   s.actor,
+			Policy:  string(s.policy),
+			Action:  "set_review_tag",
+			Target:  fmt.Sprintf("%s#p%d", sc.ID, in.ParagraphIdx),
+			Summary: summary,
+		})
+	})
+	return nil, out, err
+}
+
+func (s *Server) applyReviewTagChange(
+	proj *storage.Project,
+	sc core.Scene,
+	in setReviewTagIn,
+	out *setReviewTagOut,
+) (string, error) {
+	if in.Clear {
+		var filterTag core.ReviewTag
+		if strings.TrimSpace(in.Tag) != "" {
+			parsed, err := comments.ParseReviewTag(in.Tag)
+			if err != nil {
+				return "", err
+			}
+			filterTag = parsed
+		}
+		cleared, err := comments.ClearParagraphReviewTags(proj, sc.ID, in.ParagraphIdx, filterTag)
+		if err != nil {
+			return "", err
+		}
+		out.Cleared = cleared
+		return fmt.Sprintf("Cleared %d review tag(s) on %s ¶%d", cleared, sc.ID, in.ParagraphIdx), nil
+	}
+	tag, err := comments.ParseReviewTag(in.Tag)
+	if err != nil {
+		return "", err
+	}
+	c, err := comments.SetReviewTag(
+		proj, sc.ID, in.ParagraphIdx, tag, firstNonEmpty(in.Author, s.author), in.Note,
+	)
+	if err != nil {
+		return "", err
+	}
+	out.Comment = &c
+	return fmt.Sprintf("Tagged %s ¶%d as %s", sc.ID, in.ParagraphIdx, tag), nil
 }
 
 func (s *Server) handleResolveComment(

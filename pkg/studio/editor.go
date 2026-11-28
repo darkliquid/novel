@@ -653,6 +653,64 @@ func (m *Model) resolveActiveComment() {
 	m.state.StatusBanner = "resolved " + target.ID
 }
 
+func (m *Model) toggleParagraphReviewTag(tag core.ReviewTag) {
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+		return
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if len(sv.Scene.Paragraphs) == 0 {
+		m.state.StatusBanner = "no paragraph to tag"
+		return
+	}
+	pIdx := clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		m.state.StatusBanner = "open failed: " + err.Error()
+		return
+	}
+	author := attribution.ResolveAuthor(proj, "")
+	_, active, err := comments.ToggleReviewTag(proj, sv.Scene.ID, pIdx, tag, author)
+	if err != nil {
+		m.state.StatusBanner = "tag failed: " + err.Error()
+		return
+	}
+	m.forceReloadSnapshot()
+	if active {
+		m.state.StatusBanner = fmt.Sprintf("tagged ¶%d [%s]", pIdx+1, tag)
+	} else {
+		m.state.StatusBanner = fmt.Sprintf("cleared [%s] on ¶%d", tag, pIdx+1)
+	}
+}
+
+func (m *Model) clearParagraphReviewTags() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+		return
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if len(sv.Scene.Paragraphs) == 0 {
+		return
+	}
+	pIdx := clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		m.state.StatusBanner = "open failed: " + err.Error()
+		return
+	}
+	cleared, err := comments.ClearParagraphReviewTags(proj, sv.Scene.ID, pIdx, "")
+	if err != nil {
+		m.state.StatusBanner = "clear tag failed: " + err.Error()
+		return
+	}
+	m.forceReloadSnapshot()
+	if cleared > 0 {
+		m.state.StatusBanner = fmt.Sprintf("cleared %d tag(s) on ¶%d", cleared, pIdx+1)
+	} else {
+		m.state.StatusBanner = fmt.Sprintf("no review tags on ¶%d", pIdx+1)
+	}
+}
+
 func (m *Model) submitNewNote(spec string) tea.Cmd {
 	if m.projectRoot == "" {
 		return nil

@@ -375,6 +375,16 @@ const (
 	CommentOrphaned   CommentStatus = "orphaned"
 )
 
+// ReviewTag identifies a quick-review diagnostic tag assigned to a manuscript paragraph.
+type ReviewTag string
+
+const (
+	ReviewTagSlow      ReviewTag = "SLOW"
+	ReviewTagConfusing ReviewTag = "CONFUSING"
+	ReviewTagClunky    ReviewTag = "CLUNKY"
+	KindReviewTag      string    = "review_tag"
+)
+
 // Comment represents an editorial todo, margin note, or beta-reader item.
 type Comment struct {
 	ID               string        `json:"id"`
@@ -387,7 +397,8 @@ type Comment struct {
 	Prefix           string        `json:"prefix,omitempty"`
 	Suffix           string        `json:"suffix,omitempty"`
 	SimHash          uint64        `json:"simHash,omitempty"`
-	Kind             string        `json:"kind"`               // todo | comment | question | continuity | pacing | line_edit | ai_review
+	Kind             string        `json:"kind"`               // todo | comment | question | continuity | pacing | line_edit | ai_review | review_tag
+	Tag              ReviewTag     `json:"tag,omitempty"`      // SLOW | CONFUSING | CLUNKY
 	Severity         string        `json:"severity,omitempty"` // tier1_structural | tier2_character | tier3_pacing | tier4_continuity | nit
 	Author           string        `json:"author"`
 	Body             string        `json:"body"`

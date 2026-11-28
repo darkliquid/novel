@@ -2,6 +2,7 @@ package studio
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/darkliquid/novel-mcp/pkg/core"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
 )
 
@@ -209,27 +211,17 @@ func (m *Model) buildCurrentManuscriptViewport() (viewport.Model, int, int, bool
 	if m.state.View != ViewManuscript || m.snap == nil || len(m.snap.Scenes) == 0 {
 		return viewport.Model{}, 0, 0, false
 	}
-	width := max(defaultWidth, m.state.Width)
-	if m.state.Width > 0 {
-		width = m.state.Width
-	}
-	height := defaultHeight
-	if m.state.Height > 0 {
-		height = m.state.Height
-	}
-	pal := newPalette(width)
-	colWidth := resolveColumnWidth(width, m.state.ColumnWidth)
-	topChrome := buildTopChrome(pal, "Untitled", m.snap, m.state, width)
-	footer := renderFooterBar(pal, m.snap, m.state, width)
-	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
-	innerHeight := max(minInnerHeight, height-chromeLines)
+	pal, width, colWidth, innerHeight, _, _ := computeInnerHeight(m.snap, m.state)
 
 	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	sv := m.snap.Scenes[sIdx]
-	_, headerLines := renderManuscriptHeader(pal, sv, m.state.Layers, colWidth)
-	drawerLines := countLines(renderManuscriptDrawers(pal, m.snap, m.state, sIdx, colWidth))
-	vp, totalLines, availLines := buildManuscriptViewport(
-		pal, sv, m.state, colWidth, innerHeight, headerLines, drawerLines,
+	var headerLines, drawerLines int
+	if !m.state.ZenMode {
+		_, headerLines = renderManuscriptHeader(pal, sv, m.state, colWidth)
+		drawerLines = countLines(renderManuscriptDrawers(pal, m.snap, m.state, sIdx, colWidth))
+	}
+	vp, totalLines, availLines, _, _ := buildManuscriptViewport(
+		pal, sv, m.state, width, colWidth, innerHeight, headerLines, drawerLines,
 	)
 	return vp, totalLines, availLines, true
 }
@@ -256,20 +248,7 @@ func (m *Model) buildCurrentBibleViewport() (viewport.Model, int, int, bool) {
 	if m.state.View != ViewBible || m.snap == nil || len(m.snap.Notes) == 0 || m.state.EditMode == EditBibleNote {
 		return viewport.Model{}, 0, 0, false
 	}
-	width := max(defaultWidth, m.state.Width)
-	if m.state.Width > 0 {
-		width = m.state.Width
-	}
-	height := defaultHeight
-	if m.state.Height > 0 {
-		height = m.state.Height
-	}
-	pal := newPalette(width)
-	colWidth := resolveColumnWidth(width, m.state.ColumnWidth)
-	topChrome := buildTopChrome(pal, "Untitled", m.snap, m.state, width)
-	footer := renderFooterBar(pal, m.snap, m.state, width)
-	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
-	innerHeight := max(minInnerHeight, height-chromeLines)
+	pal, _, colWidth, innerHeight, _, _ := computeInnerHeight(m.snap, m.state)
 
 	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
 	selectorBlock, activeNote, hasActive := renderBibleSelector(pal, m.snap, m.state, filtered)
@@ -319,6 +298,18 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.state.Follow = !m.state.Follow
 		m.state.StatusBanner = ""
 		return nil, true
+	case m.state.View == ViewManuscript && key.Matches(msg, m.keys.ToggleReview):
+		m.state.QuickReview = !m.state.QuickReview
+		if m.state.QuickReview {
+			m.state.Layers = EnsureLayer(m.state.Layers, LayerTags)
+			m.state.StatusBanner = "quick review ON (s:SLOW  u:CONFUSING  y:CLUNKY  X:clear)"
+		} else {
+			m.state.StatusBanner = "quick review OFF"
+		}
+		m.broadcastFocus()
+		return nil, true
+	case m.handleQuickReviewKey(msg):
+		return nil, true
 	case key.Matches(msg, m.keys.Reload):
 		m.reloadSnapshot()
 		m.state.StatusBanner = "reloaded"
@@ -361,8 +352,70 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return m.handleLayoutAndScrollKey(msg)
 }
 
+func (m *Model) handleQuickReviewKey(msg tea.KeyPressMsg) bool {
+	if m.state.View != ViewManuscript {
+		return false
+	}
+	switch {
+	case key.Matches(msg, m.keys.NextTag):
+		m.stepTaggedParagraph(1, "")
+		return true
+	case key.Matches(msg, m.keys.PrevTag):
+		m.stepTaggedParagraph(-1, "")
+		return true
+	case !m.state.QuickReview:
+		return false
+	case key.Matches(msg, m.keys.TagSlow):
+		m.toggleParagraphReviewTag(core.ReviewTagSlow)
+	case key.Matches(msg, m.keys.TagConfusing):
+		m.toggleParagraphReviewTag(core.ReviewTagConfusing)
+	case key.Matches(msg, m.keys.TagClunky):
+		m.toggleParagraphReviewTag(core.ReviewTagClunky)
+	case key.Matches(msg, m.keys.ClearTag) || msg.String() == "backspace":
+		m.clearParagraphReviewTags()
+	default:
+		return false
+	}
+	m.keepManuscriptCursorVisible()
+	m.broadcastFocus()
+	return true
+}
+
+func (m *Model) stepTaggedParagraph(dir int, filterTag core.ReviewTag) {
+	scIdx, pIdx, tag, ok := m.snap.NextTaggedParagraph(m.state.SceneIdx, m.state.ParaIdx, dir, filterTag)
+	if !ok {
+		if filterTag != "" {
+			m.state.StatusBanner = fmt.Sprintf("no paragraphs tagged [%s]", filterTag)
+		} else {
+			m.state.StatusBanner = "no review tags found"
+		}
+		return
+	}
+	m.jumpToSceneIndex(scIdx, pIdx)
+	m.state.View = ViewManuscript
+	sv := m.snap.Scenes[scIdx]
+	m.state.StatusBanner = fmt.Sprintf("→ [%s] Sc %d.%d ¶%d", tag, sv.ChapterNum, sv.Scene.SceneInChap, pIdx+1)
+	m.keepManuscriptCursorVisible()
+	m.broadcastFocus()
+}
+
+func (m *Model) toggleZenMode() {
+	m.state.ZenMode = !m.state.ZenMode
+	if m.state.ZenMode {
+		m.state.View = ViewManuscript
+		m.state.StatusBanner = "zen mode ON (press z to restore chrome)"
+	} else {
+		m.state.StatusBanner = "zen mode OFF"
+	}
+	m.keepManuscriptCursorVisible()
+	m.broadcastFocus()
+}
+
 func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
+	case key.Matches(msg, m.keys.ToggleZen):
+		m.toggleZenMode()
+		return nil, true
 	case key.Matches(msg, m.keys.CycleWidth):
 		m.cycleColumnWidth()
 		m.keepManuscriptCursorVisible()
@@ -426,7 +479,7 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 		m.state.View = ViewStats
 	case key.Matches(msg, m.keys.View5):
 		m.state.View = ViewSearch
-	case key.Matches(msg, m.keys.ToggleEntity, m.keys.ToggleAttr, m.keys.ToggleComment, m.keys.ToggleLint):
+	case key.Matches(msg, m.keys.ToggleEntity, m.keys.ToggleAttr, m.keys.ToggleComment, m.keys.ToggleTags, m.keys.ToggleLint):
 		m.toggleLayerKey(msg)
 	case key.Matches(msg, m.keys.Down, m.keys.Up, m.keys.PageDown, m.keys.PageUp,
 		m.keys.SceneStart, m.keys.SceneEnd, m.keys.NovelStart, m.keys.NovelEnd,
@@ -542,6 +595,8 @@ func (m *Model) toggleLayerKey(msg tea.KeyPressMsg) {
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerAttribution)
 	case key.Matches(msg, m.keys.ToggleComment):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerComments)
+	case key.Matches(msg, m.keys.ToggleTags):
+		m.state.Layers = ToggleLayer(m.state.Layers, LayerTags)
 	case key.Matches(msg, m.keys.ToggleLint):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerLint)
 		if HasLayer(m.state.Layers, LayerLint) {
@@ -815,6 +870,24 @@ func (m *Model) ExecuteJump(raw string) bool {
 	case "end", "bottom", "last":
 		m.jumpNovelEnd()
 		m.state.View = ViewManuscript
+		return true
+	case "tag", "next-tag", "review":
+		m.stepTaggedParagraph(1, "")
+		return true
+	case "prev-tag":
+		m.stepTaggedParagraph(-1, "")
+		return true
+	case "slow":
+		m.stepTaggedParagraph(1, core.ReviewTagSlow)
+		return true
+	case "confusing":
+		m.stepTaggedParagraph(1, core.ReviewTagConfusing)
+		return true
+	case "clunky":
+		m.stepTaggedParagraph(1, core.ReviewTagClunky)
+		return true
+	case "zen":
+		m.toggleZenMode()
 		return true
 	}
 	if strings.Contains(q, ".") && m.jumpChapterSceneDot(q) {
@@ -1103,6 +1176,8 @@ func (m *Model) applyNoteAndOverlayFocus(st FocusState) {
 			m.snap.EnsureLint(m.state.SceneIdx)
 		}
 	}
+	m.state.ZenMode = st.ZenMode
+	m.state.QuickReview = st.QuickReview
 	m.state.HighlightText = st.HighlightText
 	if st.SearchQuery != "" {
 		m.state.SearchQuery = st.SearchQuery
@@ -1134,6 +1209,8 @@ func (m *Model) broadcastFocus() {
 			f.NoteID = m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))].ID
 		}
 		f.Layers = slices.Clone(m.state.Layers)
+		f.QuickReview = m.state.QuickReview
+		f.ZenMode = m.state.ZenMode
 		f.SearchQuery = m.state.SearchQuery
 	})
 	if err == nil {

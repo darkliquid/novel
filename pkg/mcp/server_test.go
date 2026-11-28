@@ -517,6 +517,122 @@ func TestMCPStudioFocusAndAutoTracking(t *testing.T) {
 	}
 }
 
+func TestMCPReviewTagsSetGetAndStudioStatus(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "review-tags")
+	if _, err := storage.InitProject(dir, "Review Book", "Clara", core.ProseFormatNEOHTML); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := novel_mcp.NewServer(dir, "test", core.WritePolicyAutonomous)
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+	ctx := context.Background()
+	cs := connectInMemory(ctx, t, srv.MCPServer())
+	defer func() { _ = cs.Close() }()
+
+	if _, wErr := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "write_scene",
+		Arguments: map[string]any{
+			"scene": "1",
+			"markdown": strings.Join([]string{
+				"Slow exposition paragraph where readers might skim.",
+				"",
+				"Three people stood near the door and someone fell leftwise.",
+				"",
+				"\"Greetings, fellow human acquaintance,\" Elena articulated stiffly.",
+			}, "\n"),
+		},
+	}); wErr != nil {
+		t.Fatalf("write_scene failed: %v", wErr)
+	}
+
+	tagsToSet := []struct {
+		para int
+		tag  string
+		note string
+	}{
+		{0, "SLOW", "Starts skimming"},
+		{1, "CONFUSING", "Blocking unclear"},
+		{2, "CLUNKY", "Stiff dialogue"},
+	}
+	for _, tc := range tagsToSet {
+		res, sErr := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+			Name: "set_review_tag",
+			Arguments: map[string]any{
+				"scene":          "1",
+				"paragraphIndex": tc.para,
+				"tag":            tc.tag,
+				"note":           tc.note,
+			},
+		})
+		if sErr != nil || res.IsError {
+			t.Fatalf("set_review_tag %v failed: err=%v res=%+v", tc, sErr, res)
+		}
+	}
+
+	resGet, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "get_review_tags",
+		Arguments: map[string]any{"scene": "1"},
+	})
+	if err != nil || resGet.IsError {
+		t.Fatalf("get_review_tags failed: err=%v res=%+v", err, resGet)
+	}
+	var got struct {
+		Total  int            `json:"total"`
+		Counts map[string]int `json:"counts"`
+		Items  []struct {
+			Tag          core.ReviewTag `json:"tag"`
+			ParagraphIdx int            `json:"paragraphIndex"`
+		} `json:"items"`
+	}
+	_ = json.Unmarshal([]byte(resGet.Content[0].(*sdkmcp.TextContent).Text), &got)
+	if got.Total != 3 || got.Counts["SLOW"] != 1 || got.Counts["CONFUSING"] != 1 || got.Counts["CLUNKY"] != 1 {
+		t.Fatalf("unexpected get_review_tags result: %+v", got)
+	}
+
+	// studio_status should expose active paragraph's review tags (para 2 was focused last -> CLUNKY).
+	resStatus, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{Name: "studio_status"})
+	if err != nil || resStatus.IsError {
+		t.Fatalf("studio_status failed: %v", err)
+	}
+	var stOut struct {
+		ParagraphTags []core.ReviewTag `json:"paragraphTags"`
+	}
+	_ = json.Unmarshal([]byte(resStatus.Content[0].(*sdkmcp.TextContent).Text), &stOut)
+	if len(stOut.ParagraphTags) != 1 || stOut.ParagraphTags[0] != core.ReviewTagClunky {
+		t.Fatalf("expected studio_status paragraphTags=[CLUNKY], got %+v", stOut.ParagraphTags)
+	}
+
+	// Clear para 1 CONFUSING tag -> remaining count drops to 2.
+	resClr, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "set_review_tag",
+		Arguments: map[string]any{
+			"scene":          "1",
+			"paragraphIndex": 1,
+			"tag":            "CONFUSING",
+			"clear":          true,
+		},
+	})
+	if err != nil || resClr.IsError {
+		t.Fatalf("clear review tag failed: err=%v res=%+v", err, resClr)
+	}
+	resFiltered, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "get_review_tags",
+		Arguments: map[string]any{"tag": "CONFUSING"},
+	})
+	if err != nil || resFiltered.IsError {
+		t.Fatalf("filtered get_review_tags failed: %v", err)
+	}
+	var filtered struct {
+		Total int `json:"total"`
+	}
+	_ = json.Unmarshal([]byte(resFiltered.Content[0].(*sdkmcp.TextContent).Text), &filtered)
+	if filtered.Total != 0 {
+		t.Fatalf("expected 0 CONFUSING tags after clear, got %d", filtered.Total)
+	}
+}
+
 func connectInMemory(ctx context.Context, t *testing.T, srv *sdkmcp.Server) *sdkmcp.ClientSession {
 	t.Helper()
 	t1, t2 := sdkmcp.NewInMemoryTransports()

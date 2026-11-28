@@ -1208,3 +1208,278 @@ func TestBibleAndSceneSheetHuhFormEditing(t *testing.T) {
 		}
 	}
 }
+
+func TestQuickReviewModeTaggingNavigationAndSideMargin(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:        studio.ViewManuscript,
+		ColumnWidth: studio.ColWidth80,
+		Width:       132,
+		Height:      28,
+	})
+
+	// Enter Quick Review mode via 'v', tag para 0 SLOW ('s'), move to para 1, tag CONFUSING ('u') + CLUNKY ('y').
+	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	if !m.State().QuickReview {
+		t.Fatal("expected QuickReview=true after pressing 'v'")
+	}
+	m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
+	m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m.Update(tea.KeyPressMsg{Code: 'u', Text: "u"})
+	m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+
+	// Wide terminal (Width=132, ColWidth=80): tags appear in right side margin aligned with tagged paragraph lines.
+	wideFrame := studio.RenderFrame(nil, m.State())
+	_ = wideFrame
+	reloaded, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshSnap, err := studio.BuildDataSnapshot(reloaded, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freshSnap.ReviewTags["SLOW"] != 1 || freshSnap.ReviewTags["CONFUSING"] != 1 ||
+		freshSnap.ReviewTags["CLUNKY"] != 1 {
+		t.Fatalf("expected 1 each of SLOW/CONFUSING/CLUNKY, got %+v", freshSnap.ReviewTags)
+	}
+
+	st := m.State()
+	st.Width = 132
+	st.Height = 28
+	st.ColumnWidth = studio.ColWidth80
+	wideRendered := studio.RenderFrame(freshSnap, st)
+	if !strings.Contains(wideRendered, "QUICK REVIEW") {
+		t.Fatalf("expected QUICK REVIEW bar in wide frame:\n%s", wideRendered)
+	}
+	foundSideAligned := false
+	for line := range strings.SplitSeq(wideRendered, "\n") {
+		if strings.Contains(line, "bell tolled") && strings.Contains(line, "SLOW") {
+			foundSideAligned = true
+			break
+		}
+	}
+	if !foundSideAligned {
+		t.Fatalf("expected SLOW tag aligned horizontally in right margin alongside paragraph 0:\n%s", wideRendered)
+	}
+
+	// Narrow terminal (Width=84, ColWidth=80): no room in outer margin, renders inline beneath paragraph.
+	narrowSt := st
+	narrowSt.Width = 84
+	narrowRendered := studio.RenderFrame(freshSnap, narrowSt)
+	if !strings.Contains(narrowRendered, "SLOW") || !strings.Contains(narrowRendered, "CONFUSING") {
+		t.Fatalf("expected review tags rendered inline on narrow terminal:\n%s", narrowRendered)
+	}
+
+	// Navigation via ',' / '.' and Quick-Jump between tagged paragraphs.
+	if m.State().ParaIdx != 1 {
+		t.Fatalf("expected cursor on para 1 before PrevTag, got %d", m.State().ParaIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: ',', Text: ","})
+	if m.State().ParaIdx != 0 {
+		t.Fatalf("expected ',' PrevTag to jump to tagged para 0, got %d", m.State().ParaIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: '.', Text: "."})
+	if m.State().ParaIdx != 1 {
+		t.Fatalf("expected '.' NextTag to jump to tagged para 1, got %d", m.State().ParaIdx)
+	}
+
+	// Move back to para 0 via Quick-Jump 'slow', and para 1 via 'confusing', then clear tags via 'X'.
+	if !m.ExecuteJump("slow") || m.State().ParaIdx != 0 {
+		t.Fatalf("expected ExecuteJump('slow') to land on para 0, got para=%d", m.State().ParaIdx)
+	}
+	if !m.ExecuteJump("confusing") || m.State().ParaIdx != 1 {
+		t.Fatalf("expected ExecuteJump('confusing') to land on para 1, got para=%d", m.State().ParaIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'X', Text: "X"})
+
+	items, _, err := comments.ListReviewTags(reloaded, "", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Tag != core.ReviewTagSlow {
+		t.Fatalf("expected only SLOW tag left after clearing para 1, got %+v", items)
+	}
+}
+
+func TestSideMarginLayersAndZenMode(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	if _, err := comments.SetReviewTag(
+		proj, proj.Manifest.ChapterOrder[0]+"#s1", 0, core.ReviewTagSlow, "Clara", "Pacing check",
+	); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := studio.BuildDataSnapshot(reloaded, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:        studio.ViewManuscript,
+		ColumnWidth: studio.ColWidth80,
+		Width:       148,
+		Height:      28,
+	})
+	// Enable attribution layer via 'a' alongside default comments ('c') + tags ('t').
+	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	st := m.State()
+	if !studio.HasLayer(st.Layers, studio.LayerAttribution) ||
+		!studio.HasLayer(st.Layers, studio.LayerComments) ||
+		!studio.HasLayer(st.Layers, studio.LayerTags) {
+		t.Fatalf("expected tags, comments, attribution layers enabled, got %v", st.Layers)
+	}
+
+	wideFrame := studio.RenderFrame(snap, st)
+	hasPara0SideTag := false
+	hasPara0SideAttr := false
+	hasPara1SideConflict := false
+	hasPara1SideAttr := false
+	for rawLine := range strings.SplitSeq(wideFrame, "\n") {
+		line := ansi.Strip(rawLine)
+		if strings.Contains(line, "brass bell tolled") && strings.Contains(line, "SLOW") {
+			hasPara0SideTag = true
+		}
+		if strings.Contains(line, "[H:Clara]") && !strings.Contains(line, "Chapter 1") {
+			hasPara0SideAttr = true
+		}
+		if strings.Contains(line, "testament to winter") && strings.Contains(line, "[AI:Clara]") {
+			hasPara1SideAttr = true
+		}
+		if strings.Contains(line, "SYNC_CONFLICT") {
+			hasPara1SideConflict = true
+		}
+	}
+	if !hasPara0SideTag || !hasPara0SideAttr || !hasPara1SideAttr || !hasPara1SideConflict {
+		t.Fatalf(
+			"expected tags, attribution, and comments in side margin (tag=%v attr0=%v attr1=%v conflict1=%v):\n%s",
+			hasPara0SideTag, hasPara0SideAttr, hasPara1SideAttr, hasPara1SideConflict, wideFrame,
+		)
+	}
+
+	// Toggle 't', 'c', 'a' independently and confirm each layer turns off cleanly.
+	m.Update(tea.KeyPressMsg{Code: 't', Text: "t"})
+	noTagsFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if strings.Contains(noTagsFrame, "SLOW") {
+		t.Fatalf("expected 't' to hide SLOW tag:\n%s", noTagsFrame)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
+	noCommentsFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if strings.Contains(noCommentsFrame, "SYNC_CONFLICT") {
+		t.Fatalf("expected 'c' to hide comments:\n%s", noCommentsFrame)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	noAttrFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if strings.Contains(noAttrFrame, "[H:Clara]") || strings.Contains(noAttrFrame, "[AI:Clara]") {
+		t.Fatalf("expected 'a' to hide attribution badges:\n%s", noAttrFrame)
+	}
+
+	// Re-enable all three and verify narrow terminal renders them inline below paragraphs.
+	m.Update(tea.KeyPressMsg{Code: 't', Text: "t"})
+	m.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
+	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	narrowSt := m.State()
+	narrowSt.Width = 84
+	narrowFrame := ansi.Strip(studio.RenderFrame(snap, narrowSt))
+	for _, want := range []string{"SLOW", "[H:Clara]", "[AI:Clara]", "SYNC_CONFLICT"} {
+		if !strings.Contains(narrowFrame, want) {
+			t.Fatalf("expected %q inline on narrow terminal:\n%s", want, narrowFrame)
+		}
+	}
+
+	// Toggle Zen mode via 'z': removes all chrome, dividers, progress bars, drawers, and layers.
+	m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if !m.State().ZenMode {
+		t.Fatal("expected ZenMode=true after pressing 'z'")
+	}
+	zenFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if !strings.Contains(zenFrame, "Clara walked into Blackwood Station") ||
+		!strings.Contains(zenFrame, "testament to winter") {
+		t.Fatalf("expected manuscript prose visible in zen mode:\n%s", zenFrame)
+	}
+	for _, forbidden := range []string{
+		"✦ STUDIO", "Layers:", "Sc 1.1", "Chapter 1", "────",
+		"SLOW", "[H:Clara]", "[AI:Clara]", "SYNC_CONFLICT", "Entities in active paragraph",
+	} {
+		if strings.Contains(zenFrame, forbidden) {
+			t.Fatalf("expected %q stripped in zen mode:\n%s", forbidden, zenFrame)
+		}
+	}
+
+	// Toggle Zen mode off via 'z' (and verify Quick-Jump "zen" as well): chrome and layers return.
+	m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if m.State().ZenMode {
+		t.Fatal("expected ZenMode=false after second 'z'")
+	}
+	restoredFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	for _, want := range []string{"✦ STUDIO", "Layers:", "Chapter 1", "SYNC_CONFLICT", "Entities in active paragraph"} {
+		if !strings.Contains(restoredFrame, want) {
+			t.Fatalf("expected %q restored after exiting zen mode:\n%s", want, restoredFrame)
+		}
+	}
+	if !m.ExecuteJump("zen") || !m.State().ZenMode {
+		t.Fatalf("expected ExecuteJump('zen') to toggle ZenMode ON, got %v", m.State().ZenMode)
+	}
+
+	// Zen mode + Quick Review ('v'): tags display in side margin (or inline on narrow terminals) while chrome/other layers stay hidden.
+	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	if !m.State().QuickReview {
+		t.Fatal("expected QuickReview=true inside Zen mode after pressing 'v'")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	reloadedZen, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zenSnap, err := studio.BuildDataSnapshot(reloadedZen, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zenReviewWide := ansi.Strip(studio.RenderFrame(zenSnap, m.State()))
+	hasSideZenTags := false
+	for rawLine := range strings.SplitSeq(zenReviewWide, "\n") {
+		line := ansi.Strip(rawLine)
+		if strings.Contains(line, "brass bell tolled") &&
+			strings.Contains(line, "SLOW") &&
+			strings.Contains(line, "CLUNKY") {
+			hasSideZenTags = true
+			break
+		}
+	}
+	if !hasSideZenTags {
+		t.Fatalf("expected SLOW & CLUNKY tags in side margin during Zen+QuickReview:\n%s", zenReviewWide)
+	}
+	for _, forbidden := range []string{
+		"✦ STUDIO", "Layers:", "Chapter 1", "────", "QUICK REVIEW",
+		"[H:Clara]", "[AI:Clara]", "SYNC_CONFLICT", "Entities in active paragraph",
+	} {
+		if strings.Contains(zenReviewWide, forbidden) {
+			t.Fatalf("expected %q stripped in Zen+QuickReview mode:\n%s", forbidden, zenReviewWide)
+		}
+	}
+
+	// Narrow terminal in Zen+QuickReview mode falls back to inline review tags.
+	narrowZenSt := m.State()
+	narrowZenSt.Width = 84
+	narrowZenReview := ansi.Strip(studio.RenderFrame(zenSnap, narrowZenSt))
+	if !strings.Contains(narrowZenReview, "SLOW") || !strings.Contains(narrowZenReview, "CLUNKY") {
+		t.Fatalf("expected inline review tags on narrow terminal in Zen+QuickReview:\n%s", narrowZenReview)
+	}
+
+	// Toggling 't' inside Zen+QuickReview hides/shows the review tag layer.
+	m.Update(tea.KeyPressMsg{Code: 't', Text: "t"})
+	zenTagsOff := ansi.Strip(studio.RenderFrame(zenSnap, m.State()))
+	if strings.Contains(zenTagsOff, "SLOW") || strings.Contains(zenTagsOff, "CLUNKY") {
+		t.Fatalf("expected 't' to hide tags in Zen+QuickReview:\n%s", zenTagsOff)
+	}
+}

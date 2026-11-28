@@ -33,6 +33,7 @@ const (
 	LayerEntities    DisplayLayer = "entities"
 	LayerAttribution DisplayLayer = "attribution"
 	LayerComments    DisplayLayer = "comments"
+	LayerTags        DisplayLayer = "tags"
 	LayerLint        DisplayLayer = "lint"
 )
 
@@ -48,6 +49,8 @@ type FocusState struct {
 	HoveredEntity string         `json:"hoveredEntity,omitempty"`
 	SearchQuery   string         `json:"searchQuery,omitempty"`
 	Layers        []DisplayLayer `json:"layers,omitempty"`
+	QuickReview   bool           `json:"quickReview,omitempty"`
+	ZenMode       bool           `json:"zenMode,omitempty"`
 	HighlightText string         `json:"highlightText,omitempty"`
 	Source        string         `json:"source,omitempty"`
 	UpdatedAt     string         `json:"updatedAt"`
@@ -71,9 +74,9 @@ func ParseViewMode(s string) (ViewMode, error) {
 	}
 }
 
-// DefaultLayers returns the non-intrusive default overlay set (entities + comments).
+// DefaultLayers returns the non-intrusive default overlay set (entities, comments, tags).
 func DefaultLayers() []DisplayLayer {
-	return []DisplayLayer{LayerEntities, LayerComments}
+	return []DisplayLayer{LayerEntities, LayerComments, LayerTags}
 }
 
 // ParseLayers parses a comma-separated list of display layer names.
@@ -83,7 +86,7 @@ func ParseLayers(spec string) ([]DisplayLayer, error) {
 		return nil, nil
 	}
 	if strings.EqualFold(trimmed, "all") {
-		return []DisplayLayer{LayerEntities, LayerAttribution, LayerComments, LayerLint}, nil
+		return []DisplayLayer{LayerEntities, LayerAttribution, LayerComments, LayerTags, LayerLint}, nil
 	}
 	var out []DisplayLayer
 	for part := range strings.SplitSeq(trimmed, ",") {
@@ -99,10 +102,15 @@ func ParseLayers(spec string) ([]DisplayLayer, error) {
 			layer = LayerAttribution
 		case string(LayerComments), "comment", "conflicts":
 			layer = LayerComments
+		case string(LayerTags), "tag", "review", "review_tags":
+			layer = LayerTags
 		case string(LayerLint), "craft":
 			layer = LayerLint
 		default:
-			return nil, fmt.Errorf("studio: unknown display layer %q (want entities|attribution|comments|lint)", part)
+			return nil, fmt.Errorf(
+				"studio: unknown display layer %q (want entities|attribution|comments|tags|lint)",
+				part,
+			)
 		}
 		out = EnsureLayer(out, layer)
 	}

@@ -52,6 +52,9 @@ const (
 	bibleMentionsPreviewMax = 5
 	cardBorderLines         = 2
 	formCardChromeLines     = 3
+	minSideTagMargin        = 14
+	sideAttrQuotePad        = 3
+	minSideAttrPreview      = 6
 	bibleColSplitDivisor    = 2
 	bibleFormLabelWidth     = 11
 	bibleFormBoxMinInner    = 12
@@ -98,6 +101,8 @@ type ViewState struct {
 	PromptView         string
 	ShowFullHelp       bool
 	Layers             []DisplayLayer
+	QuickReview        bool
+	ZenMode            bool
 	Follow             bool
 	ColumnWidth        int
 	KeyOverrides       map[string][]string
@@ -159,42 +164,46 @@ func resolveColumnWidth(termWidth, colWidth int) int {
 }
 
 type studioPalette struct {
-	brand       lipgloss.Style
-	header      lipgloss.Style
-	tabActive   lipgloss.Style
-	tabIdle     lipgloss.Style
-	layerOn     lipgloss.Style
-	layerOff    lipgloss.Style
-	followOn    lipgloss.Style
-	followOff   lipgloss.Style
-	widthBadge  lipgloss.Style
-	conflictTag lipgloss.Style
-	divider     lipgloss.Style
-	card        lipgloss.Style
-	sceneCard   lipgloss.Style
-	drawerCard  lipgloss.Style
-	sectionHdr  lipgloss.Style
-	cursorBar   lipgloss.Style
-	prose       lipgloss.Style
-	proseActive lipgloss.Style
-	muted       lipgloss.Style
-	entityChar  lipgloss.Style
-	entityLoc   lipgloss.Style
-	entityOther lipgloss.Style
-	attrHuman   lipgloss.Style
-	attrEdited  lipgloss.Style
-	attrAI      lipgloss.Style
-	conflict    lipgloss.Style
-	comment     lipgloss.Style
-	lintWarn    lipgloss.Style
-	selectedRow lipgloss.Style
-	progLabel   lipgloss.Style
-	progFill    lipgloss.Style
-	progChap    lipgloss.Style
-	progAct     lipgloss.Style
-	progNovel   lipgloss.Style
-	progEmpty   lipgloss.Style
-	help        help.Model
+	brand        lipgloss.Style
+	header       lipgloss.Style
+	tabActive    lipgloss.Style
+	tabIdle      lipgloss.Style
+	layerOn      lipgloss.Style
+	layerOff     lipgloss.Style
+	reviewActive lipgloss.Style
+	tagSlow      lipgloss.Style
+	tagConfusing lipgloss.Style
+	tagClunky    lipgloss.Style
+	followOn     lipgloss.Style
+	followOff    lipgloss.Style
+	widthBadge   lipgloss.Style
+	conflictTag  lipgloss.Style
+	divider      lipgloss.Style
+	card         lipgloss.Style
+	sceneCard    lipgloss.Style
+	drawerCard   lipgloss.Style
+	sectionHdr   lipgloss.Style
+	cursorBar    lipgloss.Style
+	prose        lipgloss.Style
+	proseActive  lipgloss.Style
+	muted        lipgloss.Style
+	entityChar   lipgloss.Style
+	entityLoc    lipgloss.Style
+	entityOther  lipgloss.Style
+	attrHuman    lipgloss.Style
+	attrEdited   lipgloss.Style
+	attrAI       lipgloss.Style
+	conflict     lipgloss.Style
+	comment      lipgloss.Style
+	lintWarn     lipgloss.Style
+	selectedRow  lipgloss.Style
+	progLabel    lipgloss.Style
+	progFill     lipgloss.Style
+	progChap     lipgloss.Style
+	progAct      lipgloss.Style
+	progNovel    lipgloss.Style
+	progEmpty    lipgloss.Style
+	help         help.Model
 }
 
 func newPalette(width int) studioPalette {
@@ -212,7 +221,15 @@ func newPalette(width int) studioPalette {
 		tabIdle: lipgloss.NewStyle().Foreground(lipgloss.Color("#94A3B8")).Padding(0, 1),
 		layerOn: lipgloss.NewStyle().Bold(true).
 			Foreground(lipgloss.Color("#064E3B")).Background(lipgloss.Color("#6EE7B7")).Padding(0, 1),
-		layerOff:  lipgloss.NewStyle().Foreground(lipgloss.Color("#64748B")).Padding(0, 1),
+		layerOff: lipgloss.NewStyle().Foreground(lipgloss.Color("#64748B")).Padding(0, 1),
+		reviewActive: lipgloss.NewStyle().Bold(true).
+			Foreground(lipgloss.Color("#0F172A")).Background(lipgloss.Color("#22D3EE")).Padding(0, 1),
+		tagSlow: lipgloss.NewStyle().Bold(true).
+			Foreground(lipgloss.Color("#451A03")).Background(lipgloss.Color("#FBBF24")).Padding(0, 1),
+		tagConfusing: lipgloss.NewStyle().Bold(true).
+			Foreground(lipgloss.Color("#450A0A")).Background(lipgloss.Color("#FB7185")).Padding(0, 1),
+		tagClunky: lipgloss.NewStyle().Bold(true).
+			Foreground(lipgloss.Color("#2E1065")).Background(lipgloss.Color("#C084FC")).Padding(0, 1),
 		followOn:  lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#34D399")),
 		followOff: lipgloss.NewStyle().Foreground(lipgloss.Color("#FBBF24")),
 		widthBadge: lipgloss.NewStyle().Bold(true).
@@ -257,6 +274,15 @@ func newPalette(width int) studioPalette {
 	}
 }
 
+func isZenManuscript(st ViewState) bool {
+	return st.ZenMode && st.View == ViewManuscript
+}
+
+func hasActiveModalFooter(st ViewState) bool {
+	return st.EditMode != EditNone || st.PromptMode != PromptNone ||
+		st.JumpInputActive || st.SearchInputActive || st.BibleFilterActive
+}
+
 func computeInnerHeight(snap *DataSnapshot, st ViewState) (studioPalette, int, int, int, string, string) {
 	width := st.Width
 	if width <= 0 {
@@ -268,6 +294,17 @@ func computeInnerHeight(snap *DataSnapshot, st ViewState) (studioPalette, int, i
 	}
 	pal := newPalette(width)
 	colWidth := resolveColumnWidth(width, st.ColumnWidth)
+
+	if isZenManuscript(st) {
+		var footer string
+		chromeLines := 0
+		if hasActiveModalFooter(st) {
+			footer = renderFooterBar(pal, snap, st, width)
+			chromeLines = countLines(footer)
+		}
+		innerHeight := max(minInnerHeight, height-chromeLines)
+		return pal, width, colWidth, innerHeight, "", footer
+	}
 
 	title := "Untitled"
 	if snap != nil && snap.Project != nil && snap.Project.Manifest.Title != "" {
@@ -298,6 +335,12 @@ func RenderFrame(snap *DataSnapshot, st ViewState) string {
 		body = centerColumnBlock(renderStats(pal, snap, statWidth), statWidth, width)
 	case ViewSearch:
 		body = centerColumnBlock(renderSearch(pal, snap, st, colWidth, innerHeight), colWidth, width)
+	}
+	if isZenManuscript(st) {
+		if footer == "" {
+			return body
+		}
+		return body + "\n" + footer
 	}
 
 	var out strings.Builder
@@ -416,6 +459,7 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 		{LayerEntities, "e:entities"},
 		{LayerAttribution, "a:attribution"},
 		{LayerComments, "c:comments"},
+		{LayerTags, "t:tags"},
 		{LayerLint, "l:lint"},
 	}
 	var layerPills []string
@@ -425,6 +469,16 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 		} else {
 			layerPills = append(layerPills, pal.layerOff.Render(" "+ld.key+" "))
 		}
+	}
+	if st.QuickReview {
+		layerPills = append(layerPills, pal.reviewActive.Render("[v:REVIEW]"))
+	} else {
+		layerPills = append(layerPills, pal.layerOff.Render(" v:review "))
+	}
+	if st.ZenMode {
+		layerPills = append(layerPills, pal.reviewActive.Render("[z:ZEN]"))
+	} else {
+		layerPills = append(layerPills, pal.layerOff.Render(" z:zen "))
 	}
 	layerLeft := pal.muted.Render("Layers:") + " " + strings.Join(layerPills, " ")
 	if st.LastSource != "" {
@@ -581,6 +635,11 @@ func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width 
 			right = pal.muted.Render(fmt.Sprintf("¶ %d/%d", pPos, len(sv.Scene.Paragraphs)))
 		}
 	}
+	if st.QuickReview && st.View == ViewManuscript && !st.ShowFullHelp {
+		left := pal.reviewActive.Render("QUICK REVIEW") + " " +
+			pal.muted.Render("s:SLOW (skim) • u:CONFUSING (action) • y:CLUNKY (voice) • X:clear • ,/.:tag nav • v:exit")
+		return fullWidthRow(left, right, width)
+	}
 	pal.help.ShowAll = st.ShowFullHelp
 	if !st.ShowFullHelp && right != "" {
 		avail := max(minProseWidth/bibleColSplitDivisor, width-lipgloss.Width(right)-proseGutterWidth)
@@ -617,7 +676,10 @@ func renderManuscript(
 	}
 	sIdx := clampIndex(st.SceneIdx, len(snap.Scenes))
 	sv := snap.Scenes[sIdx]
-	headerStr, headerLines := renderManuscriptHeader(pal, sv, st.Layers, colWidth)
+	if st.ZenMode {
+		return renderZenManuscript(pal, sv, st, width, colWidth, innerHeight)
+	}
+	headerStr, headerLines := renderManuscriptHeader(pal, sv, st, colWidth)
 	if isManuscriptEditMode(st.EditMode) {
 		var sb strings.Builder
 		sb.WriteString(centerColumnBlock(strings.TrimRight(headerStr, "\n"), colWidth, width))
@@ -640,11 +702,17 @@ func renderManuscript(
 		return centerColumnBlock(sb.String(), colWidth, width)
 	}
 
-	vp, totalLines, availLines := buildManuscriptViewport(pal, sv, st, colWidth, innerHeight, headerLines, drawerLines)
+	vp, totalLines, availLines, leftPad, sideAnnotations := buildManuscriptViewport(
+		pal, sv, st, width, colWidth, innerHeight, headerLines, drawerLines,
+	)
 	var sb strings.Builder
 	sb.WriteString(centerColumnBlock(strings.TrimRight(headerStr, "\n"), colWidth, width))
 	sb.WriteByte('\n')
-	sb.WriteString(centerColumnBlock(vp.View(), colWidth, width))
+	if sideAnnotations {
+		sb.WriteString(indentBlock(vp.View(), leftPad))
+	} else {
+		sb.WriteString(centerColumnBlock(vp.View(), colWidth, width))
+	}
 	if totalLines > availLines {
 		pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
 		pct := math.Round(vp.ScrollPercent() * pctFactor)
@@ -663,10 +731,42 @@ func renderManuscript(
 	return sb.String()
 }
 
+func renderZenManuscript(
+	pal studioPalette,
+	sv SceneViewData,
+	st ViewState,
+	width, colWidth, innerHeight int,
+) string {
+	if isManuscriptEditMode(st.EditMode) {
+		return centerColumnBlock(renderEditorCard(pal, st, colWidth, innerHeight), colWidth, width)
+	}
+	if len(sv.Scene.Paragraphs) == 0 {
+		empty := pal.muted.Render("  (empty scene — press 'E' or 'o' to start drafting)")
+		return centerColumnBlock(empty, colWidth, width)
+	}
+	vp, _, _, leftPad, sideAnnotations := buildManuscriptViewport(pal, sv, st, width, colWidth, innerHeight, 0, 0)
+	if sideAnnotations {
+		return indentBlock(vp.View(), leftPad)
+	}
+	return centerColumnBlock(vp.View(), colWidth, width)
+}
+
+func indentBlock(block string, spaces int) string {
+	if spaces <= 0 || block == "" {
+		return block
+	}
+	pad := strings.Repeat(" ", spaces)
+	lines := strings.Split(block, "\n")
+	for i, line := range lines {
+		lines[i] = pad + line
+	}
+	return strings.Join(lines, "\n")
+}
+
 func renderManuscriptHeader(
 	pal studioPalette,
 	sv SceneViewData,
-	layers []DisplayLayer,
+	st ViewState,
 	colWidth int,
 ) (string, int) {
 	sceneTitle := sv.Scene.Title
@@ -690,28 +790,92 @@ func renderManuscriptHeader(
 			sv.ActName,
 		)))
 	}
-	if HasLayer(layers, LayerAttribution) {
+	if HasLayer(st.Layers, LayerAttribution) {
 		lines = append(lines, renderAttrSceneBanner(pal, sv.AttrSummary))
+	}
+	if HasLayer(st.Layers, LayerTags) || st.QuickReview {
+		if reviewBanner := renderSceneReviewBanner(pal, sv, st.QuickReview); reviewBanner != "" {
+			lines = append(lines, reviewBanner)
+		}
 	}
 	card := pal.sceneCard.Width(innerWidth).Render(strings.Join(lines, "\n"))
 	return card + "\n", countLines(card)
+}
+
+func renderSceneReviewBanner(pal studioPalette, sv SceneViewData, quickReview bool) string {
+	counts := sceneReviewTagCounts(sv)
+	total := counts[core.ReviewTagSlow] + counts[core.ReviewTagConfusing] + counts[core.ReviewTagClunky]
+	if !quickReview && total == 0 {
+		return ""
+	}
+	var parts []string
+	for _, tag := range []core.ReviewTag{core.ReviewTagSlow, core.ReviewTagConfusing, core.ReviewTagClunky} {
+		if n := counts[tag]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, tag))
+		}
+	}
+	summary := "none yet"
+	if len(parts) > 0 {
+		summary = strings.Join(parts, " • ")
+	}
+	prefix := "Review Tags: "
+	if quickReview {
+		prefix = "Quick Review [ON]: "
+	}
+	return pal.muted.Render(prefix + summary + "  (v:toggle • ,/.:jump)")
+}
+
+func sceneReviewTagCounts(sv SceneViewData) map[core.ReviewTag]int {
+	out := make(map[core.ReviewTag]int)
+	for _, p := range sv.Scene.Paragraphs {
+		for _, tag := range ParagraphReviewTags(sv, p.Index) {
+			out[tag]++
+		}
+	}
+	return out
+}
+
+func showTagsInState(st ViewState) bool {
+	hasTagLayer := HasLayer(st.Layers, LayerTags) || (len(st.Layers) == 0 && st.QuickReview)
+	if st.ZenMode {
+		return st.QuickReview && hasTagLayer
+	}
+	return hasTagLayer
+}
+
+func manuscriptMarginLayout(width, colWidth int, st ViewState) (int, int, bool) {
+	if width <= colWidth+1 {
+		return 0, 0, false
+	}
+	leftPad := (width - colWidth) / bibleColSplitDivisor
+	rightMargin := max(0, width-leftPad-colWidth)
+	showSide := showTagsInState(st) ||
+		(!st.ZenMode && (HasLayer(st.Layers, LayerAttribution) || HasLayer(st.Layers, LayerComments)))
+	return leftPad, rightMargin, showSide && rightMargin >= minSideTagMargin
 }
 
 func buildManuscriptViewport(
 	pal studioPalette,
 	sv SceneViewData,
 	st ViewState,
-	colWidth, innerHeight, headerLines, drawerLines int,
-) (viewport.Model, int, int) {
+	width, colWidth, innerHeight, headerLines, drawerLines int,
+) (viewport.Model, int, int, int, bool) {
 	proseWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
-	allLines, activeStart, activeEnd := buildManuscriptProseLines(pal, sv, st, proseWidth)
+	leftPad, rightMargin, sideAnnotations := manuscriptMarginLayout(width, colWidth, st)
+	allLines, activeStart, activeEnd := buildManuscriptProseLines(
+		pal, sv, st, proseWidth, colWidth, rightMargin, sideAnnotations,
+	)
 	availLines := max(minProseViewportLines, innerHeight-headerLines-drawerLines)
-	if len(allLines) > availLines {
+	if !st.ZenMode && len(allLines) > availLines {
 		availLines = max(minProseViewportLines, innerHeight-headerLines-drawerLines-1)
 	}
 
+	vpWidth := colWidth
+	if sideAnnotations {
+		vpWidth = colWidth + rightMargin
+	}
 	vp := viewport.New(
-		viewport.WithWidth(colWidth),
+		viewport.WithWidth(vpWidth),
 		viewport.WithHeight(availLines),
 	)
 	vp.SoftWrap = false
@@ -726,7 +890,7 @@ func buildManuscriptViewport(
 		yOffset = activeStart
 	}
 	vp.SetYOffset(yOffset)
-	return vp, len(allLines), availLines
+	return vp, len(allLines), availLines, leftPad, sideAnnotations
 }
 
 func renderManuscriptDrawers(pal studioPalette, snap *DataSnapshot, st ViewState, sIdx, colWidth int) string {
@@ -759,14 +923,20 @@ func buildManuscriptProseLines(
 	pal studioPalette,
 	sv SceneViewData,
 	st ViewState,
-	proseWidth int,
+	proseWidth, colWidth, rightMargin int,
+	sideAnnotations bool,
 ) ([]string, int, int) {
 	pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
 	var allLines []string
 	activeStart, activeEnd := 0, 0
 	for i, p := range sv.Scene.Paragraphs {
-		block := strings.TrimRight(renderManuscriptPara(pal, sv, p, p.Index == pCursor, st, proseWidth), "\n")
+		block := strings.TrimRight(
+			renderManuscriptPara(pal, sv, p, p.Index == pCursor, st, proseWidth, sideAnnotations), "\n",
+		)
 		pLines := strings.Split(block, "\n")
+		if sideAnnotations {
+			pLines = attachSideMarginAnnotations(pal, sv, p, st, pLines, colWidth, rightMargin)
+		}
 		if p.Index == pCursor {
 			activeStart = len(allLines)
 			activeEnd = len(allLines) + len(pLines)
@@ -779,34 +949,112 @@ func buildManuscriptProseLines(
 	return allLines, activeStart, activeEnd
 }
 
+func attachSideMarginAnnotations(
+	pal studioPalette,
+	sv SceneViewData,
+	p core.Paragraph,
+	st ViewState,
+	pLines []string,
+	colWidth, rightMargin int,
+) []string {
+	marginAvail := rightMargin - proseGutterWidth
+	if marginAvail <= 0 || len(pLines) == 0 {
+		return pLines
+	}
+	sideLines := collectSideMarginLines(pal, sv, p, st, marginAvail)
+	if len(sideLines) == 0 {
+		return pLines
+	}
+	for len(pLines) < len(sideLines) {
+		pLines = append(pLines, "")
+	}
+	for i, sLine := range sideLines {
+		pLines[i] = padRightCols(pLines[i], colWidth) + "  " + sLine
+	}
+	return pLines
+}
+
+func collectSideMarginLines(
+	pal studioPalette,
+	sv SceneViewData,
+	p core.Paragraph,
+	st ViewState,
+	marginAvail int,
+) []string {
+	var sideLines []string
+	if showTagsInState(st) {
+		sideLines = append(sideLines, renderSideTagLines(pal, sv, p.Index, marginAvail)...)
+	}
+	if !st.ZenMode && HasLayer(st.Layers, LayerAttribution) {
+		sideLines = append(sideLines, renderSideAttributionLines(pal, p.PlainText, sv.AttrSentences, marginAvail)...)
+	}
+	if !st.ZenMode && HasLayer(st.Layers, LayerComments) {
+		sideLines = append(sideLines, renderSideCommentLines(pal, sv.Comments, p.Index, p.PlainText, marginAvail)...)
+	}
+	return sideLines
+}
+
+func renderSideTagLines(pal studioPalette, sv SceneViewData, paraIdx, marginAvail int) []string {
+	tags := ParagraphReviewTags(sv, paraIdx)
+	if len(tags) == 0 {
+		return nil
+	}
+	pills := make([]string, len(tags))
+	for i, t := range tags {
+		pills[i] = renderReviewTagPill(pal, t)
+	}
+	joined := strings.Join(pills, " ")
+	if lipgloss.Width(joined) <= marginAvail {
+		return []string{joined}
+	}
+	out := make([]string, len(pills))
+	for i, pill := range pills {
+		out[i] = ansi.Truncate(pill, marginAvail, "")
+	}
+	return out
+}
+
+func padRightCols(line string, width int) string {
+	w := lipgloss.Width(line)
+	if w >= width {
+		return line
+	}
+	return line + strings.Repeat(" ", width-w)
+}
+
+func renderReviewTagPill(pal studioPalette, tag core.ReviewTag) string {
+	switch tag {
+	case core.ReviewTagSlow:
+		return pal.tagSlow.Render(string(tag))
+	case core.ReviewTagConfusing:
+		return pal.tagConfusing.Render(string(tag))
+	case core.ReviewTagClunky:
+		return pal.tagClunky.Render(string(tag))
+	default:
+		return pal.comment.Render("[" + string(tag) + "]")
+	}
+}
+
 // ComputeManuscriptScrollOffset returns the viewport YOffset keeping the active paragraph visible.
 func ComputeManuscriptScrollOffset(snap *DataSnapshot, st ViewState) int {
 	if snap == nil || len(snap.Scenes) == 0 {
 		return 0
 	}
-	width := st.Width
-	if width <= 0 {
-		width = defaultWidth
-	}
-	height := st.Height
-	if height <= 0 {
-		height = defaultHeight
-	}
-	pal := newPalette(width)
-	colWidth := resolveColumnWidth(width, st.ColumnWidth)
-	topChrome := buildTopChrome(pal, "Untitled", snap, st, width)
-	footer := renderFooterBar(pal, snap, st, width)
-	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
-	innerHeight := max(minInnerHeight, height-chromeLines)
+	pal, width, colWidth, innerHeight, _, _ := computeInnerHeight(snap, st)
 
 	sIdx := clampIndex(st.SceneIdx, len(snap.Scenes))
 	sv := snap.Scenes[sIdx]
 	if len(sv.Scene.Paragraphs) == 0 {
 		return 0
 	}
-	_, headerLines := renderManuscriptHeader(pal, sv, st.Layers, colWidth)
-	drawerLines := countLines(renderManuscriptDrawers(pal, snap, st, sIdx, colWidth))
-	vp, _, _ := buildManuscriptViewport(pal, sv, st, colWidth, innerHeight, headerLines, drawerLines)
+	var headerLines, drawerLines int
+	if !st.ZenMode {
+		_, headerLines = renderManuscriptHeader(pal, sv, st, colWidth)
+		drawerLines = countLines(renderManuscriptDrawers(pal, snap, st, sIdx, colWidth))
+	}
+	vp, _, _, _, _ := buildManuscriptViewport(
+		pal, sv, st, width, colWidth, innerHeight, headerLines, drawerLines,
+	)
 	return vp.YOffset()
 }
 
@@ -824,9 +1072,10 @@ func renderManuscriptPara(
 	active bool,
 	st ViewState,
 	proseWidth int,
+	sideAnnotations bool,
 ) string {
 	var mentions []linker.Mention
-	if HasLayer(st.Layers, LayerEntities) {
+	if !st.ZenMode && HasLayer(st.Layers, LayerEntities) {
 		mentions = sv.MentionsByPara[p.Index]
 	}
 	gutter := "  "
@@ -836,7 +1085,8 @@ func renderManuscriptPara(
 		proseStyle = pal.proseActive
 	}
 	renderedText := renderStyledParagraphText(pal, proseStyle, p, mentions)
-	if st.HighlightText != "" && strings.Contains(strings.ToLower(p.PlainText), strings.ToLower(st.HighlightText)) {
+	if !st.ZenMode && st.HighlightText != "" &&
+		strings.Contains(strings.ToLower(p.PlainText), strings.ToLower(st.HighlightText)) {
 		renderedText = pal.selectedRow.Render("★ ") + renderedText
 	}
 
@@ -845,6 +1095,21 @@ func renderManuscriptPara(
 	sb.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, gutter, body))
 	sb.WriteByte('\n')
 
+	if sideAnnotations {
+		return sb.String()
+	}
+	if showTagsInState(st) {
+		if tags := ParagraphReviewTags(sv, p.Index); len(tags) > 0 {
+			pills := make([]string, len(tags))
+			for i, t := range tags {
+				pills[i] = renderReviewTagPill(pal, t)
+			}
+			sb.WriteString("  " + strings.Join(pills, " ") + "\n")
+		}
+	}
+	if st.ZenMode {
+		return sb.String()
+	}
 	if HasLayer(st.Layers, LayerAttribution) {
 		if badgeLine := renderParaAttributionLine(pal, p.PlainText, sv.AttrSentences); badgeLine != "" {
 			sb.WriteString("  " + badgeLine + "\n")
@@ -873,15 +1138,14 @@ func renderAttrSceneBanner(pal studioPalette, sum attribution.UnitSummary) strin
 	return pal.muted.Render(banner)
 }
 
-func renderParaAttributionLine(
-	pal studioPalette,
+func uniqueParaSentences(
 	paraPlain string,
 	sentences []attribution.SentenceResult,
-) string {
+) []attribution.SentenceResult {
 	if len(sentences) == 0 || strings.TrimSpace(paraPlain) == "" {
-		return ""
+		return nil
 	}
-	var badges []string
+	var out []attribution.SentenceResult
 	seen := make(map[string]bool)
 	for _, s := range sentences {
 		if s.Text == "" || !strings.Contains(paraPlain, s.Text) {
@@ -892,17 +1156,61 @@ func renderParaAttributionLine(
 			continue
 		}
 		seen[key] = true
-		preview := truncateRunes(s.Text, attrPreviewMaxChars)
-		switch s.Class {
-		case attribution.ClassHuman:
-			badges = append(badges, pal.attrHuman.Render(fmt.Sprintf("[H:%s] %q", s.Author, preview)))
-		case attribution.ClassHumanEditedAI:
-			badges = append(badges, pal.attrEdited.Render(fmt.Sprintf("[H+AI:%s] %q", s.Author, preview)))
-		case attribution.ClassAI:
-			badges = append(badges, pal.attrAI.Render(fmt.Sprintf("[AI:%s] %q", s.Author, preview)))
+		out = append(out, s)
+	}
+	return out
+}
+
+func renderAttrBadgeSpec(pal studioPalette, s attribution.SentenceResult) (string, lipgloss.Style, bool) {
+	switch s.Class {
+	case attribution.ClassHuman:
+		return fmt.Sprintf("[H:%s]", s.Author), pal.attrHuman, true
+	case attribution.ClassHumanEditedAI:
+		return fmt.Sprintf("[H+AI:%s]", s.Author), pal.attrEdited, true
+	case attribution.ClassAI:
+		return fmt.Sprintf("[AI:%s]", s.Author), pal.attrAI, true
+	default:
+		return "", lipgloss.Style{}, false
+	}
+}
+
+func renderParaAttributionLine(
+	pal studioPalette,
+	paraPlain string,
+	sentences []attribution.SentenceResult,
+) string {
+	var badges []string
+	for _, s := range uniqueParaSentences(paraPlain, sentences) {
+		prefix, style, ok := renderAttrBadgeSpec(pal, s)
+		if !ok {
+			continue
 		}
+		preview := truncateRunes(s.Text, attrPreviewMaxChars)
+		badges = append(badges, style.Render(fmt.Sprintf("%s %q", prefix, preview)))
 	}
 	return strings.Join(badges, "  ")
+}
+
+func renderSideAttributionLines(
+	pal studioPalette,
+	paraPlain string,
+	sentences []attribution.SentenceResult,
+	marginAvail int,
+) []string {
+	var out []string
+	for _, s := range uniqueParaSentences(paraPlain, sentences) {
+		prefix, style, ok := renderAttrBadgeSpec(pal, s)
+		if !ok {
+			continue
+		}
+		availPreview := marginAvail - lipgloss.Width(prefix) - sideAttrQuotePad
+		if availPreview >= minSideAttrPreview {
+			out = append(out, style.Render(fmt.Sprintf("%s %q", prefix, truncateRunes(s.Text, availPreview))))
+			continue
+		}
+		out = append(out, style.Render(truncateRunes(prefix, marginAvail)))
+	}
+	return out
 }
 
 func applyEntityHighlights(pal studioPalette, plain string, mentions []linker.Mention) string {
@@ -1089,6 +1397,9 @@ func renderEntityDrawer(pal studioPalette, snap *DataSnapshot, sceneIdx, paraIdx
 func commentsForPara(items []core.Comment, paraIdx int, paraPlain string) []core.Comment {
 	var out []core.Comment
 	for _, c := range items {
+		if c.Kind == core.KindReviewTag {
+			continue
+		}
 		if c.Scope == core.ScopeParagraph && c.ParagraphIdx == paraIdx {
 			out = append(out, c)
 			continue
@@ -1103,6 +1414,9 @@ func commentsForPara(items []core.Comment, paraIdx int, paraPlain string) []core
 func renderUnanchoredSceneComments(pal studioPalette, sv SceneViewData, colWidth int) string {
 	var shown []core.Comment
 	for _, c := range sv.Comments {
+		if c.Kind == core.KindReviewTag {
+			continue
+		}
 		matchedPara := false
 		for _, p := range sv.Scene.Paragraphs {
 			if (c.Scope == core.ScopeParagraph && c.ParagraphIdx == p.Index) ||
@@ -1127,12 +1441,37 @@ func renderUnanchoredSceneComments(pal studioPalette, sv SceneViewData, colWidth
 	return pal.drawerCard.Width(innerWidth).Render(strings.Join(lines, "\n"))
 }
 
-func renderCommentLine(pal studioPalette, c core.Comment) string {
+func commentLineTextAndStyle(pal studioPalette, c core.Comment) (string, lipgloss.Style) {
 	label := fmt.Sprintf("[%s] %s: %s", strings.ToUpper(nonEmpty(c.Kind, "comment")), c.Author, c.Body)
 	if c.Kind == kindSyncConflict {
-		return pal.conflict.Render("⚠ " + label)
+		return "⚠ " + label, pal.conflict
 	}
-	return pal.comment.Render("✎ " + label)
+	return "✎ " + label, pal.comment
+}
+
+func renderCommentLine(pal studioPalette, c core.Comment) string {
+	text, style := commentLineTextAndStyle(pal, c)
+	return style.Render(text)
+}
+
+func renderSideCommentLines(
+	pal studioPalette,
+	allComments []core.Comment,
+	paraIdx int,
+	paraPlain string,
+	marginAvail int,
+) []string {
+	var out []string
+	for _, c := range commentsForPara(allComments, paraIdx, paraPlain) {
+		text, style := commentLineTextAndStyle(pal, c)
+		if lipgloss.Width(text) <= marginAvail {
+			out = append(out, style.Render(text))
+			continue
+		}
+		wrapped := style.Width(marginAvail).Render(text)
+		out = append(out, strings.Split(strings.TrimRight(wrapped, "\n"), "\n")...)
+	}
+	return out
 }
 
 func renderLintDrawer(pal studioPalette, sv SceneViewData, colWidth int) string {

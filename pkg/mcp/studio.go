@@ -9,6 +9,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/darkliquid/novel-mcp/pkg/bible"
+	"github.com/darkliquid/novel-mcp/pkg/comments"
 	"github.com/darkliquid/novel-mcp/pkg/core"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
 	"github.com/darkliquid/novel-mcp/pkg/studio"
@@ -60,6 +61,9 @@ func populateStudioStatusScene(proj *storage.Project, st studio.FocusState, out 
 	out.SceneTitle = sc.Title
 	if st.ParagraphIdx >= 0 && st.ParagraphIdx < len(sc.Paragraphs) {
 		out.ParagraphText = sc.Paragraphs[st.ParagraphIdx].PlainText
+		if allCmts, cErr := comments.LoadComments(proj); cErr == nil {
+			out.ParagraphTags = comments.ParagraphReviewTags(allCmts, sc, st.ParagraphIdx)
+		}
 	}
 }
 
