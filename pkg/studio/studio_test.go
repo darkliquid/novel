@@ -1,0 +1,421 @@
+package studio_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/darkliquid/novel-mcp/pkg/attribution"
+	"github.com/darkliquid/novel-mcp/pkg/bible"
+	"github.com/darkliquid/novel-mcp/pkg/comments"
+	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel-mcp/pkg/outline"
+	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel-mcp/pkg/studio"
+)
+
+func setupStudioProject(t *testing.T) *storage.Project {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "studio-novel")
+	proj, err := storage.InitProject(dir, "The Ash Clock", "Clara", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chID := proj.Manifest.ChapterOrder[0]
+	proj.Manifest.ChapterTitles[chID] = "Clockwork Dawn"
+	_ = proj.SaveManifest()
+
+	p1 := core.Paragraph{
+		Index:     0,
+		HTML:      `<p>Clara walked into Blackwood Station as the brass bell tolled.</p>`,
+		PlainText: "Clara walked into Blackwood Station as the brass bell tolled.",
+	}
+	p2 := core.Paragraph{
+		Index:     1,
+		HTML:      `<p>It was not just cold, it was a testament to winter's quiet patience.</p>`,
+		PlainText: "It was not just cold, it was a testament to winter's quiet patience.",
+	}
+	sc1 := core.Scene{
+		ID:          "sc-1-1",
+		ChapterID:   chID,
+		ChapterNum:  1,
+		SceneInChap: 1,
+		GlobalNum:   1,
+		Title:       "Arrival",
+		Paragraphs:  []core.Paragraph{p1, p2},
+	}
+	sc2 := core.Scene{
+		ID:          "sc-1-2",
+		ChapterID:   chID,
+		ChapterNum:  1,
+		SceneInChap: 2,
+		GlobalNum:   2,
+		Title:       "Aftermath",
+		Paragraphs: []core.Paragraph{{
+			Index:     0,
+			HTML:      `<p>Julian checked the platform ledger.</p>`,
+			PlainText: "Julian checked the platform ledger.",
+		}},
+	}
+	if _, err := proj.SaveChapter(chID, []core.Scene{sc1, sc2}); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = proj.SaveSceneSheets(chID, []core.SceneSheet{
+		{
+			ID:          "sc-1-1",
+			ChapterID:   chID,
+			SceneInChap: 1,
+			Title:       "Arrival",
+			Synopsis:    "Clara arrives at the station.",
+			Status:      core.StatusDraft,
+			POV:         "Clara",
+			Polarity:    core.PolarityNegative,
+			Goal:        "Find Julian",
+		},
+	})
+
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = bible.UpsertNote(proj, g, core.Note{
+		ID:      "char-clara",
+		Type:    core.NoteTypeCharacter,
+		Title:   "Clara",
+		Aliases: []string{"Watchmaker"},
+		Body:    "Protagonist horologist.",
+	})
+	_, _ = bible.UpsertNote(proj, g, core.Note{
+		ID:    "char-julian",
+		Type:  core.NoteTypeCharacter,
+		Title: "Julian",
+		Body:  "Station archivist.",
+	})
+	_, _ = bible.UpsertNote(proj, g, core.Note{
+		ID:    "loc-blackwood",
+		Type:  core.NoteTypeLocation,
+		Title: "Blackwood Station",
+		Body:  "Foggy rail terminus.",
+	})
+	_, _ = bible.AddOrUpdateEdge(proj, g, core.Edge{
+		From:     "char-clara",
+		To:       "char-julian",
+		Category: core.EdgeRelationship,
+		Label:    "allies",
+	})
+
+	sc1ID := chID + "#s1"
+	_, _ = attribution.RecordDiff(proj, sc1ID, "", p1.PlainText, "Clara", "human", attribution.ModeHuman)
+	_, _ = attribution.RecordDiff(
+		proj, sc1ID, p1.PlainText, p1.PlainText+" "+p2.PlainText, "Clara", "mcp-agent", attribution.ModeAI,
+	)
+
+	_, _ = comments.AddComment(proj, core.Comment{
+		Scope:        core.ScopeParagraph,
+		TargetID:     sc1ID,
+		SceneNum:     1,
+		ParagraphIdx: 1,
+		Kind:         "sync_conflict",
+		Author:       "Bob",
+		Body:         "Co-author version differs here.",
+	})
+
+	outInit, _ := outline.InitOutline(proj, "three-act", "Find the brass key.")
+	if len(outInit.Assignments) > 0 {
+		_, _ = outline.AssignSceneToBeat(proj, "three-act", sc1ID, outInit.Assignments[0].BeatID)
+	}
+
+	reopened, err := storage.OpenProject(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reopened
+}
+
+func TestFocusStateRoundTripAndLayers(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	if _, ok, err := studio.LoadState(dir); err != nil || ok {
+		t.Fatalf("expected absent state initially, got ok=%v err=%v", ok, err)
+	}
+
+	st, err := studio.UpdateState(dir, func(f *studio.FocusState) {
+		f.View = studio.ViewManuscript
+		f.SceneID = "sc-1-1"
+		f.ParagraphIdx = 2
+		f.Layers = studio.ToggleLayer(studio.DefaultLayers(), studio.LayerAttribution)
+		f.Source = "test"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !studio.HasLayer(st.Layers, studio.LayerEntities) || !studio.HasLayer(st.Layers, studio.LayerAttribution) {
+		t.Fatalf("expected entities and attribution layers, got %v", st.Layers)
+	}
+
+	loaded, ok, err := studio.LoadState(dir)
+	if err != nil || !ok {
+		t.Fatalf("LoadState failed: ok=%v err=%v", ok, err)
+	}
+	if loaded.SceneID != "sc-1-1" || loaded.ParagraphIdx != 2 || loaded.Source != "test" {
+		t.Fatalf("unexpected loaded state: %+v", loaded)
+	}
+	if _, statErr := os.Stat(studio.StateFilePath(dir)); statErr != nil {
+		t.Fatalf("expected state file on disk: %v", statErr)
+	}
+}
+
+func TestRenderViewsAndDisplayLayersCleanProse(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+
+	snap, err := studio.BuildDataSnapshot(proj, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Scenes) != 2 || snap.OpenSyncConflicts != 1 {
+		t.Fatalf("unexpected snapshot counts: scenes=%d conflicts=%d", len(snap.Scenes), snap.OpenSyncConflicts)
+	}
+
+	// Manuscript with all 4 display layers enabled renders clean prose (no raw HTML) + overlays.
+	layers, err := studio.ParseLayers("all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msFrame := studio.RenderFrame(snap, studio.ViewState{
+		View:     studio.ViewManuscript,
+		SceneIdx: 0,
+		ParaIdx:  1,
+		Layers:   layers,
+		Follow:   true,
+		Width:    100,
+		Height:   32,
+	})
+	for _, unexpected := range []string{"<p>", "</p>", "<span"} {
+		if strings.Contains(msFrame, unexpected) {
+			t.Fatalf("expected clean prose without HTML tag %q in frame:\n%s", unexpected, msFrame)
+		}
+	}
+	for _, want := range []string{
+		"Clockwork Dawn",
+		"SYNC_CONFLICT",
+		"Craft Lint",
+		"Attribution:",
+	} {
+		if !strings.Contains(msFrame, want) {
+			t.Fatalf("expected %q in manuscript frame:\n%s", want, msFrame)
+		}
+	}
+
+	// Entities in paragraph 0 should detect Clara and Blackwood Station.
+	ents := snap.EntitiesInParagraph(0, 0)
+	if len(ents) < 2 {
+		t.Fatalf("expected at least 2 entities in para 0, got %+v", ents)
+	}
+
+	// Bible view should render note card + relationships + manuscript backlinks.
+	bibleFrame := studio.RenderFrame(snap, studio.ViewState{
+		View:    studio.ViewBible,
+		NoteIdx: snap.FindNoteIndex("char-clara"),
+		Layers:  studio.DefaultLayers(),
+		Width:   100,
+		Height:  32,
+	})
+	wantBacklink := "Ch1.1 (" + snap.Scenes[0].Scene.ID + ")"
+	for _, want := range []string{"Clara", "Relationships:", "Manuscript Mentions:", wantBacklink} {
+		if !strings.Contains(bibleFrame, want) {
+			t.Fatalf("expected %q in bible frame:\n%s", want, bibleFrame)
+		}
+	}
+
+	// Outline, Stats, and Search views.
+	outlineFrame := studio.RenderFrame(snap, studio.ViewState{View: studio.ViewOutline, Width: 100})
+	if !strings.Contains(outlineFrame, "beat="+snap.Scenes[0].BeatID) || snap.Scenes[0].BeatID == "" {
+		t.Fatalf("expected beat assignment in outline frame (beatID=%q):\n%s", snap.Scenes[0].BeatID, outlineFrame)
+	}
+	statsFrame := studio.RenderFrame(snap, studio.ViewState{View: studio.ViewStats, Width: 100})
+	if !strings.Contains(statsFrame, "2D Attribution") || !strings.Contains(statsFrame, "Clara") {
+		t.Fatalf("expected attribution table in stats frame:\n%s", statsFrame)
+	}
+	searchFrame := studio.RenderFrame(snap, studio.ViewState{
+		View:        studio.ViewSearch,
+		SearchQuery: "Blackwood",
+		Width:       100,
+	})
+	if !strings.Contains(searchFrame, "Blackwood Station") {
+		t.Fatalf("expected search hit in search frame:\n%s", searchFrame)
+	}
+}
+
+func TestModelKeyNavigationAndSiblingPaneFollow(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pane 1: Manuscript view moves cursor to paragraph 0 (mentions Clara) and broadcasts focus.
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Follow: true,
+		Layers: studio.DefaultLayers(),
+	})
+	// Toggle Attribution layer via 'a' -> broadcasts HoveredEntity for active paragraph 0.
+	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	st := m.State()
+	if !studio.HasLayer(st.Layers, studio.LayerAttribution) {
+		t.Fatalf("expected 'a' key to toggle attribution layer on, got %v", st.Layers)
+	}
+
+	// Verify focus file records HoveredEntity so a sibling Bible pane can auto-track.
+	focus, ok, err := studio.LoadState(proj.Root)
+	if err != nil || !ok {
+		t.Fatalf("expected focus state file written: ok=%v err=%v", ok, err)
+	}
+	if focus.HoveredEntity == "" {
+		t.Fatalf("expected HoveredEntity populated from paragraph 0 entities, got %+v", focus)
+	}
+
+	// Pane 2: Dedicated Bible pane in follow mode tracks the sibling pane's HoveredEntity.
+	biblePane := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewBible,
+		Note:   "char-julian",
+		Follow: true,
+	})
+	biblePane.ApplyFocus(focus, false)
+	focusedNote := snap.Notes[biblePane.State().NoteIdx]
+	if focusedNote.ID != focus.HoveredEntity {
+		t.Fatalf("expected Bible pane to follow HoveredEntity %q, got %q", focus.HoveredEntity, focusedNote.ID)
+	}
+
+	// Toggle Follow off via 'f'.
+	biblePane.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	if biblePane.State().Follow {
+		t.Fatal("expected Follow=false after pressing 'f'")
+	}
+}
+
+func TestGenerateLayoutsAllMuxesAndPresets(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, mux := range []string{"tmux", "zellij", "herdr"} {
+		for _, preset := range []string{studio.PresetCompanion, studio.PresetWritersRoom, studio.PresetFull} {
+			out, err := studio.GenerateLayoutWithAgent(mux, preset, dir, "codex --no-alt-screen")
+			if err != nil {
+				t.Fatalf("GenerateLayout(%q, %q) failed: %v", mux, preset, err)
+			}
+			if !strings.Contains(out, "studio") || !strings.Contains(out, "manuscript") {
+				t.Fatalf("expected novel studio invocation in %s/%s output:\n%s", mux, preset, out)
+			}
+			switch mux {
+			case "herdr":
+				for _, want := range []string{
+					"NOVEL_BIN=",
+					`\"$NOVEL_BIN\" studio manuscript`,
+					"herdr workspace create",
+					"herdr pane split",
+					"herdr pane run",
+					"herdr pane rename",
+					"exec herdr",
+				} {
+					if !strings.Contains(out, want) {
+						t.Fatalf("expected %q in herdr layout:\n%s", want, out)
+					}
+				}
+				if strings.Contains(out, "herdr split ") {
+					t.Fatalf("unexpected deprecated 'herdr split' syntax:\n%s", out)
+				}
+			case "tmux":
+				for _, want := range []string{
+					"NOVEL_BIN=",
+					`\"$NOVEL_BIN\" studio manuscript`,
+					"-P -F '#{pane_id}'",
+					"-l 58%",
+					"send-keys -t \"$AGENT_PANE\"",
+					"attach-session",
+				} {
+					if !strings.Contains(out, want) {
+						t.Fatalf("expected %q in tmux layout:\n%s", want, out)
+					}
+				}
+			case "zellij":
+				novelBin := studio.ResolveNovelBinaryPath()
+				for _, want := range []string{
+					"cwd ",
+					"plugin location=\"tab-bar\"",
+					"command=\"codex\"",
+					"\"--no-alt-screen\"",
+					"command=\"" + novelBin + "\"",
+				} {
+					if !strings.Contains(out, want) {
+						t.Fatalf("expected %q in zellij layout:\n%s", want, out)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestHerdrLayoutOutsideHerdrCreatesWorkspaceRunsAgentAndAttaches(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(dir, "herdr.log")
+	mockHerdr := `#!/usr/bin/env bash
+printf '%s\n' "${*:-<attach>}" >> ` + logFile + `
+case "$1 ${2:-}" in
+  "workspace create")
+    echo '{"result":{"workspace":"w1","tab":"w1:t1","root_pane":{"pane_id":"w1:p1"}}}'
+    ;;
+  "pane split")
+    echo '{"result":{"pane":{"pane_id":"w1:p2"}}}'
+    ;;
+  "agent get")
+    exit 1
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(binDir, "herdr"), []byte(mockHerdr), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	script, err := studio.GenerateLayoutWithAgent("herdr", studio.PresetWritersRoom, dir, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(dir, "studio-herdr.sh")
+	if err := os.WriteFile(scriptPath, []byte(script), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", scriptPath)
+	cmd.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"), "HERDR_ENV=")
+	out, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		t.Fatalf("expected studio-herdr.sh to succeed outside Herdr, got err=%v out=%s", runErr, string(out))
+	}
+	loggedBytes, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := string(loggedBytes)
+	for _, want := range []string{
+		"workspace create --cwd " + dir + " --label Novel Studio --focus",
+		"pane run w1:p1 claude",
+		"<attach>",
+	} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("expected %q in herdr invocation log:\n%s", want, logged)
+		}
+	}
+}

@@ -172,7 +172,7 @@ func extractGitTree(ctx context.Context, repoRoot, ref, dstDir string) error {
 func gitCommitWorkingTree(ctx context.Context, repoRoot, msg string) error {
 	if err := runGit(
 		ctx, repoRoot, "add", "-A", "--",
-		".", ":!.novel.json", ":!.novel/sync-base", ":!.novel/index.db", ":!.novel/locks",
+		".", ":!.novel.json", ":!.novel/sync-base", ":!.novel/index.db", ":!.novel/locks", ":!.novel/studio-state.json",
 	); err != nil {
 		return err
 	}

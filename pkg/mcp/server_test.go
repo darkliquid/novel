@@ -14,6 +14,7 @@ import (
 	novel_mcp "github.com/darkliquid/novel-mcp/pkg/mcp"
 	"github.com/darkliquid/novel-mcp/pkg/series"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel-mcp/pkg/studio"
 )
 
 func TestMCPWritePoliciesAndMutations(t *testing.T) {
@@ -424,6 +425,95 @@ func TestMCPPWDAndNestedSubdirDiscovery(t *testing.T) {
 	_ = json.Unmarshal([]byte(resOv.Content[0].(*sdkmcp.TextContent).Text), &ov)
 	if ov.Title != "PWD Novel" || ov.ActiveAuthor != "PWD Author" || ov.WritePolicy != "comment-only" {
 		t.Fatalf("expected pwd/ancestor discovery to resolve PWD Novel & .novel.json, got %+v", ov)
+	}
+}
+
+func TestMCPStudioFocusAndAutoTracking(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "studio-mcp")
+	if _, err := storage.InitProject(dir, "Studio Book", "Clara", core.ProseFormatNEOHTML); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	srv, err := novel_mcp.NewServer(dir, "test", core.WritePolicyAutonomous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := connectInMemory(ctx, t, srv.MCPServer())
+	defer cs.Close()
+
+	// Write scene -> auto-updates .novel/studio-state.json.
+	resWrite, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "write_scene",
+		Arguments: map[string]any{
+			"scene":    "1",
+			"markdown": "Elena crossed the quiet courtyard at dusk.",
+		},
+	})
+	if err != nil || resWrite.IsError {
+		t.Fatalf("write_scene failed: err=%v res=%+v", err, resWrite)
+	}
+
+	// Lint prose -> sets Lint layer automatically.
+	resLint, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "lint_prose",
+		Arguments: map[string]any{
+			"scene": "1",
+		},
+	})
+	if err != nil || resLint.IsError {
+		t.Fatalf("lint_prose failed: err=%v res=%+v", err, resLint)
+	}
+
+	st, ok, err := studio.LoadState(dir)
+	if err != nil || !ok {
+		t.Fatalf("expected studio state file written: ok=%v err=%v", ok, err)
+	}
+	if st.Source != "mcp:lint_prose" || st.SceneNum != 1 || !studio.HasLayer(st.Layers, studio.LayerLint) {
+		t.Fatalf("expected lint_prose auto focus state, got %+v", st)
+	}
+
+	// Explicit studio_focus + studio_status + project_overview.studioFocus.
+	resFocus, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "studio_focus",
+		Arguments: map[string]any{
+			"view":           "manuscript",
+			"scene":          "1",
+			"paragraphIndex": 0,
+			"layers":         []string{"entities", "attribution"},
+			"highlightText":  "quiet courtyard",
+		},
+	})
+	if err != nil || resFocus.IsError {
+		t.Fatalf("studio_focus failed: err=%v res=%+v", err, resFocus)
+	}
+
+	resStatus, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{Name: "studio_status"})
+	if err != nil || resStatus.IsError {
+		t.Fatalf("studio_status failed: err=%v res=%+v", err, resStatus)
+	}
+	var stOut struct {
+		Active        bool               `json:"active"`
+		Focus         *studio.FocusState `json:"focus"`
+		ParagraphText string             `json:"paragraphText"`
+	}
+	_ = json.Unmarshal([]byte(resStatus.Content[0].(*sdkmcp.TextContent).Text), &stOut)
+	if !stOut.Active || stOut.Focus == nil || stOut.Focus.HighlightText != "quiet courtyard" ||
+		!strings.Contains(stOut.ParagraphText, "Elena crossed the quiet courtyard") {
+		t.Fatalf("unexpected studio_status output: %+v", stOut)
+	}
+
+	resOv, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{Name: "project_overview"})
+	if err != nil || resOv.IsError {
+		t.Fatalf("project_overview failed: err=%v res=%+v", err, resOv)
+	}
+	var ov struct {
+		StudioFocus *studio.FocusState `json:"studioFocus"`
+	}
+	_ = json.Unmarshal([]byte(resOv.Content[0].(*sdkmcp.TextContent).Text), &ov)
+	if ov.StudioFocus == nil || ov.StudioFocus.HighlightText != "quiet courtyard" {
+		t.Fatalf("expected project_overview to expose studioFocus, got %+v", ov)
 	}
 }
 

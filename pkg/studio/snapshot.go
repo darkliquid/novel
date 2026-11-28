@@ -1,0 +1,416 @@
+package studio
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/darkliquid/novel-mcp/pkg/attribution"
+	"github.com/darkliquid/novel-mcp/pkg/bible"
+	"github.com/darkliquid/novel-mcp/pkg/comments"
+	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel-mcp/pkg/linker"
+	"github.com/darkliquid/novel-mcp/pkg/lint"
+	"github.com/darkliquid/novel-mcp/pkg/outline"
+	"github.com/darkliquid/novel-mcp/pkg/stats"
+	"github.com/darkliquid/novel-mcp/pkg/storage"
+)
+
+const (
+	kindSyncConflict = "sync_conflict"
+	maxSnippetRunes  = 96
+)
+
+// SceneViewData bundles clean prose, Story Bible mentions, 2D attribution, comments,
+// and optional lint diagnostics for a single scene.
+type SceneViewData struct {
+	ChapterID      string
+	ChapterNum     int
+	ChapterTitle   string
+	Scene          core.Scene
+	Sheet          core.SceneSheet
+	BeatID         string
+	MentionsByPara map[int][]linker.Mention
+	AttrSummary    attribution.UnitSummary
+	AttrSentences  []attribution.SentenceResult
+	Comments       []core.Comment
+	LintReport     *lint.NativeReport
+}
+
+// SearchItem represents a local manuscript or Story Bible hit in the Search view.
+type SearchItem struct {
+	Kind     string
+	ID       string
+	Title    string
+	Snippet  string
+	SceneIdx int
+	ParaIdx  int
+	NoteIdx  int
+}
+
+// DataSnapshot holds an immutable point-in-time read model of the project for rendering.
+type DataSnapshot struct {
+	Project           *storage.Project
+	Scenes            []SceneViewData
+	Graph             *bible.Graph
+	Notes             []core.Note
+	NoteBacklinks     map[string][]string
+	NoteEdges         map[string][]core.Edge
+	Outline           *outline.Outline
+	Stats             *stats.ProjectStatsReport
+	Attribution       *attribution.ProjectReport
+	OpenSyncConflicts int
+	ModSignature      string
+}
+
+// BuildDataSnapshot loads manuscript scenes, Bible graph, comments, attribution, outline, and stats.
+func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, error) {
+	if proj == nil {
+		return nil, errors.New("studio: nil project")
+	}
+	chapters, err := proj.LoadAllChapters()
+	if err != nil {
+		return nil, err
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	allComments, _ := comments.LoadComments(proj)
+	attrIdx, _ := attribution.LoadIndex(proj)
+	defAuthor := attribution.ResolveAuthor(proj, "")
+
+	var gz *linker.Gazetteer
+	if g != nil && len(g.Notes) > 0 {
+		gz = linker.NewGazetteer(g)
+	}
+
+	outPtr, beatByScene := loadActiveOutline(proj)
+	snap := &DataSnapshot{
+		Project:       proj,
+		Graph:         g,
+		Notes:         bible.ListNotes(g, ""),
+		NoteBacklinks: make(map[string][]string),
+		NoteEdges:     indexNoteEdges(g),
+		Outline:       outPtr,
+		ModSignature:  chaptersSignature(chapters, allComments, g),
+	}
+
+	for _, c := range allComments {
+		if c.Status == core.CommentOpen && c.Kind == kindSyncConflict {
+			snap.OpenSyncConflicts++
+		}
+	}
+
+	populateScenes(snap, chapters, gz, attrIdx, defAuthor, allComments, beatByScene, includeLint)
+
+	if stRep, sErr := stats.ComputeProjectStats(proj); sErr == nil {
+		snap.Stats = &stRep
+	}
+	if aRep, aErr := attribution.AnalyzeProject(proj); aErr == nil {
+		snap.Attribution = &aRep
+	}
+	return snap, nil
+}
+
+func loadActiveOutline(proj *storage.Project) (*outline.Outline, map[string]string) {
+	beatByScene := make(map[string]string)
+	ids, err := outline.ListOutlines(proj)
+	if err != nil || len(ids) == 0 {
+		return nil, beatByScene
+	}
+	target := ids[0]
+	if proj.Manifest.Novel != nil && proj.Manifest.Novel.ActiveOutline != "" &&
+		slices.Contains(ids, proj.Manifest.Novel.ActiveOutline) {
+		target = proj.Manifest.Novel.ActiveOutline
+	}
+	out, err := outline.LoadOutline(proj, target)
+	if err != nil {
+		return nil, beatByScene
+	}
+	for _, a := range out.Assignments {
+		for _, sid := range a.SceneIDs {
+			beatByScene[sid] = a.BeatID
+		}
+	}
+	return &out, beatByScene
+}
+
+func indexNoteEdges(g *bible.Graph) map[string][]core.Edge {
+	out := make(map[string][]core.Edge)
+	if g == nil {
+		return out
+	}
+	for _, e := range g.Edges {
+		out[e.From] = append(out[e.From], e)
+		if e.To != e.From {
+			out[e.To] = append(out[e.To], e)
+		}
+	}
+	return out
+}
+
+func populateScenes(
+	snap *DataSnapshot,
+	chapters []core.Chapter,
+	gz *linker.Gazetteer,
+	attrIdx *attribution.Index,
+	defAuthor string,
+	allComments []core.Comment,
+	beatByScene map[string]string,
+	includeLint bool,
+) {
+	backlinkSeen := make(map[string]map[string]bool)
+	for _, ch := range chapters {
+		sheets, _ := snap.Project.LoadSceneSheets(ch.ID)
+		sheetMap := make(map[int]core.SceneSheet, len(sheets))
+		for _, sh := range sheets {
+			sheetMap[sh.SceneInChap] = sh
+		}
+		for _, sc := range ch.Scenes {
+			sh := sheetMap[sc.SceneInChap]
+			mentions := scanSceneMentions(gz, sc, sh, backlinkSeen, snap.NoteBacklinks)
+			var attrSum attribution.UnitSummary
+			var attrSents []attribution.SentenceResult
+			if attrIdx != nil {
+				attrSum, attrSents = attrIdx.AnalyzePlain(sc.ID, sc.Title, sc.PlainText, defAuthor)
+			}
+			scComments := filterSceneComments(allComments, ch.ID, sc)
+			var lintRep *lint.NativeReport
+			if includeLint {
+				rep := lint.AnalyzeNative(sc.PlainText, false)
+				lintRep = &rep
+			}
+			snap.Scenes = append(snap.Scenes, SceneViewData{
+				ChapterID:      ch.ID,
+				ChapterNum:     ch.Number,
+				ChapterTitle:   ch.Title,
+				Scene:          sc,
+				Sheet:          sh,
+				BeatID:         beatByScene[sc.ID],
+				MentionsByPara: mentions,
+				AttrSummary:    attrSum,
+				AttrSentences:  attrSents,
+				Comments:       scComments,
+				LintReport:     lintRep,
+			})
+		}
+	}
+}
+
+func scanSceneMentions(
+	gz *linker.Gazetteer,
+	sc core.Scene,
+	sh core.SceneSheet,
+	seen map[string]map[string]bool,
+	backlinks map[string][]string,
+) map[int][]linker.Mention {
+	mentions := make(map[int][]linker.Mention)
+	if gz == nil {
+		return mentions
+	}
+	label := fmt.Sprintf("Ch%d.%d (%s)", sc.ChapterNum, sc.SceneInChap, sc.ID)
+	for _, p := range sc.Paragraphs {
+		ms := gz.ScanParagraph(p, sh.CastIDs)
+		if len(ms) > 0 {
+			mentions[p.Index] = ms
+		}
+		for _, m := range ms {
+			if seen[m.EntityID] == nil {
+				seen[m.EntityID] = make(map[string]bool)
+			}
+			if !seen[m.EntityID][sc.ID] {
+				seen[m.EntityID][sc.ID] = true
+				backlinks[m.EntityID] = append(backlinks[m.EntityID], label)
+			}
+		}
+	}
+	return mentions
+}
+
+func filterSceneComments(all []core.Comment, chID string, sc core.Scene) []core.Comment {
+	var out []core.Comment
+	for _, c := range all {
+		if c.Status != core.CommentOpen && c.Status != core.CommentInProgress {
+			continue
+		}
+		matchScene := c.TargetID == sc.ID || (c.SceneNum > 0 && c.SceneNum == sc.GlobalNum)
+		matchChapter := c.TargetID == chID && (c.Scope == core.ScopeChapter || c.Kind == kindSyncConflict)
+		if matchScene || matchChapter {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func chaptersSignature(chapters []core.Chapter, cmts []core.Comment, g *bible.Graph) string {
+	var sb strings.Builder
+	for _, ch := range chapters {
+		sb.WriteString(ch.ID)
+		sb.WriteByte(':')
+		sb.WriteString(ch.ContentHash)
+		sb.WriteByte(';')
+	}
+	fmt.Fprintf(&sb, "c=%d;", len(cmts))
+	if g != nil {
+		fmt.Fprintf(&sb, "n=%d;e=%d", len(g.Notes), len(g.Edges))
+	}
+	return sb.String()
+}
+
+// EnsureLint populates LintReport for sceneIdx on demand when the Lint layer is enabled.
+func (s *DataSnapshot) EnsureLint(sceneIdx int) {
+	if s == nil || sceneIdx < 0 || sceneIdx >= len(s.Scenes) {
+		return
+	}
+	if s.Scenes[sceneIdx].LintReport == nil {
+		rep := lint.AnalyzeNative(s.Scenes[sceneIdx].Scene.PlainText, false)
+		s.Scenes[sceneIdx].LintReport = &rep
+	}
+}
+
+// FindSceneIndex locates a scene index matching ID, global number string, chapter.scene, or title.
+func (s *DataSnapshot) FindSceneIndex(ref string) int {
+	if s == nil {
+		return -1
+	}
+	q := strings.TrimSpace(ref)
+	if q == "" {
+		return -1
+	}
+	for i, sv := range s.Scenes {
+		dotRef := fmt.Sprintf("%d.%d", sv.ChapterNum, sv.Scene.SceneInChap)
+		if sv.Scene.ID == q || strconv.Itoa(sv.Scene.GlobalNum) == q ||
+			dotRef == q || (sv.Scene.Title != "" && strings.EqualFold(sv.Scene.Title, q)) {
+			return i
+		}
+	}
+	return -1
+}
+
+// FindChapterFirstScene locates the first scene index belonging to chapterID.
+func (s *DataSnapshot) FindChapterFirstScene(chapterID string) int {
+	if s == nil || strings.TrimSpace(chapterID) == "" {
+		return -1
+	}
+	for i, sv := range s.Scenes {
+		if sv.ChapterID == chapterID {
+			return i
+		}
+	}
+	return -1
+}
+
+// FindNoteIndex resolves a Story Bible note index by ID, title, or alias.
+func (s *DataSnapshot) FindNoteIndex(ref string) int {
+	if s == nil || strings.TrimSpace(ref) == "" {
+		return -1
+	}
+	if s.Graph != nil {
+		if n, ok := bible.ResolveNote(s.Graph, ref); ok {
+			for i := range s.Notes {
+				if s.Notes[i].ID == n.ID {
+					return i
+				}
+			}
+		}
+	}
+	for i, n := range s.Notes {
+		if n.ID == ref || strings.EqualFold(n.Title, ref) {
+			return i
+		}
+	}
+	return -1
+}
+
+// EntitiesInParagraph returns unique Story Bible notes mentioned in a given scene & paragraph.
+func (s *DataSnapshot) EntitiesInParagraph(sceneIdx, paraIdx int) []core.Note {
+	if s == nil || sceneIdx < 0 || sceneIdx >= len(s.Scenes) || s.Graph == nil {
+		return nil
+	}
+	mentions := s.Scenes[sceneIdx].MentionsByPara[paraIdx]
+	if len(mentions) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(mentions))
+	var out []core.Note
+	for _, m := range mentions {
+		if seen[m.EntityID] {
+			continue
+		}
+		if n, ok := s.Graph.Notes[m.EntityID]; ok {
+			seen[m.EntityID] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// SearchLocal matches manuscript paragraphs and Story Bible notes against query.
+func (s *DataSnapshot) SearchLocal(query string) []SearchItem {
+	if s == nil {
+		return nil
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	var hits []SearchItem
+	for sIdx, sv := range s.Scenes {
+		for _, p := range sv.Scene.Paragraphs {
+			if q == "" || strings.Contains(strings.ToLower(p.PlainText), q) {
+				title := fmt.Sprintf(
+					"Ch %d.%d (%s) ¶%d", sv.ChapterNum, sv.Scene.SceneInChap, sv.Scene.ID, p.Index,
+				)
+				hits = append(hits, SearchItem{
+					Kind:     "scene",
+					ID:       sv.Scene.ID,
+					Title:    title,
+					Snippet:  truncateRunes(p.PlainText, maxSnippetRunes),
+					SceneIdx: sIdx,
+					ParaIdx:  p.Index,
+					NoteIdx:  -1,
+				})
+			}
+		}
+	}
+	for nIdx, n := range s.Notes {
+		hay := strings.ToLower(n.Title + " " + strings.Join(n.Aliases, " ") + " " + n.Body)
+		if q == "" || strings.Contains(hay, q) {
+			hits = append(hits, SearchItem{
+				Kind:     "note",
+				ID:       n.ID,
+				Title:    fmt.Sprintf("[%s] %s", n.Type, n.Title),
+				Snippet:  truncateRunes(strings.ReplaceAll(n.Body, "\n", " "), maxSnippetRunes),
+				SceneIdx: -1,
+				ParaIdx:  0,
+				NoteIdx:  nIdx,
+			})
+		}
+	}
+	return hits
+}
+
+func truncateRunes(s string, maxLen int) string {
+	s = strings.TrimSpace(s)
+	runes := []rune(s)
+	if len(runes) <= maxLen {
+		return s
+	}
+	if maxLen <= 1 {
+		return string(runes[:maxLen])
+	}
+	return string(runes[:maxLen-1]) + "…"
+}
+
+// IsProjectRelevantPath reports whether an external filesystem path may contain project data.
+func IsProjectRelevantPath(relPath string) bool {
+	clean := filepath.ToSlash(relPath)
+	return strings.HasPrefix(clean, "chapters/") ||
+		strings.HasPrefix(clean, "notes/") ||
+		strings.HasPrefix(clean, "comments/") ||
+		strings.HasPrefix(clean, "attribution/") ||
+		strings.HasPrefix(clean, "scenes/") ||
+		strings.HasPrefix(clean, "outlines/") ||
+		clean == "book.json"
+}

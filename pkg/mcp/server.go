@@ -26,6 +26,7 @@ import (
 	"github.com/darkliquid/novel-mcp/pkg/snapshot"
 	"github.com/darkliquid/novel-mcp/pkg/stats"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel-mcp/pkg/studio"
 	novelsync "github.com/darkliquid/novel-mcp/pkg/sync"
 	"github.com/darkliquid/novel-mcp/pkg/viz"
 )
@@ -121,6 +122,9 @@ func buildServerInstructions(proj *storage.Project, policy core.WritePolicy, aut
 	parts = append(parts,
 		"5. Pass expectedHash from read_chapter to write_scene/replace_passage, and use "+
 			"acquire_lock/release_lock for multi-step chapter edits.",
+		"6. Terminal companion (novel studio): call studio_status (or inspect project_overview.studioFocus) to see "+
+			"what scene, paragraph, or Bible note the user is viewing, and call studio_focus to highlight a "+
+			"scene, note, or display layer (entities|attribution|comments|lint) in their open TUI pane.",
 	)
 	return strings.Join(parts, "\n")
 }
@@ -189,24 +193,25 @@ type (
 		WordCount int    `json:"wordCount"`
 	}
 	overviewOut struct {
-		Title             string           `json:"title"`
-		Author            string           `json:"author"`
-		ActiveAuthor      string           `json:"activeAuthor"`
-		Series            string           `json:"series,omitempty"`
-		BookNumber        int              `json:"bookNumber,omitempty"`
-		SharedBibleRoot   string           `json:"sharedBibleRoot,omitempty"`
-		Sync              *core.SyncConfig `json:"sync,omitempty"`
-		ConfigSources     []string         `json:"configSources,omitempty"`
-		ProseFormat       string           `json:"proseFormat"`
-		WritePolicy       string           `json:"writePolicy"`
-		TotalWords        int              `json:"totalWords"`
-		ChapterCount      int              `json:"chapterCount"`
-		Scenes            []sceneBrief     `json:"scenes"`
-		NotesCount        int              `json:"notesCount"`
-		EdgesCount        int              `json:"edgesCount"`
-		OpenComments      int              `json:"openComments"`
-		OpenSyncConflicts int              `json:"openSyncConflicts,omitempty"`
-		WorkflowHints     []string         `json:"workflowHints,omitempty"`
+		Title             string             `json:"title"`
+		Author            string             `json:"author"`
+		ActiveAuthor      string             `json:"activeAuthor"`
+		Series            string             `json:"series,omitempty"`
+		BookNumber        int                `json:"bookNumber,omitempty"`
+		SharedBibleRoot   string             `json:"sharedBibleRoot,omitempty"`
+		Sync              *core.SyncConfig   `json:"sync,omitempty"`
+		ConfigSources     []string           `json:"configSources,omitempty"`
+		ProseFormat       string             `json:"proseFormat"`
+		WritePolicy       string             `json:"writePolicy"`
+		TotalWords        int                `json:"totalWords"`
+		ChapterCount      int                `json:"chapterCount"`
+		Scenes            []sceneBrief       `json:"scenes"`
+		NotesCount        int                `json:"notesCount"`
+		EdgesCount        int                `json:"edgesCount"`
+		OpenComments      int                `json:"openComments"`
+		OpenSyncConflicts int                `json:"openSyncConflicts,omitempty"`
+		WorkflowHints     []string           `json:"workflowHints,omitempty"`
+		StudioFocus       *studio.FocusState `json:"studioFocus,omitempty"`
 	}
 	seriesSearchIn struct {
 		Query string `json:"query"           jsonschema:"Search query across series books and shared World Bible"`
@@ -278,6 +283,25 @@ type (
 		Report    *attribution.ProjectReport   `json:"report,omitempty"`
 		Summary   *attribution.UnitSummary     `json:"summary,omitempty"`
 		Sentences []attribution.SentenceResult `json:"sentences,omitempty"`
+	}
+	studioFocusIn struct {
+		View          string   `json:"view,omitempty"           jsonschema:"manuscript|bible|outline|stats|search"`
+		Chapter       string   `json:"chapter,omitempty"        jsonschema:"Chapter number, ID, or title"`
+		Scene         string   `json:"scene,omitempty"          jsonschema:"Scene ref (num, ch.scene, ID, or title)"`
+		ParagraphIdx  int      `json:"paragraphIndex,omitempty" jsonschema:"0-based paragraph index to focus"`
+		Note          string   `json:"note,omitempty"           jsonschema:"Story Bible note ID, title, or alias"`
+		Layers        []string `json:"layers,omitempty"         jsonschema:"Layers: entities, attribution, comments, lint"`
+		SearchQuery   string   `json:"searchQuery,omitempty"    jsonschema:"Search query for search view"`
+		HighlightText string   `json:"highlightText,omitempty"  jsonschema:"Optional passage snippet to highlight"`
+	}
+	studioStatusOut struct {
+		Active          bool               `json:"active"`
+		Focus           *studio.FocusState `json:"focus,omitempty"`
+		ChapterTitle    string             `json:"chapterTitle,omitempty"`
+		SceneTitle      string             `json:"sceneTitle,omitempty"`
+		ParagraphText   string             `json:"paragraphText,omitempty"`
+		NoteTitle       string             `json:"noteTitle,omitempty"`
+		HoveredNoteName string             `json:"hoveredNoteName,omitempty"`
 	}
 	syncProjectIn struct {
 		Author  string `json:"author,omitempty"  jsonschema:"Author identity for stamping external human edits"`
@@ -531,6 +555,14 @@ func (s *Server) registerReadTools() {
 		Name:        "get_attribution",
 		Description: "Inspect 2-dimensional (Author x human/ai) word attribution overall or sentence-by-sentence for a scene/note.",
 	}, s.handleGetAttribution)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "studio_status",
+		Description: "Inspect what scene, paragraph, Story Bible note, and display layers the user is viewing in novel studio.",
+	}, s.handleStudioStatus)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "studio_focus",
+		Description: "Direct an open novel studio TUI pane to a scene, paragraph, Bible note, view mode, or display layer.",
+	}, s.handleStudioFocus)
 }
 
 func (s *Server) registerAnnotationTools() {
@@ -679,6 +711,7 @@ func (s *Server) handleProjectOverview(
 		OpenComments:      openCmts,
 		OpenSyncConflicts: openSyncConflicts,
 		WorkflowHints:     hints,
+		StudioFocus:       s.studioFocusForOverview(proj),
 	}, nil
 }
 
@@ -775,6 +808,13 @@ func (s *Server) handleReadChapter(
 	if err != nil {
 		return nil, readChapterOut{}, err
 	}
+	var scID string
+	var scNum int
+	if len(ch.Scenes) > 0 {
+		scID = ch.Scenes[0].ID
+		scNum = ch.Scenes[0].GlobalNum
+	}
+	s.recordStudioSceneFocus(proj, ch.ID, scID, scNum, 0, "mcp:read_chapter", "")
 	return nil, readChapterOut{Chapter: ch}, nil
 }
 
@@ -790,6 +830,11 @@ func (s *Server) handleReadScene(
 	scenes, err := resolveScenesSpec(proj, in.Scenes)
 	if err != nil {
 		return nil, readSceneOut{}, err
+	}
+	if len(scenes) > 0 {
+		s.recordStudioSceneFocus(
+			proj, scenes[0].ChapterID, scenes[0].ID, scenes[0].GlobalNum, 0, "mcp:read_scene", "",
+		)
 	}
 	return nil, readSceneOut{Scenes: scenes}, nil
 }
@@ -833,6 +878,7 @@ func (s *Server) handleReadNote(
 			edges = append(edges, e)
 		}
 	}
+	s.recordStudioNoteFocus(proj, n.ID, "mcp:read_note", "")
 	return nil, readNoteOut{Note: n, Edges: edges}, nil
 }
 
@@ -894,6 +940,9 @@ func (s *Server) handleGetDraftingContext(
 	pkt, err := rag.BuildDraftingContext(ctx, proj, db, emb, in.Scene, in.TailWords, in.RAGTopK)
 	if err != nil {
 		return nil, rag.DraftingContext{}, err
+	}
+	if ch, sc, sErr := proj.ResolveScene(in.Scene); sErr == nil {
+		s.recordStudioSceneFocus(proj, ch.ID, sc.ID, sc.GlobalNum, 0, "mcp:get_drafting_context", "")
 	}
 	return nil, pkt, nil
 }
@@ -1058,6 +1107,11 @@ func (s *Server) handleLintProse(
 	if in.IncludeDialogue {
 		mode = "include"
 	}
+	if in.Scene != "" {
+		if ch, sc, sErr := proj.ResolveScene(in.Scene); sErr == nil {
+			s.recordStudioSceneFocus(proj, ch.ID, sc.ID, sc.GlobalNum, 0, "mcp:lint_prose", studio.LayerLint)
+		}
+	}
 	return nil, lint.CombinedReport{
 		Source:       srcLabel,
 		DialogueMode: mode,
@@ -1112,7 +1166,8 @@ func (s *Server) handleGetAttribution(
 		return nil, attributionOut{}, err
 	}
 	defAuthor := attribution.ResolveAuthor(proj, "")
-	if _, sc, sErr := proj.ResolveScene(in.Target); sErr == nil {
+	if ch, sc, sErr := proj.ResolveScene(in.Target); sErr == nil {
+		s.recordStudioSceneFocus(proj, ch.ID, sc.ID, sc.GlobalNum, 0, "mcp:get_attribution", studio.LayerAttribution)
 		sum, res := idx.AnalyzePlain(sc.ID, sc.Title, sc.PlainText, defAuthor)
 		return nil, attributionOut{Summary: &sum, Sentences: res}, nil
 	}
@@ -1124,6 +1179,7 @@ func (s *Server) handleGetAttribution(
 	if !ok {
 		return nil, attributionOut{}, fmt.Errorf("target %q not found", in.Target)
 	}
+	s.recordStudioNoteFocus(proj, n.ID, "mcp:get_attribution", studio.LayerAttribution)
 	sum, res := idx.AnalyzePlain(attribution.NoteTargetID(n.ID), n.Title, attribution.NotePlainText(n), defAuthor)
 	return nil, attributionOut{Summary: &sum, Sentences: res}, nil
 }
@@ -1263,6 +1319,7 @@ func (s *Server) handleAddComment(
 			return cErr
 		}
 		created = c
+		s.recordStudioCommentFocus(proj, created, "mcp:add_comment")
 		return AppendJournal(proj, core.JournalEntry{
 			Actor:   s.actor,
 			Policy:  string(s.policy),
@@ -1310,6 +1367,7 @@ func (s *Server) handleApplyCommentSuggestion(
 			return aErr
 		}
 		updated = c
+		s.recordStudioCommentFocus(proj, updated, "mcp:apply_comment_suggestion")
 		if updated.SuggestedReplace != "" {
 			_, _ = attribution.RecordDiff(
 				proj,
@@ -1439,6 +1497,7 @@ func (s *Server) applySceneWrite(proj *storage.Project, in writeSceneIn) (writeS
 	}
 	totalWords, _ := proj.RecalcWordCount()
 	reanchorSavedComments(proj, ch.ID, ch.Number)
+	s.recordStudioSceneFocus(proj, ch.ID, sc.ID, sc.GlobalNum, 0, "mcp:write_scene", "")
 	if jErr := AppendJournal(proj, core.JournalEntry{
 		Actor:   s.actor,
 		Policy:  string(s.policy),
@@ -1530,6 +1589,7 @@ func (s *Server) applyPassageReplace(proj *storage.Project, in replacePassageIn)
 		)
 	}
 	totalWords, _ := proj.RecalcWordCount()
+	s.recordStudioSceneFocus(proj, ch.ID, sc.ID, sc.GlobalNum, 0, "mcp:replace_passage", "")
 	if jErr := AppendJournal(proj, core.JournalEntry{
 		Actor:   s.actor,
 		Policy:  string(s.policy),
@@ -1699,6 +1759,7 @@ func (s *Server) handleUpsertNote(
 			proj, attribution.NoteTargetID(saved.ID), prevBody, saved.Body,
 			s.author, s.actor, attribution.ModeAI,
 		)
+		s.recordStudioNoteFocus(proj, saved.ID, "mcp:upsert_note", "")
 		return AppendJournal(proj, core.JournalEntry{
 			Actor:   s.actor,
 			Policy:  string(s.policy),
