@@ -81,6 +81,14 @@ const (
 	crossStartY   = 5
 	crossEndX     = 7
 	checkBaseY    = 10
+	sparkLevels   = 8
+	shadeStepX    = 3
+	shadeStepY    = 3
+	thumbWidthPx  = 3
+	cursorBarW    = 3
+	starArm       = 3
+	pilcrowBarW   = 4
+	pilcrowLoopH  = 6
 )
 
 type termCell struct {
@@ -140,16 +148,13 @@ func (tr *termRenderer) renderLinesRGBA(lines []string) []byte {
 }
 
 func (tr *termRenderer) drawRune(img *image.RGBA, px, py int, c termCell) {
-	if c.ch == 0 || c.ch == ' ' {
+	if c.ch == 0 || c.ch == ' ' || c.ch == '\u00a0' {
 		return
 	}
 	if drawSpecialGlyph(img, px, py, c.ch, c.fg) {
 		return
 	}
-	r := c.ch
-	if r < asciiStart || r > asciiEnd {
-		r = '?'
-	}
+	r := normalizeGlyphRune(c.ch)
 	offset := int(r-asciiStart) * glyphBytes
 	for gy := range cellH {
 		for gx := range cellW {
@@ -162,11 +167,53 @@ func (tr *termRenderer) drawRune(img *image.RGBA, px, py int, c termCell) {
 	}
 }
 
+func normalizeGlyphRune(r rune) rune {
+	switch r {
+	case '‘', '’':
+		return '\''
+	case '“', '”':
+		return '"'
+	default:
+		if r < asciiStart || r > asciiEnd {
+			return '?'
+		}
+		return r
+	}
+}
+
 func drawSpecialGlyph(img *image.RGBA, px, py int, ch rune, fg color.RGBA) bool {
 	if drawBoxGlyph(img, px, py, ch, fg) {
 		return true
 	}
+	if drawBlockGlyph(img, px, py, ch, fg) {
+		return true
+	}
 	return drawSymbolGlyph(img, px, py, ch, fg)
+}
+
+func drawBlockGlyph(img *image.RGBA, px, py int, ch rune, fg color.RGBA) bool {
+	switch ch {
+	case '█':
+		fillRect(img, px, py, cellW, cellH, fg)
+		return true
+	case '▌':
+		fillRect(img, px, py, cursorBarW, cellH, fg)
+		return true
+	case '░':
+		for gy := 1; gy < cellH; gy += shadeStepY {
+			for gx := (gy / shadeStepY) % glyphStroke2; gx < cellW; gx += shadeStepX {
+				fillRect(img, px+gx, py+gy, 1, 1, fg)
+			}
+		}
+		return true
+	case '▁', '▂', '▃', '▄', '▅', '▆', '▇':
+		lvl := int(ch-'▁') + 1
+		h := max(glyphStroke2, cellH*lvl/sparkLevels)
+		fillRect(img, px, py+cellH-h, cellW-1, h, fg)
+		return true
+	default:
+		return false
+	}
 }
 
 func drawBoxGlyph(img *image.RGBA, px, py int, ch rune, fg color.RGBA) bool {
@@ -176,22 +223,25 @@ func drawBoxGlyph(img *image.RGBA, px, py int, ch rune, fg color.RGBA) bool {
 	case '─', '━', '—', '–':
 		fillRect(img, px, midY, cellW, 1, fg)
 		return true
-	case '│', '┃':
+	case '│':
 		fillRect(img, midX, py, 1, cellH, fg)
 		return true
-	case '┌', '┏':
+	case '┃':
+		fillRect(img, midX-1, py, thumbWidthPx, cellH, fg)
+		return true
+	case '┌', '┏', '╭':
 		fillRect(img, midX, midY, cellW-cellW/halfDiv, 1, fg)
 		fillRect(img, midX, midY, 1, cellH-cellH/halfDiv, fg)
 		return true
-	case '┐', '┓':
+	case '┐', '┓', '╮':
 		fillRect(img, px, midY, cellW/halfDiv+1, 1, fg)
 		fillRect(img, midX, midY, 1, cellH-cellH/halfDiv, fg)
 		return true
-	case '└', '┗':
+	case '└', '┗', '╰':
 		fillRect(img, midX, midY, cellW-cellW/halfDiv, 1, fg)
 		fillRect(img, midX, py, 1, cellH/halfDiv+1, fg)
 		return true
-	case '┘', '┛':
+	case '┘', '┛', '╯':
 		fillRect(img, px, midY, cellW/halfDiv+1, 1, fg)
 		fillRect(img, midX, py, 1, cellH/halfDiv+1, fg)
 		return true
@@ -223,6 +273,9 @@ func drawBoxGlyph(img *image.RGBA, px, py int, ch rune, fg color.RGBA) bool {
 func drawSymbolGlyph(img *image.RGBA, px, py int, ch rune, fg color.RGBA) bool {
 	midX := px + cellW/halfDiv
 	midY := py + cellH/halfDiv
+	if drawUIIconGlyph(img, px, py, midX, midY, ch, fg) {
+		return true
+	}
 	switch ch {
 	case '✓':
 		drawCheckmark(img, px, py, fg)
@@ -230,18 +283,76 @@ func drawSymbolGlyph(img *image.RGBA, px, py int, ch rune, fg color.RGBA) bool {
 	case '×':
 		drawCross(img, px, py, fg)
 		return true
-	case '•':
+	case '•', '·':
 		fillRect(img, midX-1, midY-1, thirdDiv, thirdDiv, fg)
 		return true
 	case '→':
 		fillRect(img, px+1, midY, cellW-thirdDiv, 1, fg)
 		fillRect(img, px+cellW-thirdDiv, midY-glyphStroke2, 1, arrowBarH, fg)
 		return true
+	case '←':
+		fillRect(img, px+glyphStroke2, midY, cellW-thirdDiv, 1, fg)
+		fillRect(img, px+glyphStroke2, midY-glyphStroke2, 1, arrowBarH, fg)
+		return true
+	case '↔':
+		fillRect(img, px+1, midY, cellW-glyphStroke2, 1, fg)
+		fillRect(img, px+1, midY-1, glyphStroke2, thirdDiv, fg)
+		fillRect(img, px+cellW-thirdDiv, midY-1, glyphStroke2, thirdDiv, fg)
+		return true
+	case '↵':
+		fillRect(img, px+checkSteps, py+checkBaseY-checkSteps, 1, arrowBarH, fg)
+		fillRect(img, px+glyphStroke2, py+checkBaseY, arrowBarH, 1, fg)
+		fillRect(img, px+glyphStroke2, py+checkBaseY-1, glyphStroke2, thirdDiv, fg)
+		return true
 	case '…':
 		dotY := py + cellH - ellipsisFootY
 		fillRect(img, px+1, dotY, 1, glyphStroke2, fg)
 		fillRect(img, px+ellipsisMidX, dotY, 1, glyphStroke2, fg)
 		fillRect(img, px+ellipsisEndX, dotY, 1, glyphStroke2, fg)
+		return true
+	default:
+		return false
+	}
+}
+
+func drawUIIconGlyph(img *image.RGBA, px, py, midX, midY int, ch rune, fg color.RGBA) bool {
+	switch ch {
+	case '▸', '▶':
+		for i := range starArm {
+			fillRect(img, px+glyphStroke2+i, midY-(starArm-1-i), 1, (starArm-i)*halfDiv-1, fg)
+		}
+		return true
+	case '▾':
+		for i := range starArm {
+			fillRect(img, px+glyphStroke2+i, midY-1+i, cellW-checkSteps-i*halfDiv, 1, fg)
+		}
+		return true
+	case '●':
+		fillRect(img, midX-glyphStroke2, midY-glyphStroke2, arrowBarH, arrowBarH, fg)
+		return true
+	case '○':
+		fillRect(img, midX-glyphStroke2, midY-glyphStroke2, arrowBarH, 1, fg)
+		fillRect(img, midX-glyphStroke2, midY+glyphStroke2, arrowBarH, 1, fg)
+		fillRect(img, midX-glyphStroke2, midY-glyphStroke2, 1, arrowBarH, fg)
+		fillRect(img, midX+glyphStroke2, midY-glyphStroke2, 1, arrowBarH, fg)
+		return true
+	case '✦', '★':
+		fillRect(img, midX, midY-starArm, 1, crossSteps, fg)
+		fillRect(img, midX-starArm, midY, crossSteps, 1, fg)
+		fillRect(img, midX-1, midY-1, thirdDiv, thirdDiv, fg)
+		return true
+	case '¶':
+		fillRect(img, px+thirdDiv, py+thirdDiv, pilcrowBarW, pilcrowLoopH, fg)
+		fillRect(img, midX+1, py+thirdDiv, 1, cellH-crossSteps, fg)
+		fillRect(img, midX+thirdDiv, py+thirdDiv, 1, cellH-crossSteps, fg)
+		return true
+	case '✎':
+		drawCheckmark(img, px, py, fg)
+		return true
+	case '⚠':
+		for i := range checkSteps {
+			fillRect(img, midX-i, py+checkBaseY-checkSteps+i, i*halfDiv+1, 1, fg)
+		}
 		return true
 	default:
 		return false
@@ -467,12 +578,20 @@ type recordedFrame struct {
 }
 
 func encodeMP4AndGIF(ctx context.Context, frames []recordedFrame, outDir string) (string, string, error) {
+	return encodeNamedMP4AndGIF(ctx, frames, outDir, "multi-author-demo")
+}
+
+func encodeNamedMP4AndGIF(
+	ctx context.Context,
+	frames []recordedFrame,
+	outDir, baseName string,
+) (string, string, error) {
 	tr, err := newTermRenderer()
 	if err != nil {
 		return "", "", err
 	}
-	mp4Path := filepath.Join(outDir, "multi-author-demo.mp4")
-	gifPath := filepath.Join(outDir, "multi-author-demo.gif")
+	mp4Path := filepath.Join(outDir, baseName+".mp4")
+	gifPath := filepath.Join(outDir, baseName+".gif")
 
 	var rawVideo bytes.Buffer
 	for _, fr := range frames {

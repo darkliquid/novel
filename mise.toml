@@ -34,6 +34,11 @@ description = "Record the split-pane multi-author product demo to docs/demo"
 run = "mkdir -p .tmp docs/demo && go build -trimpath -o novel ./cmd/novel && ./novel demo --out-dir docs/demo"
 sources = ["**/*.go", "pkg/lint/assets/**/*"]
 
+[tasks.studio-demo]
+description = "Record the interactive novel studio TUI demo to docs/demo"
+run = "mkdir -p .tmp docs/demo && go build -trimpath -o novel ./cmd/novel && ./novel demo --studio --out-dir docs/demo"
+sources = ["**/*.go", "pkg/lint/assets/**/*"]
+
 [tasks.fuzz]
 description = "Run fuzz smoke tests on parsers, linker, and comment re-anchoring"
 run = """

@@ -1,5 +1,9 @@
 # `novel studio` — Terminal-Centric Companion Viewer
 
+![novel studio TUI Demo](demo/studio-demo.gif)
+
+*Recorded via `mise run studio-demo` ([MP4](demo/studio-demo.mp4) · [Asciinema `.cast`](demo/studio-demo.cast)).*
+
 `novel studio` is a lightweight, single-view Bubble Tea v2 terminal UI designed to run alongside your AI agent or editor inside a split-pane terminal multiplexer (`herdr`, `tmux`, or `zellij`).
 
 Rather than turning `novel` into a monolithic multi-pane IDE, **`novel studio` embraces the Unix philosophy**:

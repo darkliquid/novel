@@ -13,15 +13,32 @@ var (
 	demoOutDir     string
 	demoVerifyOnly bool
 	demoFast       bool
+	demoStudioOnly bool
 )
 
 var demoCmd = &cobra.Command{
 	Use:   "demo",
-	Short: "Run the 7-act multi-author E2E workflow and optionally record a split-pane tmux demo",
+	Short: "Run demo scenarios (studio TUI showcase and 7-act multi-author workflow)",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		recordDir := demoOutDir
 		if demoVerifyOnly {
 			recordDir = ""
+		}
+		if demoStudioOnly {
+			sRep, sErr := e2e.RunStudioDemoScenario(cmd.Context(), e2e.Options{
+				RecordDir:  recordDir,
+				FastRecord: demoFast,
+			})
+			if sErr != nil {
+				return sErr
+			}
+			if flagJSON {
+				return printJSON(sRep)
+			}
+			fmt.Printf("Recorded Studio TUI demo (%d frames across %d steps, work=%s)\n",
+				sRep.FrameCount, len(sRep.Steps), sRep.WorkRoot)
+			printDemoArtifacts(sRep.Artifacts)
+			return nil
 		}
 		exe, _ := os.Executable()
 		rep, err := e2e.RunMultiAuthorScenario(cmd.Context(), e2e.Options{
@@ -50,17 +67,25 @@ var demoCmd = &cobra.Command{
 			}
 			fmt.Println()
 		}
-		if rep.Artifacts != nil {
-			fmt.Printf("Recorded artifacts:\n  - %s\n  - %s\n  - %s\n  - %s\n",
-				rep.Artifacts.CastPath, rep.Artifacts.GIFPath, rep.Artifacts.MP4Path, rep.Artifacts.TapePath)
-		}
+		printDemoArtifacts(rep.Artifacts)
 		return nil
 	},
 }
 
+func printDemoArtifacts(arts *e2e.Artifacts) {
+	if arts == nil {
+		return
+	}
+	fmt.Printf("Recorded artifacts:\n  - %s\n  - %s\n  - %s\n  - %s\n",
+		arts.CastPath, arts.GIFPath, arts.MP4Path, arts.TapePath)
+}
+
 func init() {
 	demoCmd.Flags().StringVar(&demoOutDir, "out-dir", "docs/demo", "Output directory for cast/gif/mp4/tape files")
-	demoCmd.Flags().BoolVar(&demoVerifyOnly, "verify-only", false, "Run assertions headlessly without tmux recording")
+	demoCmd.Flags().BoolVar(&demoVerifyOnly, "verify-only", false, "Run assertions headlessly without recording")
 	demoCmd.Flags().BoolVar(&demoFast, "fast", false, "Shorten visual pause durations while recording")
+	demoCmd.Flags().BoolVar(
+		&demoStudioOnly, "studio", false, "Run and record the interactive novel studio TUI showcase",
+	)
 	rootCmd.AddCommand(demoCmd)
 }

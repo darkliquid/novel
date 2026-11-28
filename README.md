@@ -4,10 +4,15 @@
 
 Built to work cleanly alongside local-first writing apps—and heavily inspired by both **[NEO Editor](https://github.com/hughhowey/neo)** (by Hugh Howey) and **[MondoWrite](https://mondowrite.app)** (by Sébastien Piconnier)—`novel` lets humans edit in their favorite UI while AI agents and terminal workflows collaborate safely on the exact same project directory.
 
+![novel studio TUI Demo](docs/demo/studio-demo.gif)
+
+*Interactive `novel studio` TUI (`novel demo --studio --out-dir docs/demo` · [MP4](docs/demo/studio-demo.mp4) · [Asciinema `.cast`](docs/demo/studio-demo.cast) · [Full Studio Guide](docs/STUDIO.md)) — showcasing centered manuscript reading & Spine (`T`), toggleable right-margin Display Layers (`e`/`a`/`c`/`t`/`l`), Quick Review tagging (`v` + `s`/`u`/`y`), Zen Mode (`z`), in-place prose editing (`E`), split Story Bible & `h-m-m` relationship tree (`x`), Outline Dramaturgy & Act Corkboard (`m`), Stats Telemetry & Snapshot Trends, Search preview, and derived theme presets.*
+
 ---
 
 ## Table of Contents
 
+- [`novel studio` — Interactive Terminal UI](docs/STUDIO.md)
 - [Inspirations & Ecosystem Compatibility](#inspirations--ecosystem-compatibility)
   - [Working Side-by-Side with NEO Editor](#working-side-by-side-with-neo-editor)
   - [Using & Migrating from MondoWrite](#using--migrating-from-mondowrite)
@@ -490,11 +495,7 @@ novel sync --hub ~/Dropbox/SharedHub --author Alice
 novel sync --git --author Bob
 ```
 
-See **[docs/MULTI_AUTHOR.md](docs/MULTI_AUTHOR.md)** for risks, folder layout, and full Folder-Hub vs. Git sync workflows.
-
-![Multi-Author Split-Pane Demo](docs/demo/multi-author-demo.gif)
-
-*Recorded via `mise run demo` ([MP4](docs/demo/multi-author-demo.mp4) · [Asciinema `.cast`](docs/demo/multi-author-demo.cast)) — Alice & Bob collaborating through parallel agents, off-terminal external edits, 2D `(Author × Mode)` attribution, conflict resolution, and `pre-sync` snapshot rollback.*
+See **[docs/MULTI_AUTHOR.md](docs/MULTI_AUTHOR.md)** for risks, folder layout, Folder-Hub vs. Git sync workflows, and the recorded split-pane multi-author demo video (`mise run demo`).
 
 ---
 
@@ -548,10 +549,11 @@ mise run fmt      # Format all Go sources
 mise run lint     # Strict golangci-lint v2 check
 mise run vuln     # Run govulncheck vulnerability scan
 mise run test     # Run all unit and integration tests
-mise run e2e      # Run the 7-act multi-author end-to-end suite
-mise run fuzz     # Run fuzz smoke tests on parsers, linker, and comment re-anchoring
-mise run demo     # Record the 2-pane tmux demo (.cast, .gif, .mp4, .tape) into docs/demo/
-mise run build    # Build static pure-Go binary (./novel)
+mise run e2e         # Run the 7-act multi-author end-to-end suite
+mise run fuzz        # Run fuzz smoke tests on parsers, linker, and comment re-anchoring
+mise run studio-demo # Record the interactive studio TUI demo (.cast, .gif, .mp4, .tape) into docs/demo/
+mise run demo        # Record the 2-pane multi-author tmux demo into docs/demo/
+mise run build       # Build static pure-Go binary (./novel)
 mise run ci       # Full local CI pipeline
 ```
 
