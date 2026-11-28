@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/help"
@@ -17,28 +18,44 @@ import (
 )
 
 const (
+	// ColWidth80 sets the centered reading column to classic 80-character width.
+	ColWidth80 = 80
+	// ColWidth120 sets the centered reading column to wide 120-character width.
+	ColWidth120 = 120
+	// ColWidthFull stretches the reading column across the available terminal width.
+	ColWidthFull = -1
+	// ColWidthStep defines the increment used by +/- manual column width adjustments.
+	ColWidthStep = 10
+
+	colWidthMinCustom     = 40
+	colWidthMaxCustom     = 500
 	defaultWidth          = 100
 	defaultHeight         = 32
 	minProseWidth         = 40
-	maxProseWidth         = 82
-	outerChromeLines      = 5
+	colMarginPad          = 4
+	cardBorderPad         = 4
+	proseGutterWidth      = 2
+	wideProgressThreshold = 116
+	wideTableMinWidth     = 96
+	outerBottomLines      = 2
 	minInnerHeight        = 6
 	minProseViewportLines = 4
 	minListRows           = 4
-	outlineChromeLines    = 5
-	searchChromeLines     = 2
-	dividerPad            = 12
+	outlineChromeLines    = 6
+	searchChromeLines     = 3
 	titleMaxRunes         = 22
-	prosePadWidth         = 6
 	bibleListMaxItems     = 6
-	bibleBodyPadWidth     = 4
-	synopsisMaxRunes      = 36
+	synopsisMaxRunes      = 28
 	maxListItems          = 14
 	pctFactor             = 100.0
-	attrPreviewMaxChars   = 64
-	noteSnippetMaxChars   = 110
+	attrPreviewMaxChars   = 56
+	noteSnippetMaxChars   = 96
 	crutchPreviewLimit    = 3
 	maxSearchResultShown  = 18
+	progressBarCells      = 8
+	progressHalfDivisor   = 2
+	wordsThousandFloat    = 1000.0
+	wordsThousandInt      = 1000
 )
 
 // ViewState captures the interactive viewport and overlay configuration of one studio pane.
@@ -53,9 +70,12 @@ type ViewState struct {
 	SearchQuery       string
 	SearchInputActive bool
 	SearchInputView   string
+	JumpInputActive   bool
+	JumpInputView     string
 	ShowFullHelp      bool
 	Layers            []DisplayLayer
 	Follow            bool
+	ColumnWidth       int
 	HighlightText     string
 	LastSource        string
 	StatusBanner      string
@@ -63,7 +83,58 @@ type ViewState struct {
 	Height            int
 }
 
+// ParseColumnWidth parses a CLI or user column-width spec ("80", "120", "full", or integer).
+func ParseColumnWidth(spec string) (int, error) {
+	q := strings.ToLower(strings.TrimSpace(spec))
+	switch q {
+	case "", "80", "80c":
+		return ColWidth80, nil
+	case "120", "120c":
+		return ColWidth120, nil
+	case "full", "max", "wide", "100%":
+		return ColWidthFull, nil
+	}
+	trimmed := strings.TrimSuffix(q, "c")
+	n, err := strconv.Atoi(trimmed)
+	if err != nil {
+		return 0, fmt.Errorf("invalid column width %q: expected 80, 120, full, or an integer", spec)
+	}
+	if n < colWidthMinCustom || n > colWidthMaxCustom {
+		return 0, fmt.Errorf("column width %d out of range [%d, %d]", n, colWidthMinCustom, colWidthMaxCustom)
+	}
+	return n, nil
+}
+
+// FormatColumnWidthLabel returns a compact status pill label for the active column mode.
+func FormatColumnWidthLabel(colWidth, termWidth int) string {
+	switch {
+	case colWidth == ColWidthFull:
+		return fmt.Sprintf("FULL(%dc)", resolveColumnWidth(termWidth, colWidth))
+	case colWidth <= 0 || colWidth == ColWidth80:
+		return "80c"
+	case colWidth == ColWidth120:
+		return "120c"
+	default:
+		return fmt.Sprintf("%dc", colWidth)
+	}
+}
+
+func resolveColumnWidth(termWidth, colWidth int) int {
+	if termWidth <= 0 {
+		termWidth = defaultWidth
+	}
+	maxFit := max(minProseWidth, termWidth-colMarginPad)
+	if colWidth == ColWidthFull {
+		return maxFit
+	}
+	if colWidth <= 0 {
+		colWidth = ColWidth80
+	}
+	return clampRange(colWidth, minProseWidth, maxFit)
+}
+
 type studioPalette struct {
+	brand       lipgloss.Style
 	header      lipgloss.Style
 	tabActive   lipgloss.Style
 	tabIdle     lipgloss.Style
@@ -71,6 +142,12 @@ type studioPalette struct {
 	layerOff    lipgloss.Style
 	followOn    lipgloss.Style
 	followOff   lipgloss.Style
+	widthBadge  lipgloss.Style
+	conflictTag lipgloss.Style
+	divider     lipgloss.Style
+	card        lipgloss.Style
+	sceneCard   lipgloss.Style
+	drawerCard  lipgloss.Style
 	sectionHdr  lipgloss.Style
 	cursorBar   lipgloss.Style
 	prose       lipgloss.Style
@@ -86,6 +163,12 @@ type studioPalette struct {
 	comment     lipgloss.Style
 	lintWarn    lipgloss.Style
 	selectedRow lipgloss.Style
+	progLabel   lipgloss.Style
+	progFill    lipgloss.Style
+	progChap    lipgloss.Style
+	progAct     lipgloss.Style
+	progNovel   lipgloss.Style
+	progEmpty   lipgloss.Style
 	help        help.Model
 }
 
@@ -96,20 +179,39 @@ func newPalette(width int) studioPalette {
 		h.SetWidth(width)
 	}
 	return studioPalette{
-		header: lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#F4F4F5")).Padding(0, 1),
+		brand: lipgloss.NewStyle().Bold(true).
+			Foreground(lipgloss.Color("#0F172A")).Background(lipgloss.Color("#38BDF8")).Padding(0, 1),
+		header: lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#F8FAFC")).Padding(0, 1),
 		tabActive: lipgloss.NewStyle().Bold(true).
-			Foreground(lipgloss.Color("#111827")).Background(lipgloss.Color("#93C5FD")).Padding(0, 1),
-		tabIdle: lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF")).Padding(0, 1),
+			Foreground(lipgloss.Color("#0F172A")).Background(lipgloss.Color("#93C5FD")).Padding(0, 1),
+		tabIdle: lipgloss.NewStyle().Foreground(lipgloss.Color("#94A3B8")).Padding(0, 1),
 		layerOn: lipgloss.NewStyle().Bold(true).
-			Foreground(lipgloss.Color("#111827")).Background(lipgloss.Color("#86EFAC")).Padding(0, 1),
-		layerOff:    lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Padding(0, 1),
-		followOn:    lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#34D399")),
-		followOff:   lipgloss.NewStyle().Foreground(lipgloss.Color("#FBBF24")),
-		sectionHdr:  lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E5E7EB")),
-		cursorBar:   lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#60A5FA")),
-		prose:       lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB")),
+			Foreground(lipgloss.Color("#064E3B")).Background(lipgloss.Color("#6EE7B7")).Padding(0, 1),
+		layerOff:  lipgloss.NewStyle().Foreground(lipgloss.Color("#64748B")).Padding(0, 1),
+		followOn:  lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#34D399")),
+		followOff: lipgloss.NewStyle().Foreground(lipgloss.Color("#FBBF24")),
+		widthBadge: lipgloss.NewStyle().Bold(true).
+			Foreground(lipgloss.Color("#E0F2FE")).Background(lipgloss.Color("#1E3A8A")).Padding(0, 1),
+		conflictTag: lipgloss.NewStyle().Bold(true).
+			Foreground(lipgloss.Color("#450A0A")).Background(lipgloss.Color("#FCA5A5")).Padding(0, 1),
+		divider: lipgloss.NewStyle().Foreground(lipgloss.Color("#334155")),
+		card: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("#334155")).
+			Padding(0, 1),
+		sceneCard: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("#38BDF8")).
+			Padding(0, 1),
+		drawerCard: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("#475569")).
+			Padding(0, 1),
+		sectionHdr:  lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E2E8F0")),
+		cursorBar:   lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#38BDF8")),
+		prose:       lipgloss.NewStyle().Foreground(lipgloss.Color("#E2E8F0")),
 		proseActive: lipgloss.NewStyle().Foreground(lipgloss.Color("#FFFFFF")),
-		muted:       lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF")),
+		muted:       lipgloss.NewStyle().Foreground(lipgloss.Color("#94A3B8")),
 		entityChar:  lipgloss.NewStyle().Bold(true).Underline(true).Foreground(lipgloss.Color("#FCD34D")),
 		entityLoc:   lipgloss.NewStyle().Bold(true).Underline(true).Foreground(lipgloss.Color("#67E8F9")),
 		entityOther: lipgloss.NewStyle().Bold(true).Underline(true).Foreground(lipgloss.Color("#C4B5FD")),
@@ -120,6 +222,12 @@ func newPalette(width int) studioPalette {
 		comment:     lipgloss.NewStyle().Foreground(lipgloss.Color("#FDE68A")),
 		lintWarn:    lipgloss.NewStyle().Foreground(lipgloss.Color("#FB923C")),
 		selectedRow: lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#93C5FD")),
+		progLabel:   lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#CBD5E1")),
+		progFill:    lipgloss.NewStyle().Foreground(lipgloss.Color("#38BDF8")),
+		progChap:    lipgloss.NewStyle().Foreground(lipgloss.Color("#34D399")),
+		progAct:     lipgloss.NewStyle().Foreground(lipgloss.Color("#A78BFA")),
+		progNovel:   lipgloss.NewStyle().Foreground(lipgloss.Color("#FBBF24")),
+		progEmpty:   lipgloss.NewStyle().Foreground(lipgloss.Color("#334155")),
 		help:        h,
 	}
 }
@@ -135,39 +243,89 @@ func RenderFrame(snap *DataSnapshot, st ViewState) string {
 		height = defaultHeight
 	}
 	pal := newPalette(width)
-	innerHeight := max(minInnerHeight, height-outerChromeLines)
+	colWidth := resolveColumnWidth(width, st.ColumnWidth)
 
 	title := "Untitled"
 	if snap != nil && snap.Project != nil && snap.Project.Manifest.Title != "" {
 		title = snap.Project.Manifest.Title
 	}
-	var out strings.Builder
-	out.WriteString(renderTopBar(pal, title, snap, st))
-	out.WriteByte('\n')
-	out.WriteString(pal.muted.Render(strings.Repeat("─", min(width, maxProseWidth+dividerPad))))
-	out.WriteByte('\n')
+	topChrome := buildTopChrome(pal, title, snap, st, width)
+	footer := renderFooterBar(pal, snap, st, width)
+	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
+	innerHeight := max(minInnerHeight, height-chromeLines)
 
+	var body string
 	switch st.View {
 	case ViewManuscript:
-		out.WriteString(renderManuscript(pal, snap, st, width, innerHeight))
+		body = renderManuscript(pal, snap, st, width, colWidth, innerHeight)
 	case ViewBible:
-		out.WriteString(renderBible(pal, snap, st, width))
+		body = centerColumnBlock(renderBible(pal, snap, st, colWidth), colWidth, width)
 	case ViewOutline:
-		out.WriteString(renderOutline(pal, snap, st, innerHeight))
+		outWidth := wideCenterWidth(width, colWidth)
+		body = centerColumnBlock(renderOutline(pal, snap, st, outWidth, innerHeight), outWidth, width)
 	case ViewStats:
-		out.WriteString(renderStats(pal, snap, width))
+		statWidth := wideCenterWidth(width, colWidth)
+		body = centerColumnBlock(renderStats(pal, snap, statWidth), statWidth, width)
 	case ViewSearch:
-		out.WriteString(renderSearch(pal, snap, st, innerHeight))
+		body = centerColumnBlock(renderSearch(pal, snap, st, colWidth, innerHeight), colWidth, width)
 	}
 
+	var out strings.Builder
+	out.WriteString(topChrome)
 	out.WriteByte('\n')
-	out.WriteString(pal.muted.Render(strings.Repeat("─", min(width, maxProseWidth+dividerPad))))
+	out.WriteString(body)
 	out.WriteByte('\n')
-	out.WriteString(renderFooterBar(pal, st))
+	out.WriteString(pal.divider.Render(strings.Repeat("─", width)))
+	out.WriteByte('\n')
+	out.WriteString(footer)
 	return out.String()
 }
 
-func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewState) string {
+func wideCenterWidth(termWidth, colWidth int) int {
+	if colWidth >= wideTableMinWidth {
+		return colWidth
+	}
+	return clampRange(termWidth-colMarginPad, colWidth, max(colWidth, wideTableMinWidth))
+}
+
+func buildTopChrome(pal studioPalette, title string, snap *DataSnapshot, st ViewState, width int) string {
+	var sb strings.Builder
+	sb.WriteString(renderTopBar(pal, title, snap, st, width))
+	if snap != nil && len(snap.Scenes) > 0 {
+		sb.WriteByte('\n')
+		sb.WriteString(pal.divider.Render(strings.Repeat("─", width)))
+		sb.WriteByte('\n')
+		sb.WriteString(renderProgressStrip(pal, snap, st, width))
+	}
+	sb.WriteByte('\n')
+	sb.WriteString(pal.divider.Render(strings.Repeat("─", width)))
+	return sb.String()
+}
+
+func fullWidthRow(left, right string, width int) string {
+	if right == "" {
+		return lipgloss.PlaceHorizontal(width, lipgloss.Left, left)
+	}
+	lw := lipgloss.Width(left)
+	rw := lipgloss.Width(right)
+	if lw+rw+1 < width {
+		return left + strings.Repeat(" ", width-lw-rw) + right
+	}
+	return left + " " + right
+}
+
+func centerColumnBlock(block string, colWidth, termWidth int) string {
+	if strings.TrimSpace(block) == "" {
+		return ""
+	}
+	if termWidth <= colWidth+1 {
+		return block
+	}
+	aligned := lipgloss.PlaceHorizontal(colWidth, lipgloss.Left, block)
+	return lipgloss.PlaceHorizontal(termWidth, lipgloss.Center, aligned)
+}
+
+func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewState, width int) string {
 	tabs := []struct {
 		mode  ViewMode
 		label string
@@ -178,24 +336,28 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 		{ViewStats, "4:Stats"},
 		{ViewSearch, "5:Search"},
 	}
-	var parts []string
-	parts = append(parts, pal.header.Render("📖 "+truncateRunes(title, titleMaxRunes)))
+	var leftParts []string
+	leftParts = append(leftParts, pal.brand.Render("✦ STUDIO"), pal.header.Render(truncateRunes(title, titleMaxRunes)))
 	for _, t := range tabs {
 		if st.View == t.mode {
-			parts = append(parts, pal.tabActive.Render(t.label))
+			leftParts = append(leftParts, pal.tabActive.Render(t.label))
 		} else {
-			parts = append(parts, pal.tabIdle.Render(t.label))
+			leftParts = append(leftParts, pal.tabIdle.Render(t.label))
 		}
 	}
+
 	followStr := pal.followOff.Render("follow:OFF")
 	if st.Follow {
 		followStr = pal.followOn.Render("follow:ON")
 	}
-	parts = append(parts, " "+followStr)
-	if snap != nil && snap.OpenSyncConflicts > 0 {
-		parts = append(parts, pal.conflict.Render(fmt.Sprintf(" ⚠ %d conflict(s)", snap.OpenSyncConflicts)))
+	rightParts := []string{
+		pal.widthBadge.Render("col:" + FormatColumnWidthLabel(st.ColumnWidth, width)),
+		followStr,
 	}
-	topLine := strings.Join(parts, " ")
+	if snap != nil && snap.OpenSyncConflicts > 0 {
+		rightParts = append(rightParts, pal.conflictTag.Render(fmt.Sprintf("⚠ %d conflict", snap.OpenSyncConflicts)))
+	}
+	topLine := fullWidthRow(strings.Join(leftParts, " "), strings.Join(rightParts, " "), width)
 
 	layerDefs := []struct {
 		layer DisplayLayer
@@ -214,104 +376,236 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 			layerPills = append(layerPills, pal.layerOff.Render(" "+ld.key+" "))
 		}
 	}
-	layerLine := pal.muted.Render("Layers:") + " " + strings.Join(layerPills, " ")
+	layerLeft := pal.muted.Render("Layers:") + " " + strings.Join(layerPills, " ")
 	if st.LastSource != "" {
-		layerLine += "  " + pal.muted.Render("via "+st.LastSource)
+		layerLeft += "  " + pal.muted.Render("via "+st.LastSource)
 	}
+	navHint := pal.muted.Render("j/k:¶  n/p:Sc  N/P:Ch  (/):Act  g/G:Start/End  J:Jump  w/+/-:Width")
+	layerLine := fullWidthRow(layerLeft, navHint, width)
 	return topLine + "\n" + layerLine
 }
 
-func renderFooterBar(pal studioPalette, st ViewState) string {
+func renderProgressStrip(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
+	sIdx := clampIndex(st.SceneIdx, len(snap.Scenes))
+	sv := snap.Scenes[sIdx]
+	cells := formatAllProgressCells(pal, snap, sv, st, sIdx)
+	if width >= wideProgressThreshold {
+		row := strings.Join(cells, "   ")
+		return fullWidthRow(row, "", width)
+	}
+	row1 := fullWidthRow(cells[0], cells[1], width)
+	row2 := fullWidthRow(cells[2], cells[3], width)
+	return row1 + "\n" + row2
+}
+
+func formatAllProgressCells(
+	pal studioPalette,
+	snap *DataSnapshot,
+	sv SceneViewData,
+	st ViewState,
+	sIdx int,
+) []string {
+	totalParas := len(sv.Scene.Paragraphs)
+	pPos := 0
+	if totalParas > 0 {
+		pPos = clampIndex(st.ParaIdx, totalParas) + 1
+	}
+	sceneRatio := safeRatio(pPos, max(1, totalParas))
+	sceneBar := fmt.Sprintf("%s %s %s %3.0f%%",
+		pal.progLabel.Render(fmt.Sprintf("Sc %d.%d", sv.ChapterNum, sv.Scene.SceneInChap)),
+		pal.muted.Render(fmt.Sprintf("¶%d/%d", pPos, totalParas)),
+		renderMiniBar(pal.progFill, pal.progEmpty, sceneRatio),
+		sceneRatio*pctFactor,
+	)
+
+	chapScenePos := max(1, sv.Scene.SceneInChap)
+	chapSceneTotal := max(chapScenePos, sv.ScenesInChap)
+	chapWordsDone := sv.ChapWordsBefore + int(math.Round(float64(sv.Scene.WordCount)*sceneRatio))
+	chapRatio := safeRatio(chapScenePos, chapSceneTotal)
+	if sv.ChapterWords > 0 {
+		chapRatio = safeRatio(chapWordsDone, sv.ChapterWords)
+	}
+	chapBar := fmt.Sprintf("%s %s %s %3.0f%%",
+		pal.progLabel.Render(fmt.Sprintf("Ch %d/%d", sv.ChapterNum, max(1, sv.TotalChapters))),
+		pal.muted.Render(fmt.Sprintf("Sc%d/%d", chapScenePos, chapSceneTotal)),
+		renderMiniBar(pal.progChap, pal.progEmpty, chapRatio),
+		chapRatio*pctFactor,
+	)
+
+	actRatio := safeRatio(sv.ActSceneIdx, max(1, sv.ActSceneTotal))
+	actBar := fmt.Sprintf("%s %s %s %3.0f%%",
+		pal.progLabel.Render(sv.ActName),
+		pal.muted.Render(fmt.Sprintf("Sc%d/%d", sv.ActSceneIdx, max(1, sv.ActSceneTotal))),
+		renderMiniBar(pal.progAct, pal.progEmpty, actRatio),
+		actRatio*pctFactor,
+	)
+
+	novelWordsDone := sv.NovelWordsBefore + int(math.Round(float64(sv.Scene.WordCount)*sceneRatio))
+	novelRatio := safeRatio(sIdx+1, len(snap.Scenes))
+	if snap.TotalWords > 0 {
+		novelRatio = safeRatio(novelWordsDone, snap.TotalWords)
+	}
+	novelWordsLabel := fmt.Sprintf("%s/%sw", formatCompactWords(novelWordsDone), formatCompactWords(snap.TotalWords))
+	novelBar := fmt.Sprintf("%s %s %s %3.0f%%",
+		pal.progLabel.Render("Novel"),
+		pal.muted.Render(fmt.Sprintf("#%d/%d·%s", sIdx+1, len(snap.Scenes), novelWordsLabel)),
+		renderMiniBar(pal.progNovel, pal.progEmpty, novelRatio),
+		novelRatio*pctFactor,
+	)
+	return []string{sceneBar, chapBar, actBar, novelBar}
+}
+
+func renderMiniBar(fillStyle, emptyStyle lipgloss.Style, ratio float64) string {
+	clamped := math.Max(0, math.Min(1, ratio))
+	filled := int(math.Round(clamped * progressBarCells))
+	return fillStyle.Render(strings.Repeat("█", filled)) +
+		emptyStyle.Render(strings.Repeat("░", progressBarCells-filled))
+}
+
+func safeRatio(num, den int) float64 {
+	if den <= 0 {
+		return 0
+	}
+	r := float64(num) / float64(den)
+	if r < 0 {
+		return 0
+	}
+	if r > 1 {
+		return 1
+	}
+	return r
+}
+
+func formatCompactWords(words int) string {
+	if words >= wordsThousandInt {
+		return fmt.Sprintf("%.1fk", float64(words)/wordsThousandFloat)
+	}
+	return strconv.Itoa(words)
+}
+
+func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
+	if st.JumpInputActive {
+		prompt := st.JumpInputView
+		if prompt == "" {
+			prompt = pal.sectionHdr.Render("Jump to: █")
+		}
+		return fullWidthRow(prompt, pal.muted.Render("(Examples: start | end | ch2 | 2.1 | #5 | act2 | p10)"), width)
+	}
 	if st.SearchInputActive {
 		if st.SearchInputView != "" {
-			return st.SearchInputView + "  " + pal.muted.Render("(Enter:apply  Esc:cancel)")
+			return fullWidthRow(st.SearchInputView, pal.muted.Render("(Enter:apply  Esc:cancel)"), width)
 		}
-		return pal.sectionHdr.Render("Search: "+st.SearchQuery+"█") +
-			"  " + pal.muted.Render("(Enter:apply  Esc:cancel)")
+		return fullWidthRow(
+			pal.sectionHdr.Render("Search: "+st.SearchQuery+"█"),
+			pal.muted.Render("(Enter:apply  Esc:cancel)"),
+			width,
+		)
 	}
 	pal.help.ShowAll = st.ShowFullHelp
 	helpText := pal.help.View(defaultKeyMap())
+	right := ""
 	if st.StatusBanner != "" {
-		return pal.followOn.Render(st.StatusBanner) + "  " + helpText
+		right = pal.followOn.Render("● " + st.StatusBanner)
+	} else if snap != nil && len(snap.Scenes) > 0 && st.View == ViewManuscript {
+		sv := snap.Scenes[clampIndex(st.SceneIdx, len(snap.Scenes))]
+		if len(sv.Scene.Paragraphs) > 0 {
+			pPos := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs)) + 1
+			right = pal.muted.Render(fmt.Sprintf("¶ %d/%d", pPos, len(sv.Scene.Paragraphs)))
+		}
 	}
-	return helpText
+	return fullWidthRow(helpText, right, width)
 }
 
-func renderManuscript(pal studioPalette, snap *DataSnapshot, st ViewState, width, innerHeight int) string {
+func renderManuscript(
+	pal studioPalette,
+	snap *DataSnapshot,
+	st ViewState,
+	width, colWidth, innerHeight int,
+) string {
 	if snap == nil || len(snap.Scenes) == 0 {
-		return pal.muted.Render("No chapters or scenes found in this project.")
+		return centerColumnBlock(pal.muted.Render("No chapters or scenes found in this project."), colWidth, width)
 	}
 	sIdx := clampIndex(st.SceneIdx, len(snap.Scenes))
 	sv := snap.Scenes[sIdx]
-	headerStr, headerLines := renderManuscriptHeader(pal, sv, st.Layers)
-	drawer := renderManuscriptDrawers(pal, snap, st, sIdx)
+	headerStr, headerLines := renderManuscriptHeader(pal, sv, st.Layers, colWidth)
+	drawer := renderManuscriptDrawers(pal, snap, st, sIdx, colWidth)
 	drawerLines := countLines(drawer)
 
 	if len(sv.Scene.Paragraphs) == 0 {
-		out := headerStr + pal.muted.Render("  (empty scene — ready for drafting)")
+		var sb strings.Builder
+		sb.WriteString(headerStr)
+		sb.WriteString(pal.muted.Render("  (empty scene — ready for drafting)"))
 		if drawer != "" {
-			out += "\n" + drawer
+			sb.WriteByte('\n')
+			sb.WriteString(drawer)
 		}
-		return out
+		return centerColumnBlock(sb.String(), colWidth, width)
 	}
 
-	vp, totalLines, availLines := buildManuscriptViewport(pal, sv, st, width, innerHeight, headerLines, drawerLines)
+	vp, totalLines, availLines := buildManuscriptViewport(pal, sv, st, colWidth, innerHeight, headerLines, drawerLines)
 	var sb strings.Builder
-	sb.WriteString(headerStr)
-	sb.WriteString(vp.View())
+	sb.WriteString(centerColumnBlock(strings.TrimRight(headerStr, "\n"), colWidth, width))
+	sb.WriteByte('\n')
+	sb.WriteString(centerColumnBlock(vp.View(), colWidth, width))
 	if totalLines > availLines {
 		pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
 		pct := math.Round(vp.ScrollPercent() * pctFactor)
-		sb.WriteByte('\n')
-		sb.WriteString(pal.muted.Render(fmt.Sprintf(
-			"  ── ¶ %d/%d  •  lines %d-%d of %d (%.0f%%) ──",
+		scrollLine := pal.muted.Render(fmt.Sprintf(
+			"── ¶ %d/%d  •  lines %d-%d of %d (%.0f%%) ──",
 			pCursor+1, len(sv.Scene.Paragraphs), vp.YOffset()+1, min(totalLines, vp.YOffset()+availLines),
 			totalLines, pct,
-		)))
+		))
+		sb.WriteByte('\n')
+		sb.WriteString(centerColumnBlock(scrollLine, colWidth, width))
 	}
 	if drawer != "" {
 		sb.WriteByte('\n')
-		sb.WriteString(drawer)
+		sb.WriteString(centerColumnBlock(drawer, colWidth, width))
 	}
 	return sb.String()
 }
 
-func renderManuscriptHeader(pal studioPalette, sv SceneViewData, layers []DisplayLayer) (string, int) {
-	var sb strings.Builder
+func renderManuscriptHeader(
+	pal studioPalette,
+	sv SceneViewData,
+	layers []DisplayLayer,
+	colWidth int,
+) (string, int) {
 	sceneTitle := sv.Scene.Title
 	if sceneTitle == "" {
 		sceneTitle = sv.Scene.ID
 	}
-	header := fmt.Sprintf(
-		"Chapter %d: %s  •  Scene %d.%d (#%d %s)  •  %d words",
+	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	line1 := pal.sectionHdr.Render(fmt.Sprintf(
+		"Chapter %d: %s  •  Scene %d.%d (#%d %s)  •  %dw",
 		sv.ChapterNum, sv.ChapterTitle, sv.ChapterNum, sv.Scene.SceneInChap, sv.Scene.GlobalNum,
 		sceneTitle, sv.Scene.WordCount,
-	)
+	))
+	var lines []string
+	lines = append(lines, line1)
 	if sv.Sheet.POV != "" || sv.Sheet.Status != "" || sv.BeatID != "" {
-		header += fmt.Sprintf("  [%s | %s | %s]",
+		lines = append(lines, pal.muted.Render(fmt.Sprintf(
+			"POV: %s  |  Status: %s  |  Beat: %s  |  %s",
 			nonEmpty(sv.Sheet.POV, "-"),
 			nonEmpty(string(sv.Sheet.Status), "draft"),
 			nonEmpty(sv.BeatID, "unplaced"),
-		)
+			sv.ActName,
+		)))
 	}
-	sb.WriteString(pal.sectionHdr.Render(header))
-	sb.WriteByte('\n')
-	lines := 1
 	if HasLayer(layers, LayerAttribution) {
-		sb.WriteString(renderAttrSceneBanner(pal, sv.AttrSummary))
-		sb.WriteByte('\n')
-		lines++
+		lines = append(lines, renderAttrSceneBanner(pal, sv.AttrSummary))
 	}
-	return sb.String(), lines
+	card := pal.sceneCard.Width(innerWidth).Render(strings.Join(lines, "\n"))
+	return card + "\n", countLines(card)
 }
 
 func buildManuscriptViewport(
 	pal studioPalette,
 	sv SceneViewData,
 	st ViewState,
-	width, innerHeight, headerLines, drawerLines int,
+	colWidth, innerHeight, headerLines, drawerLines int,
 ) (viewport.Model, int, int) {
-	proseWidth := clampRange(width-prosePadWidth, minProseWidth, maxProseWidth)
+	proseWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
 	allLines, activeStart, activeEnd := buildManuscriptProseLines(pal, sv, st, proseWidth)
 	availLines := max(minProseViewportLines, innerHeight-headerLines-drawerLines)
 	if len(allLines) > availLines {
@@ -319,7 +613,7 @@ func buildManuscriptViewport(
 	}
 
 	vp := viewport.New(
-		viewport.WithWidth(width),
+		viewport.WithWidth(colWidth),
 		viewport.WithHeight(availLines),
 	)
 	vp.SoftWrap = false
@@ -337,24 +631,30 @@ func buildManuscriptViewport(
 	return vp, len(allLines), availLines
 }
 
-func renderManuscriptDrawers(pal studioPalette, snap *DataSnapshot, st ViewState, sIdx int) string {
+func renderManuscriptDrawers(pal studioPalette, snap *DataSnapshot, st ViewState, sIdx, colWidth int) string {
 	sv := snap.Scenes[sIdx]
-	var sb strings.Builder
+	var sections []string
 	if HasLayer(st.Layers, LayerEntities) {
 		pCursor := 0
 		if len(sv.Scene.Paragraphs) > 0 {
 			pCursor = clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
 		}
-		sb.WriteString(renderEntityDrawer(pal, snap, sIdx, pCursor))
+		if ent := strings.TrimRight(renderEntityDrawer(pal, snap, sIdx, pCursor, colWidth), "\n"); ent != "" {
+			sections = append(sections, ent)
+		}
 	}
 	if HasLayer(st.Layers, LayerComments) {
-		sb.WriteString(renderUnanchoredSceneComments(pal, sv))
+		if cmt := strings.TrimRight(renderUnanchoredSceneComments(pal, sv, colWidth), "\n"); cmt != "" {
+			sections = append(sections, cmt)
+		}
 	}
 	if HasLayer(st.Layers, LayerLint) {
 		snap.EnsureLint(sIdx)
-		sb.WriteString(renderLintDrawer(pal, snap.Scenes[sIdx]))
+		if lnt := strings.TrimRight(renderLintDrawer(pal, snap.Scenes[sIdx], colWidth), "\n"); lnt != "" {
+			sections = append(sections, lnt)
+		}
 	}
-	return strings.TrimRight(sb.String(), "\n")
+	return strings.Join(sections, "\n")
 }
 
 func buildManuscriptProseLines(
@@ -394,16 +694,21 @@ func ComputeManuscriptScrollOffset(snap *DataSnapshot, st ViewState) int {
 	if height <= 0 {
 		height = defaultHeight
 	}
-	innerHeight := max(minInnerHeight, height-outerChromeLines)
+	pal := newPalette(width)
+	colWidth := resolveColumnWidth(width, st.ColumnWidth)
+	topChrome := buildTopChrome(pal, "Untitled", snap, st, width)
+	footer := renderFooterBar(pal, snap, st, width)
+	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
+	innerHeight := max(minInnerHeight, height-chromeLines)
+
 	sIdx := clampIndex(st.SceneIdx, len(snap.Scenes))
 	sv := snap.Scenes[sIdx]
 	if len(sv.Scene.Paragraphs) == 0 {
 		return 0
 	}
-	pal := newPalette(width)
-	_, headerLines := renderManuscriptHeader(pal, sv, st.Layers)
-	drawerLines := countLines(renderManuscriptDrawers(pal, snap, st, sIdx))
-	vp, _, _ := buildManuscriptViewport(pal, sv, st, width, innerHeight, headerLines, drawerLines)
+	_, headerLines := renderManuscriptHeader(pal, sv, st.Layers, colWidth)
+	drawerLines := countLines(renderManuscriptDrawers(pal, snap, st, sIdx, colWidth))
+	vp, _, _ := buildManuscriptViewport(pal, sv, st, colWidth, innerHeight, headerLines, drawerLines)
 	return vp.YOffset()
 }
 
@@ -534,24 +839,23 @@ func applyEntityHighlights(pal studioPalette, plain string, mentions []linker.Me
 	return sb.String()
 }
 
-func renderEntityDrawer(pal studioPalette, snap *DataSnapshot, sceneIdx, paraIdx int) string {
+func renderEntityDrawer(pal studioPalette, snap *DataSnapshot, sceneIdx, paraIdx, colWidth int) string {
 	entities := snap.EntitiesInParagraph(sceneIdx, paraIdx)
 	if len(entities) == 0 {
 		return ""
 	}
-	var sb strings.Builder
-	sb.WriteString(pal.sectionHdr.Render("Entities in active paragraph (press 'g' or Enter to focus in Bible):"))
-	sb.WriteByte('\n')
+	var lines []string
+	lines = append(lines, pal.sectionHdr.Render("Entities in active paragraph (press Enter or 'i' to inspect):"))
 	for _, n := range entities {
 		snippet := truncateRunes(strings.ReplaceAll(strings.TrimSpace(n.Body), "\n", " "), noteSnippetMaxChars)
-		line := fmt.Sprintf("  • [%s] %s (%s)", n.Type, n.Title, n.ID)
+		line := fmt.Sprintf("• [%s] %s (%s)", n.Type, n.Title, n.ID)
 		if snippet != "" {
 			line += " — " + snippet
 		}
-		sb.WriteString(pal.muted.Render(line))
-		sb.WriteByte('\n')
+		lines = append(lines, pal.muted.Render(line))
 	}
-	return sb.String()
+	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	return pal.drawerCard.Width(innerWidth).Render(strings.Join(lines, "\n"))
 }
 
 func commentsForPara(items []core.Comment, paraIdx int, paraPlain string) []core.Comment {
@@ -568,7 +872,7 @@ func commentsForPara(items []core.Comment, paraIdx int, paraPlain string) []core
 	return out
 }
 
-func renderUnanchoredSceneComments(pal studioPalette, sv SceneViewData) string {
+func renderUnanchoredSceneComments(pal studioPalette, sv SceneViewData, colWidth int) string {
 	var shown []core.Comment
 	for _, c := range sv.Comments {
 		matchedPara := false
@@ -586,13 +890,13 @@ func renderUnanchoredSceneComments(pal studioPalette, sv SceneViewData) string {
 	if len(shown) == 0 {
 		return ""
 	}
-	var sb strings.Builder
-	sb.WriteString(pal.sectionHdr.Render("Scene Comments & Conflicts:"))
-	sb.WriteByte('\n')
+	var lines []string
+	lines = append(lines, pal.sectionHdr.Render("Scene Comments & Conflicts:"))
 	for _, c := range shown {
-		sb.WriteString("  " + renderCommentLine(pal, c) + "\n")
+		lines = append(lines, renderCommentLine(pal, c))
 	}
-	return sb.String()
+	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	return pal.drawerCard.Width(innerWidth).Render(strings.Join(lines, "\n"))
 }
 
 func renderCommentLine(pal studioPalette, c core.Comment) string {
@@ -603,34 +907,32 @@ func renderCommentLine(pal studioPalette, c core.Comment) string {
 	return pal.comment.Render("✎ " + label)
 }
 
-func renderLintDrawer(pal studioPalette, sv SceneViewData) string {
+func renderLintDrawer(pal studioPalette, sv SceneViewData, colWidth int) string {
 	if sv.LintReport == nil {
 		return ""
 	}
 	rep := sv.LintReport
-	var sb strings.Builder
-	sb.WriteString(pal.lintWarn.Render(fmt.Sprintf(
+	var lines []string
+	lines = append(lines, pal.lintWarn.Render(fmt.Sprintf(
 		"Craft Lint (dialogue masked): %.1f filter/1k  |  %.1f -ly adverbs/1k  |  quotes=%s",
 		rep.FilterWordsPer1K, rep.LyAdverbsPer1K, rep.QuoteStyle,
 	)))
-	sb.WriteByte('\n')
 	for _, h := range rep.AIHits {
-		sb.WriteString(pal.lintWarn.Render(fmt.Sprintf("  • AI pattern %s (%dx): %s",
+		lines = append(lines, pal.lintWarn.Render(fmt.Sprintf("• AI pattern %s (%dx): %s",
 			h.Pattern, h.Count, strings.Join(h.Examples, "; "))))
-		sb.WriteByte('\n')
 	}
 	if len(rep.TopCrutchWords) > 0 {
 		var crutches []string
 		for _, cw := range rep.TopCrutchWords[:min(crutchPreviewLimit, len(rep.TopCrutchWords))] {
 			crutches = append(crutches, fmt.Sprintf("%s(%d)", cw.Word, cw.Count))
 		}
-		sb.WriteString(pal.muted.Render("  • Top crutch words: " + strings.Join(crutches, ", ")))
-		sb.WriteByte('\n')
+		lines = append(lines, pal.muted.Render("• Top crutch words: "+strings.Join(crutches, ", ")))
 	}
-	return sb.String()
+	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	return pal.drawerCard.Width(innerWidth).Render(strings.Join(lines, "\n"))
 }
 
-func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
+func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth int) string {
 	if snap == nil || len(snap.Notes) == 0 {
 		return pal.muted.Render("No Story Bible notes found yet.")
 	}
@@ -651,14 +953,12 @@ func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, width int)
 		}
 		sb.WriteByte('\n')
 	}
-	sb.WriteString(pal.muted.Render(strings.Repeat("·", min(width, maxProseWidth))))
-	sb.WriteByte('\n')
 
-	sb.WriteString(pal.sectionHdr.Render(fmt.Sprintf("%s  [%s]  id=%s", n.Title, n.Type, n.ID)))
-	sb.WriteByte('\n')
+	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	var cardLines []string
+	cardLines = append(cardLines, pal.sectionHdr.Render(fmt.Sprintf("%s  [%s]  id=%s", n.Title, n.Type, n.ID)))
 	if len(n.Aliases) > 0 {
-		sb.WriteString(pal.muted.Render("Aliases: " + strings.Join(n.Aliases, ", ")))
-		sb.WriteByte('\n')
+		cardLines = append(cardLines, pal.muted.Render("Aliases: "+strings.Join(n.Aliases, ", ")))
 	}
 	if len(n.Fields) > 0 {
 		var kv []string
@@ -666,32 +966,28 @@ func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, width int)
 			kv = append(kv, k+"="+v)
 		}
 		slices.Sort(kv)
-		sb.WriteString(pal.muted.Render("Fields: " + strings.Join(kv, " | ")))
-		sb.WriteByte('\n')
+		cardLines = append(cardLines, pal.muted.Render("Fields: "+strings.Join(kv, " | ")))
 	}
-	bodyWidth := clampRange(width-bibleBodyPadWidth, minProseWidth, maxProseWidth)
 	if body := strings.TrimSpace(n.Body); body != "" {
-		sb.WriteString(pal.prose.MarginLeft(2).Width(bodyWidth).Render(body)) //nolint:mnd // 2-col indent
-		sb.WriteByte('\n')
+		cardLines = append(cardLines, "", pal.prose.Width(innerWidth).Render(body))
 	}
 	if edges := snap.NoteEdges[n.ID]; len(edges) > 0 {
-		sb.WriteString(pal.sectionHdr.Render("Relationships:"))
-		sb.WriteByte('\n')
+		cardLines = append(cardLines, "", pal.sectionHdr.Render("Relationships:"))
 		for _, e := range edges {
-			sb.WriteString(pal.muted.Render(fmt.Sprintf("  • %s —[%s:%s]→ %s", e.From, e.Category, e.Label, e.To)))
-			sb.WriteByte('\n')
+			cardLines = append(cardLines, pal.muted.Render(
+				fmt.Sprintf("  • %s —[%s:%s]→ %s", e.From, e.Category, e.Label, e.To),
+			))
 		}
 	}
 	if backlinks := snap.NoteBacklinks[n.ID]; len(backlinks) > 0 {
-		sb.WriteString(pal.sectionHdr.Render("Manuscript Mentions:"))
-		sb.WriteByte('\n')
-		sb.WriteString(pal.muted.Render("  " + strings.Join(backlinks, ", ")))
-		sb.WriteByte('\n')
+		cardLines = append(cardLines, "", pal.sectionHdr.Render("Manuscript Mentions:"))
+		cardLines = append(cardLines, pal.muted.Render("  "+strings.Join(backlinks, ", ")))
 	}
-	return strings.TrimRight(sb.String(), "\n")
+	sb.WriteString(pal.card.Width(innerWidth).Render(strings.Join(cardLines, "\n")))
+	return sb.String()
 }
 
-func renderOutline(pal studioPalette, snap *DataSnapshot, st ViewState, innerHeight int) string {
+func renderOutline(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth, innerHeight int) string {
 	if snap == nil || len(snap.Scenes) == 0 {
 		return pal.muted.Render("No scenes available to outline.")
 	}
@@ -708,9 +1004,9 @@ func renderOutline(pal studioPalette, snap *DataSnapshot, st ViewState, innerHei
 	start, end := windowRange(cursor, len(snap.Scenes), listLimit)
 	for i := start; i < end; i++ {
 		sv := snap.Scenes[i]
-		label := fmt.Sprintf("Ch %d.%d (%s)  %dw  [%s]  beat=%s  syn=%s",
+		label := fmt.Sprintf("Ch %d.%d (%s)  %dw  [%s]  %s  beat=%s  syn=%s",
 			sv.ChapterNum, sv.Scene.SceneInChap, nonEmpty(sv.Scene.Title, sv.Scene.ID),
-			sv.Scene.WordCount, nonEmpty(string(sv.Sheet.Status), "draft"),
+			sv.Scene.WordCount, nonEmpty(string(sv.Sheet.Status), "draft"), sv.ActName,
 			nonEmpty(sv.BeatID, "-"), nonEmpty(truncateRunes(sv.Sheet.Synopsis, synopsisMaxRunes), "-"),
 		)
 		if len(sv.Comments) > 0 {
@@ -725,22 +1021,25 @@ func renderOutline(pal studioPalette, snap *DataSnapshot, st ViewState, innerHei
 	}
 
 	sel := snap.Scenes[cursor]
-	sb.WriteByte('\n')
-	sb.WriteString(pal.sectionHdr.Render("Selected Scene Sheet: " + sel.Scene.ID))
-	sb.WriteByte('\n')
-	sb.WriteString(pal.muted.Render(fmt.Sprintf(
-		"  POV: %s | Polarity: %s | Goal: %s | Conflict: %s | Turn: %s",
-		nonEmpty(sel.Sheet.POV, "-"), nonEmpty(string(sel.Sheet.Polarity), "-"),
-		nonEmpty(sel.Sheet.Goal, "-"), nonEmpty(sel.Sheet.Conflict, "-"), nonEmpty(sel.Sheet.Turn, "-"),
-	)))
+	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	sheetCard := pal.card.Width(innerWidth).Render(
+		pal.sectionHdr.Render("Selected Scene Sheet: "+sel.Scene.ID) + "\n" +
+			pal.muted.Render(fmt.Sprintf(
+				"POV: %s | Polarity: %s | Goal: %s | Conflict: %s | Turn: %s",
+				nonEmpty(sel.Sheet.POV, "-"), nonEmpty(string(sel.Sheet.Polarity), "-"),
+				nonEmpty(sel.Sheet.Goal, "-"), nonEmpty(sel.Sheet.Conflict, "-"), nonEmpty(sel.Sheet.Turn, "-"),
+			)),
+	)
+	sb.WriteString(sheetCard)
 	return sb.String()
 }
 
-func renderStats(pal studioPalette, snap *DataSnapshot, _ int) string {
+func renderStats(pal studioPalette, snap *DataSnapshot, colWidth int) string {
 	if snap == nil {
 		return pal.muted.Render("No stats available.")
 	}
 	snap.EnsureStats()
+	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
 	var sb strings.Builder
 	sb.WriteString(pal.sectionHdr.Render("Manuscript Telemetry & Attribution"))
 	sb.WriteByte('\n')
@@ -748,27 +1047,27 @@ func renderStats(pal studioPalette, snap *DataSnapshot, _ int) string {
 	if snap.Stats != nil {
 		r := snap.Stats.Readability
 		sm := snap.Stats.Stylometrics
-		sb.WriteString(pal.prose.Render(fmt.Sprintf(
-			"  Total Words: %d across %d chapters / %d scenes (~%.1f min read)",
-			r.Words, snap.Stats.ChapterCount, snap.Stats.SceneCount, r.ReadingTimeMinutes,
-		)))
-		sb.WriteByte('\n')
-		sb.WriteString(pal.muted.Render(fmt.Sprintf(
-			"  Readability: FK Grade %.1f | Reading Ease %.1f | ARI %.1f | Coleman-Liau %.1f",
-			r.FleschKincaidGrade, r.FleschReadingEase, r.ARI, r.ColemanLiau,
-		)))
-		sb.WriteByte('\n')
-		sb.WriteString(pal.muted.Render(fmt.Sprintf(
-			"  Style: Avg Sent %.1fw (SD %.1f, Burst %.2f) | Dialogue %.1f%% | MATTR-100 %.3f",
-			sm.SentenceLength.Avg, sm.SentenceLength.StdDev, sm.SentenceLength.Burstiness,
-			sm.DialogueRatioPct, sm.MATTR100,
-		)))
+		telemetryCard := pal.card.Width(innerWidth).Render(strings.Join([]string{
+			pal.prose.Render(fmt.Sprintf(
+				"Total Words: %d across %d chapters / %d scenes (~%.1f min read)",
+				r.Words, snap.Stats.ChapterCount, snap.Stats.SceneCount, r.ReadingTimeMinutes,
+			)),
+			pal.muted.Render(fmt.Sprintf(
+				"Readability: FK Grade %.1f | Reading Ease %.1f | ARI %.1f | Coleman-Liau %.1f",
+				r.FleschKincaidGrade, r.FleschReadingEase, r.ARI, r.ColemanLiau,
+			)),
+			pal.muted.Render(fmt.Sprintf(
+				"Style: Avg Sent %.1fw (SD %.1f, Burst %.2f) | Dialogue %.1f%% | MATTR-100 %.3f",
+				sm.SentenceLength.Avg, sm.SentenceLength.StdDev, sm.SentenceLength.Burstiness,
+				sm.DialogueRatioPct, sm.MATTR100,
+			)),
+		}, "\n"))
+		sb.WriteString(telemetryCard)
 		sb.WriteByte('\n')
 	}
 
 	if snap.Attribution != nil {
 		ov := snap.Attribution.Overall
-		sb.WriteByte('\n')
 		sb.WriteString(pal.sectionHdr.Render("2D Attribution (Author × Mode):"))
 		sb.WriteByte('\n')
 		sb.WriteString(pal.prose.Render(fmt.Sprintf(
@@ -803,7 +1102,6 @@ func renderStats(pal studioPalette, snap *DataSnapshot, _ int) string {
 
 	effSync := snap.Project.EffectiveSyncConfig()
 	if effSync.Transport != "" {
-		sb.WriteByte('\n')
 		sb.WriteString(pal.muted.Render(fmt.Sprintf(
 			"  Sync: transport=%s conflicts=%d",
 			effSync.Transport, snap.OpenSyncConflicts,
@@ -812,7 +1110,7 @@ func renderStats(pal studioPalette, snap *DataSnapshot, _ int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-func renderSearch(pal studioPalette, snap *DataSnapshot, st ViewState, innerHeight int) string {
+func renderSearch(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth, innerHeight int) string {
 	var sb strings.Builder
 	hdr := fmt.Sprintf("Local Search (query: %q — press / to type, Enter to jump)", st.SearchQuery)
 	sb.WriteString(pal.sectionHdr.Render(hdr))
@@ -825,17 +1123,19 @@ func renderSearch(pal studioPalette, snap *DataSnapshot, st ViewState, innerHeig
 	listLimit := max(minListRows, min(maxSearchResultShown, innerHeight-searchChromeLines))
 	cursor := clampIndex(st.SearchIdx, len(hits))
 	start, end := windowRange(cursor, len(hits), listLimit)
+	var rows []string
 	for i := start; i < end; i++ {
 		h := hits[i]
 		line := fmt.Sprintf("  %s — %s", h.Title, h.Snippet)
 		if i == cursor {
-			sb.WriteString(pal.selectedRow.Render("▶ " + strings.TrimSpace(line)))
+			rows = append(rows, pal.selectedRow.Render("▶ "+strings.TrimSpace(line)))
 		} else {
-			sb.WriteString(pal.muted.Render(line))
+			rows = append(rows, pal.muted.Render(line))
 		}
-		sb.WriteByte('\n')
 	}
-	return strings.TrimRight(sb.String(), "\n")
+	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	sb.WriteString(pal.card.Width(innerWidth).Render(strings.Join(rows, "\n")))
+	return sb.String()
 }
 
 func windowRange(cursor, total, limit int) (int, int) {

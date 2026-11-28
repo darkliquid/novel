@@ -21,6 +21,7 @@ var (
 	studioOnce        bool
 	studioWidth       int
 	studioHeight      int
+	studioColWidth    string
 	studioFocusView   string
 	studioFocusCh     string
 	studioFocusScene  string
@@ -51,19 +52,24 @@ var studioCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		colWidth, err := studio.ParseColumnWidth(studioColWidth)
+		if err != nil {
+			return err
+		}
 		proj, err := openProj()
 		if err != nil {
 			return err
 		}
 		opts := studio.Options{
-			View:    viewMode,
-			Scene:   studioScene,
-			Note:    studioNote,
-			ParaIdx: studioPara,
-			Layers:  layers,
-			Follow:  studioFollow,
-			Width:   studioWidth,
-			Height:  studioHeight,
+			View:        viewMode,
+			Scene:       studioScene,
+			Note:        studioNote,
+			ParaIdx:     studioPara,
+			Layers:      layers,
+			Follow:      studioFollow,
+			ColumnWidth: colWidth,
+			Width:       studioWidth,
+			Height:      studioHeight,
 		}
 		if studioOnce {
 			snap, sErr := studio.BuildDataSnapshot(proj, studio.HasLayer(layers, studio.LayerLint))
@@ -282,6 +288,10 @@ func init() {
 	studioCmd.Flags().IntVar(
 		&studioHeight, "height", defaultRenderHeight,
 		"Viewport height when rendering non-interactively",
+	)
+	studioCmd.Flags().StringVarP(
+		&studioColWidth, "column-width", "w", "80",
+		"Central reading column width: 80, 120, full, or a custom integer width",
 	)
 
 	studioFocusCmd.Flags().StringVar(

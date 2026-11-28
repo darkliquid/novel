@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	lipgloss "charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/darkliquid/novel-mcp/pkg/attribution"
 	"github.com/darkliquid/novel-mcp/pkg/bible"
@@ -536,5 +538,208 @@ func TestSearchInputAndHelpBubbles(t *testing.T) {
 	frame := studio.RenderFrame(snap, m.State())
 	if !strings.Contains(frame, "Blackwood Station") {
 		t.Fatalf("expected search results in rendered frame:\n%s", frame)
+	}
+}
+
+func setupMultiChapterStudioProject(t *testing.T) *storage.Project {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "multi-chap-novel")
+	proj, err := storage.InitProject(dir, "Chronicles of Copper", "Clara", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch1ID := proj.Manifest.ChapterOrder[0]
+	proj.Manifest.ChapterTitles[ch1ID] = "First Chapter"
+	ch2ID, err := proj.CreateChapter("Second Chapter", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = proj.SaveManifest()
+
+	mkParas := func(tag string, count int) []core.Paragraph {
+		out := make([]core.Paragraph, 0, count)
+		for i := range count {
+			txt := tag + "_para_" + string(rune('a'+i)) + " " + strings.Repeat("clockwork gears turning ", 4)
+			out = append(out, core.Paragraph{
+				Index:     i,
+				HTML:      "<p>" + txt + "</p>",
+				PlainText: txt,
+			})
+		}
+		return out
+	}
+
+	if _, err := proj.SaveChapter(ch1ID, []core.Scene{
+		{
+			ID: ch1ID + "#s1", ChapterID: ch1ID, ChapterNum: 1, SceneInChap: 1,
+			GlobalNum: 1, Title: "Ch1 Sc1", Paragraphs: mkParas("c1s1", 6),
+		},
+		{
+			ID: ch1ID + "#s2", ChapterID: ch1ID, ChapterNum: 1, SceneInChap: 2,
+			GlobalNum: 2, Title: "Ch1 Sc2", Paragraphs: mkParas("c1s2", 4),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proj.SaveChapter(ch2ID, []core.Scene{
+		{
+			ID: ch2ID + "#s1", ChapterID: ch2ID, ChapterNum: 2, SceneInChap: 1,
+			GlobalNum: 3, Title: "Ch2 Sc1", Paragraphs: mkParas("c2s1", 5),
+		},
+		{
+			ID: ch2ID + "#s2", ChapterID: ch2ID, ChapterNum: 2, SceneInChap: 2,
+			GlobalNum: 4, Title: "Ch2 Sc2", Paragraphs: mkParas("c2s2", 5),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := storage.OpenProject(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reopened
+}
+
+func TestWideTerminalCenteringColumnWidthsMultiProgressAndNavigation(t *testing.T) {
+	t.Parallel()
+	if w, err := studio.ParseColumnWidth("80"); err != nil || w != studio.ColWidth80 {
+		t.Fatalf("ParseColumnWidth(80) got %d, %v", w, err)
+	}
+	if w, err := studio.ParseColumnWidth("120"); err != nil || w != studio.ColWidth120 {
+		t.Fatalf("ParseColumnWidth(120) got %d, %v", w, err)
+	}
+	if w, err := studio.ParseColumnWidth("full"); err != nil || w != studio.ColWidthFull {
+		t.Fatalf("ParseColumnWidth(full) got %d, %v", w, err)
+	}
+	if w, err := studio.ParseColumnWidth("96"); err != nil || w != 96 {
+		t.Fatalf("ParseColumnWidth(96) got %d, %v", w, err)
+	}
+	if _, err := studio.ParseColumnWidth("bogus"); err == nil {
+		t.Fatal("expected ParseColumnWidth error for invalid input")
+	}
+
+	proj := setupMultiChapterStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:        studio.ViewManuscript,
+		Width:       160,
+		Height:      24,
+		ColumnWidth: studio.ColWidth80,
+	})
+
+	// Wide terminal: dividers span full 160 chars while centered prose has left padding (~40 cols).
+	frame := studio.RenderFrame(snap, m.State())
+	for _, want := range []string{"Sc 1.1", "Ch 1/2", "Act I", "Novel", "col:80c"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("expected %q in wide frame:\n%s", want, frame)
+		}
+	}
+	lines := strings.Split(frame, "\n")
+	if lipgloss.Width(lines[2]) != 160 {
+		t.Fatalf("expected full-width 160-col divider, got width %d line=%q", lipgloss.Width(lines[2]), lines[2])
+	}
+	var proseLine string
+	for _, ln := range lines {
+		plain := ansi.Strip(ln)
+		if strings.Contains(plain, "c1s1_para_a") {
+			proseLine = plain
+			break
+		}
+	}
+	if proseLine == "" {
+		t.Fatalf("expected c1s1_para_a in wide frame:\n%s", frame)
+	}
+	leadSpaces := len(proseLine) - len(strings.TrimLeft(proseLine, " "))
+	if leadSpaces < 30 {
+		t.Fatalf("expected centered 80-col prose inside 160-col terminal (leadSpaces=%d): %q", leadSpaces, proseLine)
+	}
+
+	// Cycle column widths: 80 -> 120 -> full -> 80, plus +/- manual adjustment.
+	m.Update(tea.KeyPressMsg{Code: 'w', Text: "w"})
+	if m.State().ColumnWidth != studio.ColWidth120 {
+		t.Fatalf("expected ColWidth120 after 'w', got %d", m.State().ColumnWidth)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'w', Text: "w"})
+	if m.State().ColumnWidth != studio.ColWidthFull {
+		t.Fatalf("expected ColWidthFull after second 'w', got %d", m.State().ColumnWidth)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'w', Text: "w"})
+	if m.State().ColumnWidth != studio.ColWidth80 {
+		t.Fatalf("expected ColWidth80 after third 'w', got %d", m.State().ColumnWidth)
+	}
+	m.Update(tea.KeyPressMsg{Code: '+', Text: "+"})
+	if m.State().ColumnWidth != 90 {
+		t.Fatalf("expected ColWidth=90 after '+', got %d", m.State().ColumnWidth)
+	}
+	m.Update(tea.KeyPressMsg{Code: '-', Text: "-"})
+	if m.State().ColumnWidth != 80 {
+		t.Fatalf("expected ColWidth=80 after '-', got %d", m.State().ColumnWidth)
+	}
+
+	// Chapter, Act, Novel Start/End, and Line scroll shortcuts.
+	m.Update(tea.KeyPressMsg{Code: 'N', Text: "N"})
+	if m.State().SceneIdx != 2 {
+		t.Fatalf("expected 'N' to jump to chapter 2 first scene (idx 2), got %d", m.State().SceneIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'P', Text: "P"})
+	if m.State().SceneIdx != 0 {
+		t.Fatalf("expected 'P' to jump back to chapter 1 first scene (idx 0), got %d", m.State().SceneIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: ')', Text: ")"})
+	if m.State().SceneIdx != 1 {
+		t.Fatalf("expected ')' to jump to Act II (scene idx 1), got %d", m.State().SceneIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: ')', Text: ")"})
+	if m.State().SceneIdx != 3 {
+		t.Fatalf("expected second ')' to jump to Act III (scene idx 3), got %d", m.State().SceneIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: '(', Text: "("})
+	if m.State().SceneIdx != 1 {
+		t.Fatalf("expected '(' to return to Act II (scene idx 1), got %d", m.State().SceneIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+	if m.State().SceneIdx != 3 || m.State().ParaIdx != 4 {
+		t.Fatalf("expected 'G' to jump to end of novel (3, 4), got (%d, %d)", m.State().SceneIdx, m.State().ParaIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'g', Text: "g"})
+	if m.State().SceneIdx != 0 || m.State().ParaIdx != 0 {
+		t.Fatalf("expected 'g' to jump back to start of novel (0, 0), got (%d, %d)",
+			m.State().SceneIdx, m.State().ParaIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
+	if m.State().ScrollOffset != 1 {
+		t.Fatalf("expected Ctrl+J to scroll viewport down 1 line, got ScrollOffset=%d", m.State().ScrollOffset)
+	}
+
+	// Quick-Jump ('J') bar: jump to 2.2, then p3, then ch1, then start.
+	sendJump := func(spec string) {
+		m.Update(tea.KeyPressMsg{Code: 'J', Text: "J"})
+		if !m.State().JumpInputActive {
+			t.Fatal("expected JumpInputActive after 'J'")
+		}
+		for _, r := range spec {
+			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	}
+	sendJump("2.2")
+	if m.State().SceneIdx != 3 || m.State().ParaIdx != 0 {
+		t.Fatalf("expected Quick-Jump '2.2' to land at scene 3 para 0, got (%d, %d)",
+			m.State().SceneIdx, m.State().ParaIdx)
+	}
+	sendJump("p3")
+	if m.State().SceneIdx != 3 || m.State().ParaIdx != 2 {
+		t.Fatalf("expected Quick-Jump 'p3' to land at scene 3 para 2, got (%d, %d)",
+			m.State().SceneIdx, m.State().ParaIdx)
+	}
+	sendJump("start")
+	if m.State().SceneIdx != 0 || m.State().ParaIdx != 0 {
+		t.Fatalf("expected Quick-Jump 'start' to land at (0, 0), got (%d, %d)",
+			m.State().SceneIdx, m.State().ParaIdx)
 	}
 }

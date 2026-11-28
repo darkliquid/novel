@@ -24,8 +24,16 @@ novel studio stats
 novel studio search
 
 # Print a single non-interactive frame (useful for scripts or snapshots)
-novel studio manuscript --once --layers entities,attribution,comments
+novel studio manuscript --once --layers entities,attribution,comments --column-width 120
 ```
+
+---
+
+## Layout, Centering & Progress Strip
+
+- **Full-Width UI Chrome & Centered Reading Column:** Top navigation tabs, layer pills, dividers, multi-level progress strip, and footer controls span the full terminal width. Your active reading viewport is **horizontally centered** on wide screens while keeping prose inside the column **left-aligned**.
+- **Configurable Column Width (`--column-width` / `w` / `+` / `-`):** Launch with `--column-width 80`, `--column-width 120`, `--column-width full`, or a custom character width, or adjust live with **`w`** (cycles `80 → 120 → full`) and **`+`** / **`-`** (10-column increments).
+- **4-Level Progress Strip:** Always displays explicit completion across **`Scene`** (paragraph cursor), **`Chapter`** (words & scenes in chapter), **`Act`** (Act I / II / III progress), and **`Novel`** (global scene & cumulative word count).
 
 ---
 
@@ -42,18 +50,26 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 
 ---
 
-## Keyboard Controls
+## Keyboard Controls & Quick-Jump
 
 | Keys | Action |
 | :--- | :--- |
-| `j` / `↓`, `k` / `↑` | Move paragraph / item cursor |
-| `PgDn` / `Ctrl+D`, `PgUp` / `Ctrl+U` | Page down / up (`Home`, `End` / `G` jump to start/end) |
-| `n` / `]` / `→`, `p` / `[` / `←` | Next / previous scene (in Manuscript view) |
+| `Ctrl+J` / `Alt+↓`, `Ctrl+K` / `Alt+↑` | Scroll viewport 1 **line** down / up |
+| `j` / `↓`, `k` / `↑` | Move **paragraph** / item cursor down / up |
+| `PgDn` / `Ctrl+D` / `Space`, `PgUp` / `Ctrl+U` / `b` | Jump 1 **page** down / up |
+| `n` / `]` / `→`, `p` / `[` / `←` | Next / previous **scene** |
+| `N` / `}`, `P` / `{` | Next / previous **chapter** |
+| `)` / `>`, `(` / `<` | Next / previous **act** (`Act I` / `II` / `III`) |
+| `Home` / `0`, `End` / `$` | First / last paragraph of current scene |
+| `g`, `G` | Jump directly to **start** (`Ch 1.1 ¶1`) / **end** of **novel** |
+| `J` or `:` | Open **Quick-Jump** bar (`start`, `end`, `ch2`, `2.1`, `#5`, `act2`, `p8`) |
+| `w`, `+` / `=`, `-` | Cycle **column width** (`80 → 120 → full`) or widen/narrow by 10 cols |
 | `e`, `a`, `c`, `l` | Toggle Entities, Attribution, Comments/Conflicts, or Lint layer |
 | `f` | Toggle **Follow** mode (ON by default) |
-| `g` or `Enter` | Inspect active paragraph's entity in Story Bible (or jump to Outline/Search hit) |
+| `Enter` or `i` | Inspect active paragraph's entity in Story Bible (or open Outline/Search hit) |
 | `1`–`5` / `F1`–`F5` / `Tab` | Switch pane view (`Manuscript`, `Bible`, `Outline`, `Stats`, `Search`) |
 | `/` | Enter Search query (`Enter` apply, `Esc` cancel) |
+| `?` | Toggle expanded keybinding help |
 | `r` | Force reload from disk |
 | `q` / `Ctrl+C` | Quit |
 

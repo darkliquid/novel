@@ -23,22 +23,36 @@ import (
 const (
 	kindSyncConflict = "sync_conflict"
 	maxSnippetRunes  = 96
+	actTwoNum        = 2
+	actCountDefault  = 3
+	actSplitDivisor  = 4
+	actTwoNumerator  = 3
 )
 
 // SceneViewData bundles clean prose, Story Bible mentions, 2D attribution, comments,
 // and optional lint diagnostics for a single scene.
 type SceneViewData struct {
-	ChapterID      string
-	ChapterNum     int
-	ChapterTitle   string
-	Scene          core.Scene
-	Sheet          core.SceneSheet
-	BeatID         string
-	MentionsByPara map[int][]linker.Mention
-	AttrSummary    attribution.UnitSummary
-	AttrSentences  []attribution.SentenceResult
-	Comments       []core.Comment
-	LintReport     *lint.NativeReport
+	ChapterID        string
+	ChapterNum       int
+	ChapterTitle     string
+	TotalChapters    int
+	ScenesInChap     int
+	ChapterWords     int
+	ChapWordsBefore  int
+	NovelWordsBefore int
+	ActNum           int
+	ActTotal         int
+	ActName          string
+	ActSceneIdx      int
+	ActSceneTotal    int
+	Scene            core.Scene
+	Sheet            core.SceneSheet
+	BeatID           string
+	MentionsByPara   map[int][]linker.Mention
+	AttrSummary      attribution.UnitSummary
+	AttrSentences    []attribution.SentenceResult
+	Comments         []core.Comment
+	LintReport       *lint.NativeReport
 }
 
 // SearchItem represents a local manuscript or Story Bible hit in the Search view.
@@ -63,6 +77,8 @@ type DataSnapshot struct {
 	Outline           *outline.Outline
 	Stats             *stats.ProjectStatsReport
 	Attribution       *attribution.ProjectReport
+	TotalWords        int
+	ChapterCount      int
 	OpenSyncConflicts int
 	ModSignature      string
 	DiskStamp         string
@@ -262,6 +278,97 @@ func populateScenes(
 			})
 		}
 	}
+	computeStructuralMetrics(snap, len(chapters))
+}
+
+func computeStructuralMetrics(snap *DataSnapshot, chapterCount int) {
+	if snap == nil {
+		return
+	}
+	totalChapters := max(chapterCount, countDistinctChapters(snap.Scenes))
+	snap.ChapterCount = totalChapters
+
+	chapScenes := make(map[int]int)
+	chapWords := make(map[int]int)
+	var totalWords int
+	for _, sv := range snap.Scenes {
+		chapScenes[sv.ChapterNum]++
+		chapWords[sv.ChapterNum] += sv.Scene.WordCount
+		totalWords += sv.Scene.WordCount
+	}
+	snap.TotalWords = totalWords
+
+	totalScenes := len(snap.Scenes)
+	actTotal := actCountDefault
+	if totalScenes < actTotal {
+		actTotal = max(1, totalScenes)
+	}
+	actCounts := make(map[int]int)
+	for i := range snap.Scenes {
+		actNum := sceneActNumber(i, totalScenes)
+		snap.Scenes[i].ActNum = actNum
+		snap.Scenes[i].ActTotal = actTotal
+		snap.Scenes[i].ActName = actDisplayName(actNum)
+		actCounts[actNum]++
+	}
+
+	chapWordsBefore := make(map[int]int)
+	actSeen := make(map[int]int)
+	var novelWordsBefore int
+	for i := range snap.Scenes {
+		sv := &snap.Scenes[i]
+		sv.TotalChapters = totalChapters
+		sv.ScenesInChap = chapScenes[sv.ChapterNum]
+		sv.ChapterWords = chapWords[sv.ChapterNum]
+		sv.ChapWordsBefore = chapWordsBefore[sv.ChapterNum]
+		sv.NovelWordsBefore = novelWordsBefore
+		chapWordsBefore[sv.ChapterNum] += sv.Scene.WordCount
+		novelWordsBefore += sv.Scene.WordCount
+
+		actSeen[sv.ActNum]++
+		sv.ActSceneIdx = actSeen[sv.ActNum]
+		sv.ActSceneTotal = actCounts[sv.ActNum]
+	}
+}
+
+func countDistinctChapters(scenes []SceneViewData) int {
+	seen := make(map[int]bool)
+	for _, sv := range scenes {
+		seen[sv.ChapterNum] = true
+	}
+	return len(seen)
+}
+
+func sceneActNumber(idx, total int) int {
+	if total <= actCountDefault {
+		return idx + 1
+	}
+	act1End := max(1, total/actSplitDivisor)
+	act2End := max(act1End+1, (total*actTwoNumerator)/actSplitDivisor)
+	if act2End >= total {
+		act2End = total - 1
+	}
+	switch {
+	case idx < act1End:
+		return 1
+	case idx < act2End:
+		return actTwoNum
+	default:
+		return actCountDefault
+	}
+}
+
+func actDisplayName(actNum int) string {
+	switch actNum {
+	case 1:
+		return "Act I"
+	case actTwoNum:
+		return "Act II"
+	case actCountDefault:
+		return "Act III"
+	default:
+		return fmt.Sprintf("Act %d", actNum)
+	}
 }
 
 func scanSceneMentions(
@@ -361,6 +468,45 @@ func (s *DataSnapshot) FindChapterFirstScene(chapterID string) int {
 	}
 	for i, sv := range s.Scenes {
 		if sv.ChapterID == chapterID {
+			return i
+		}
+	}
+	return -1
+}
+
+// FindChapterNumFirstScene locates the first scene index for a 1-based chapter number.
+func (s *DataSnapshot) FindChapterNumFirstScene(chapterNum int) int {
+	if s == nil || chapterNum <= 0 {
+		return -1
+	}
+	for i, sv := range s.Scenes {
+		if sv.ChapterNum == chapterNum {
+			return i
+		}
+	}
+	return -1
+}
+
+// FindSceneByChapterAndScene locates a scene index matching chapterNum and sceneInChap.
+func (s *DataSnapshot) FindSceneByChapterAndScene(chapterNum, sceneNum int) int {
+	if s == nil || chapterNum <= 0 || sceneNum <= 0 {
+		return -1
+	}
+	for i, sv := range s.Scenes {
+		if sv.ChapterNum == chapterNum && sv.Scene.SceneInChap == sceneNum {
+			return i
+		}
+	}
+	return -1
+}
+
+// FindActFirstScene locates the first scene index belonging to actNum.
+func (s *DataSnapshot) FindActFirstScene(actNum int) int {
+	if s == nil || actNum <= 0 {
+		return -1
+	}
+	for i, sv := range s.Scenes {
+		if sv.ActNum == actNum {
 			return i
 		}
 	}

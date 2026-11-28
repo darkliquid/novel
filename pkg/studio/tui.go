@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,19 +20,22 @@ const (
 	pollInterval   = 500 * time.Millisecond
 	pageJumpCount  = 5
 	searchInputPad = 32
+	jumpInputPad   = 44
 	minSearchWidth = 20
+	dotSpecParts   = 2
 )
 
 // Options configures how novel studio initializes and synchronizes focus.
 type Options struct {
-	View    ViewMode
-	Scene   string
-	Note    string
-	ParaIdx int
-	Layers  []DisplayLayer
-	Follow  bool
-	Width   int
-	Height  int
+	View        ViewMode
+	Scene       string
+	Note        string
+	ParaIdx     int
+	Layers      []DisplayLayer
+	Follow      bool
+	ColumnWidth int
+	Width       int
+	Height      int
 }
 
 type tickMsg time.Time
@@ -44,6 +48,7 @@ type Model struct {
 	state          ViewState
 	viewport       viewport.Model
 	searchInput    textinput.Model
+	jumpInput      textinput.Model
 	keys           studioKeyMap
 	lastStateHash  string
 	lastStateMtime int64
@@ -67,25 +72,36 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 	if h <= 0 {
 		h = defaultHeight
 	}
+	colW := opts.ColumnWidth
+	if colW == 0 {
+		colW = ColWidth80
+	}
 	ti := textinput.New()
 	ti.Prompt = "Search: "
 	ti.Placeholder = "title, name, or phrase"
 	ti.SetWidth(max(minSearchWidth, w-searchInputPad))
 
-	vpHeight := max(minProseViewportLines, h-outerChromeLines)
+	ji := textinput.New()
+	ji.Prompt = "Jump: "
+	ji.Placeholder = "start, end, ch2, 2.1, #5, act2, p8"
+	ji.SetWidth(max(minSearchWidth, w-jumpInputPad))
+
+	vpHeight := max(minProseViewportLines, h-outerBottomLines-minListRows)
 	m := &Model{
 		projectRoot: snap.Project.Root,
 		snap:        snap,
-		viewport:    viewport.New(viewport.WithWidth(w), viewport.WithHeight(vpHeight)),
+		viewport:    viewport.New(viewport.WithWidth(resolveColumnWidth(w, colW)), viewport.WithHeight(vpHeight)),
 		searchInput: ti,
+		jumpInput:   ji,
 		keys:        defaultKeyMap(),
 		state: ViewState{
-			View:    view,
-			ParaIdx: opts.ParaIdx,
-			Layers:  layers,
-			Follow:  opts.Follow,
-			Width:   w,
-			Height:  h,
+			View:        view,
+			ParaIdx:     opts.ParaIdx,
+			Layers:      layers,
+			Follow:      opts.Follow,
+			ColumnWidth: colW,
+			Width:       w,
+			Height:      h,
 		},
 	}
 	if opts.Scene != "" {
@@ -133,6 +149,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.state.Width = ev.Width
 		m.state.Height = ev.Height
 		m.searchInput.SetWidth(max(minSearchWidth, ev.Width-searchInputPad))
+		m.jumpInput.SetWidth(max(minSearchWidth, ev.Width-jumpInputPad))
 		m.keepManuscriptCursorVisible()
 		return m, nil
 	case tickMsg:
@@ -154,18 +171,41 @@ func (m *Model) View() tea.View {
 	return v
 }
 
-func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) *Model {
+func (m *Model) buildCurrentManuscriptViewport() (viewport.Model, int, int, bool) {
 	if m.state.View != ViewManuscript || m.snap == nil || len(m.snap.Scenes) == 0 {
-		return m
+		return viewport.Model{}, 0, 0, false
 	}
+	width := max(defaultWidth, m.state.Width)
+	if m.state.Width > 0 {
+		width = m.state.Width
+	}
+	height := defaultHeight
+	if m.state.Height > 0 {
+		height = m.state.Height
+	}
+	pal := newPalette(width)
+	colWidth := resolveColumnWidth(width, m.state.ColumnWidth)
+	topChrome := buildTopChrome(pal, "Untitled", m.snap, m.state, width)
+	footer := renderFooterBar(pal, m.snap, m.state, width)
+	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
+	innerHeight := max(minInnerHeight, height-chromeLines)
+
 	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	sv := m.snap.Scenes[sIdx]
-	pal := newPalette(m.state.Width)
-	_, headerLines := renderManuscriptHeader(pal, sv, m.state.Layers)
-	drawerLines := countLines(renderManuscriptDrawers(pal, m.snap, m.state, sIdx))
-	innerHeight := max(minInnerHeight, m.state.Height-outerChromeLines)
-	m.viewport, _, _ = buildManuscriptViewport(pal, sv, m.state, m.state.Width, innerHeight, headerLines, drawerLines)
-	m.viewport, _ = m.viewport.Update(msg)
+	_, headerLines := renderManuscriptHeader(pal, sv, m.state.Layers, colWidth)
+	drawerLines := countLines(renderManuscriptDrawers(pal, m.snap, m.state, sIdx, colWidth))
+	vp, totalLines, availLines := buildManuscriptViewport(
+		pal, sv, m.state, colWidth, innerHeight, headerLines, drawerLines,
+	)
+	return vp, totalLines, availLines, true
+}
+
+func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) *Model {
+	vp, _, _, ok := m.buildCurrentManuscriptViewport()
+	if !ok {
+		return m
+	}
+	m.viewport, _ = vp.Update(msg)
 	m.state.ScrollOffset = m.viewport.YOffset()
 	return m
 }
@@ -173,6 +213,9 @@ func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) *Model {
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.searchInput.Focused() {
 		return m.handleSearchKey(msg)
+	}
+	if m.jumpInput.Focused() {
+		return m.handleJumpKey(msg)
 	}
 	switch {
 	case key.Matches(msg, m.keys.Quit):
@@ -194,9 +237,29 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		cmd := m.searchInput.Focus()
 		m.syncSearchState()
 		return m, cmd
+	case key.Matches(msg, m.keys.Jump):
+		m.jumpInput.SetValue("")
+		cmd := m.jumpInput.Focus()
+		m.syncJumpState()
+		return m, cmd
+	case key.Matches(msg, m.keys.CycleWidth):
+		m.cycleColumnWidth()
+	case key.Matches(msg, m.keys.WidenCol):
+		m.adjustColumnWidth(ColWidthStep)
+	case key.Matches(msg, m.keys.NarrowCol):
+		m.adjustColumnWidth(-ColWidthStep)
 	case key.Matches(msg, m.keys.Inspect):
-		m.activateCurrentItem(msg.String() == "g")
+		m.activateCurrentItem(true)
+	case key.Matches(msg, m.keys.LineDown, m.keys.LineUp):
+		m.state.StatusBanner = ""
+		delta := 1
+		if key.Matches(msg, m.keys.LineUp) {
+			delta = -1
+		}
+		m.scrollLine(delta)
+		return m, nil
 	default:
+		m.state.StatusBanner = ""
 		if !m.handleNavOrToggleKey(msg) {
 			return m, nil
 		}
@@ -225,7 +288,9 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 	case key.Matches(msg, m.keys.ToggleEntity, m.keys.ToggleAttr, m.keys.ToggleComment, m.keys.ToggleLint):
 		m.toggleLayerKey(msg)
 	case key.Matches(msg, m.keys.Down, m.keys.Up, m.keys.PageDown, m.keys.PageUp,
-		m.keys.Top, m.keys.Bottom, m.keys.NextScene, m.keys.PrevScene):
+		m.keys.SceneStart, m.keys.SceneEnd, m.keys.NovelStart, m.keys.NovelEnd,
+		m.keys.NextScene, m.keys.PrevScene, m.keys.NextChapter, m.keys.PrevChapter,
+		m.keys.NextAct, m.keys.PrevAct):
 		m.moveCursorKey(msg)
 	default:
 		return false
@@ -260,6 +325,34 @@ func (m *Model) syncSearchState() {
 	m.state.SearchInputView = m.searchInput.View()
 }
 
+func (m *Model) handleJumpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.jumpInput.Blur()
+		m.syncJumpState()
+		return m, nil
+	case "enter":
+		target := m.jumpInput.Value()
+		m.jumpInput.Blur()
+		m.syncJumpState()
+		if m.ExecuteJump(target) {
+			m.keepManuscriptCursorVisible()
+			m.broadcastFocus()
+		}
+		return m, nil
+	default:
+		var cmd tea.Cmd
+		m.jumpInput, cmd = m.jumpInput.Update(msg)
+		m.syncJumpState()
+		return m, cmd
+	}
+}
+
+func (m *Model) syncJumpState() {
+	m.state.JumpInputActive = m.jumpInput.Focused()
+	m.state.JumpInputView = m.jumpInput.View()
+}
+
 func (m *Model) toggleLayerKey(msg tea.KeyPressMsg) {
 	switch {
 	case key.Matches(msg, m.keys.ToggleEntity):
@@ -276,38 +369,34 @@ func (m *Model) toggleLayerKey(msg tea.KeyPressMsg) {
 	}
 }
 
+type moveScope int
+
+const (
+	scopePara moveScope = iota
+	scopeScene
+	scopeChapter
+	scopeAct
+	scopeSceneEdge
+	scopeNovelEdge
+)
+
 func (m *Model) moveCursorKey(msg tea.KeyPressMsg) {
-	delta, sceneStep, jumpEdge := m.parseMovementKey(msg)
+	delta, scope := m.parseMovementKey(msg)
 
 	switch m.state.View {
 	case ViewManuscript:
-		if sceneStep {
-			m.stepScene(delta)
-			return
-		}
-		if jumpEdge != 0 {
-			m.jumpParaEdge(jumpEdge)
-			return
-		}
-		m.stepPara(delta)
+		m.moveManuscriptCursor(delta, scope)
 	case ViewBible:
 		if len(m.snap.Notes) > 0 {
-			if jumpEdge != 0 {
-				m.state.NoteIdx = edgeIndex(jumpEdge, len(m.snap.Notes))
+			if scope == scopeSceneEdge || scope == scopeNovelEdge {
+				m.state.NoteIdx = edgeIndex(delta, len(m.snap.Notes))
 				return
 			}
 			m.state.NoteIdx = clampIndex(m.state.NoteIdx+delta, len(m.snap.Notes))
 		}
 	case ViewOutline:
 		if len(m.snap.Scenes) > 0 {
-			if jumpEdge != 0 {
-				m.state.OutlineIdx = edgeIndex(jumpEdge, len(m.snap.Scenes))
-			} else {
-				m.state.OutlineIdx = clampIndex(m.state.OutlineIdx+delta, len(m.snap.Scenes))
-			}
-			m.state.SceneIdx = m.state.OutlineIdx
-			m.state.ParaIdx = 0
-			m.state.ScrollOffset = 0
+			m.moveOutlineCursor(delta, scope)
 		}
 	case ViewSearch:
 		hits := m.snap.SearchLocal(m.state.SearchQuery)
@@ -318,25 +407,280 @@ func (m *Model) moveCursorKey(msg tea.KeyPressMsg) {
 	}
 }
 
-func (m *Model) parseMovementKey(msg tea.KeyPressMsg) (int, bool, int) {
+func (m *Model) moveManuscriptCursor(delta int, scope moveScope) {
+	switch scope {
+	case scopeScene:
+		m.stepScene(delta)
+	case scopeChapter:
+		m.stepChapter(delta)
+	case scopeAct:
+		m.stepAct(delta)
+	case scopeSceneEdge:
+		m.jumpParaEdge(delta)
+	case scopeNovelEdge:
+		if delta < 0 {
+			m.jumpNovelStart()
+			return
+		}
+		m.jumpNovelEnd()
+	case scopePara:
+		m.stepPara(delta)
+	}
+}
+
+func (m *Model) moveOutlineCursor(delta int, scope moveScope) {
+	if scope == scopeSceneEdge || scope == scopeNovelEdge {
+		m.state.OutlineIdx = edgeIndex(delta, len(m.snap.Scenes))
+	} else {
+		m.state.OutlineIdx = clampIndex(m.state.OutlineIdx+delta, len(m.snap.Scenes))
+	}
+	m.state.SceneIdx = m.state.OutlineIdx
+	m.state.ParaIdx = 0
+	m.state.ScrollOffset = 0
+}
+
+func (m *Model) parseMovementKey(msg tea.KeyPressMsg) (int, moveScope) {
 	switch {
 	case key.Matches(msg, m.keys.Up):
-		return -1, false, 0
+		return -1, scopePara
 	case key.Matches(msg, m.keys.PageDown):
-		return pageJumpCount, false, 0
+		return pageJumpCount, scopePara
 	case key.Matches(msg, m.keys.PageUp):
-		return -pageJumpCount, false, 0
-	case key.Matches(msg, m.keys.Top):
-		return 0, false, -1
-	case key.Matches(msg, m.keys.Bottom):
-		return 0, false, 1
+		return -pageJumpCount, scopePara
+	case key.Matches(msg, m.keys.SceneStart):
+		return -1, scopeSceneEdge
+	case key.Matches(msg, m.keys.SceneEnd):
+		return 1, scopeSceneEdge
+	case key.Matches(msg, m.keys.NovelStart):
+		return -1, scopeNovelEdge
+	case key.Matches(msg, m.keys.NovelEnd):
+		return 1, scopeNovelEdge
 	case key.Matches(msg, m.keys.PrevScene):
-		return -1, true, 0
+		return -1, scopeScene
 	case key.Matches(msg, m.keys.NextScene):
-		return 1, true, 0
+		return 1, scopeScene
+	case key.Matches(msg, m.keys.PrevChapter):
+		return -1, scopeChapter
+	case key.Matches(msg, m.keys.NextChapter):
+		return 1, scopeChapter
+	case key.Matches(msg, m.keys.PrevAct):
+		return -1, scopeAct
+	case key.Matches(msg, m.keys.NextAct):
+		return 1, scopeAct
 	default:
-		return 1, false, 0
+		return 1, scopePara
 	}
+}
+
+func (m *Model) scrollLine(delta int) {
+	vp, totalLines, availLines, ok := m.buildCurrentManuscriptViewport()
+	if !ok {
+		return
+	}
+	maxOffset := max(0, totalLines-availLines)
+	m.state.ScrollOffset = clampRange(vp.YOffset()+delta, 0, maxOffset)
+	m.viewport = vp
+	m.viewport.SetYOffset(m.state.ScrollOffset)
+}
+
+func (m *Model) stepChapter(delta int) {
+	if len(m.snap.Scenes) == 0 {
+		return
+	}
+	cur := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	curChap := m.snap.Scenes[cur].ChapterNum
+	if delta > 0 {
+		for i := cur + 1; i < len(m.snap.Scenes); i++ {
+			if m.snap.Scenes[i].ChapterNum != curChap {
+				m.jumpToSceneIndex(i, 0)
+				return
+			}
+		}
+		return
+	}
+	for i := cur - 1; i >= 0; i-- {
+		if m.snap.Scenes[i].ChapterNum != curChap {
+			if first := m.snap.FindChapterNumFirstScene(m.snap.Scenes[i].ChapterNum); first >= 0 {
+				m.jumpToSceneIndex(first, 0)
+			}
+			return
+		}
+	}
+	if first := m.snap.FindChapterNumFirstScene(curChap); first >= 0 {
+		m.jumpToSceneIndex(first, 0)
+	}
+}
+
+func (m *Model) stepAct(delta int) {
+	if len(m.snap.Scenes) == 0 {
+		return
+	}
+	cur := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	curAct := m.snap.Scenes[cur].ActNum
+	if delta > 0 {
+		for i := cur + 1; i < len(m.snap.Scenes); i++ {
+			if m.snap.Scenes[i].ActNum != curAct {
+				m.jumpToSceneIndex(i, 0)
+				return
+			}
+		}
+		return
+	}
+	for i := cur - 1; i >= 0; i-- {
+		if m.snap.Scenes[i].ActNum != curAct {
+			if first := m.snap.FindActFirstScene(m.snap.Scenes[i].ActNum); first >= 0 {
+				m.jumpToSceneIndex(first, 0)
+			}
+			return
+		}
+	}
+	if first := m.snap.FindActFirstScene(curAct); first >= 0 {
+		m.jumpToSceneIndex(first, 0)
+	}
+}
+
+func (m *Model) jumpNovelStart() {
+	if len(m.snap.Scenes) == 0 {
+		return
+	}
+	m.jumpToSceneIndex(0, 0)
+	m.state.StatusBanner = "jumped to start of novel"
+}
+
+func (m *Model) jumpNovelEnd() {
+	if len(m.snap.Scenes) == 0 {
+		return
+	}
+	lastScene := len(m.snap.Scenes) - 1
+	lastPara := max(0, len(m.snap.Scenes[lastScene].Scene.Paragraphs)-1)
+	m.jumpToSceneIndex(lastScene, lastPara)
+	m.state.StatusBanner = "jumped to end of novel"
+}
+
+func (m *Model) jumpToSceneIndex(sceneIdx, paraIdx int) {
+	if len(m.snap.Scenes) == 0 {
+		return
+	}
+	idx := clampIndex(sceneIdx, len(m.snap.Scenes))
+	m.state.SceneIdx = idx
+	m.state.OutlineIdx = idx
+	paras := m.snap.Scenes[idx].Scene.Paragraphs
+	if len(paras) > 0 {
+		m.state.ParaIdx = clampIndex(paraIdx, len(paras))
+	} else {
+		m.state.ParaIdx = 0
+	}
+	m.state.ScrollOffset = 0
+}
+
+func (m *Model) cycleColumnWidth() {
+	switch m.state.ColumnWidth {
+	case 0, ColWidth80:
+		m.state.ColumnWidth = ColWidth120
+	case ColWidth120:
+		m.state.ColumnWidth = ColWidthFull
+	default:
+		m.state.ColumnWidth = ColWidth80
+	}
+	m.state.StatusBanner = "col:" + FormatColumnWidthLabel(m.state.ColumnWidth, m.state.Width)
+}
+
+func (m *Model) adjustColumnWidth(delta int) {
+	base := resolveColumnWidth(m.state.Width, m.state.ColumnWidth)
+	m.state.ColumnWidth = clampRange(base+delta, colWidthMinCustom, colWidthMaxCustom)
+	m.state.StatusBanner = "col:" + FormatColumnWidthLabel(m.state.ColumnWidth, m.state.Width)
+}
+
+// ExecuteJump parses a quick-jump specification (start, end, chN, actN, C.S, #N, pN) and navigates there.
+func (m *Model) ExecuteJump(raw string) bool {
+	q := strings.ToLower(strings.TrimSpace(raw))
+	if q == "" || m.snap == nil || len(m.snap.Scenes) == 0 {
+		return false
+	}
+	switch q {
+	case "start", "top", "begin", "0":
+		m.jumpNovelStart()
+		m.state.View = ViewManuscript
+		return true
+	case "end", "bottom", "last":
+		m.jumpNovelEnd()
+		m.state.View = ViewManuscript
+		return true
+	}
+	if strings.Contains(q, ".") && m.jumpChapterSceneDot(q) {
+		return true
+	}
+	if m.jumpByPrefix(q, []string{"ch", "c"}, m.snap.FindChapterNumFirstScene) {
+		return true
+	}
+	if m.jumpByPrefix(q, []string{"act", "a"}, m.snap.FindActFirstScene) {
+		return true
+	}
+	return m.executeParaOrSceneJump(q)
+}
+
+func (m *Model) jumpByPrefix(q string, prefixes []string, finder func(int) int) bool {
+	for _, prefix := range prefixes {
+		rest, ok := strings.CutPrefix(q, prefix)
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(rest))
+		if err != nil {
+			continue
+		}
+		if idx := finder(n); idx >= 0 {
+			m.jumpToSceneIndex(idx, 0)
+			m.state.View = ViewManuscript
+			m.state.StatusBanner = "jumped to " + q
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) jumpChapterSceneDot(q string) bool {
+	parts := strings.SplitN(q, ".", dotSpecParts)
+	cNum, cErr := strconv.Atoi(strings.TrimSpace(parts[0]))
+	sNum, sErr := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if cErr != nil || sErr != nil {
+		return false
+	}
+	if idx := m.snap.FindSceneByChapterAndScene(cNum, sNum); idx >= 0 {
+		m.jumpToSceneIndex(idx, 0)
+		m.state.View = ViewManuscript
+		m.state.StatusBanner = "jumped to " + q
+		return true
+	}
+	return false
+}
+
+func (m *Model) executeParaOrSceneJump(q string) bool {
+	for _, prefix := range []string{"p", "¶", ":"} {
+		if rest, ok := strings.CutPrefix(q, prefix); ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil && n > 0 {
+				m.jumpToSceneIndex(m.state.SceneIdx, n-1)
+				m.state.View = ViewManuscript
+				m.state.StatusBanner = "jumped to ¶" + strconv.Itoa(n)
+				return true
+			}
+		}
+	}
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(q, "#"), "s")
+	if idx := m.snap.FindSceneIndex(trimmed); idx >= 0 {
+		m.jumpToSceneIndex(idx, 0)
+		m.state.View = ViewManuscript
+		m.state.StatusBanner = "jumped to " + q
+		return true
+	}
+	if n, err := strconv.Atoi(trimmed); err == nil && n >= 1 && n <= len(m.snap.Scenes) {
+		m.jumpToSceneIndex(n-1, 0)
+		m.state.View = ViewManuscript
+		m.state.StatusBanner = "jumped to scene " + strconv.Itoa(n)
+		return true
+	}
+	m.state.StatusBanner = "unknown target: " + q
+	return false
 }
 
 func edgeIndex(jumpEdge, n int) int {
