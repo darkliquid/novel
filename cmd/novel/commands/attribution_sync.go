@@ -6,9 +6,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/darkliquid/novel-mcp/pkg/attribution"
-	"github.com/darkliquid/novel-mcp/pkg/bible"
-	novelsync "github.com/darkliquid/novel-mcp/pkg/sync"
+	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/bible"
+	novelsync "github.com/darkliquid/novel/pkg/sync"
 )
 
 var (

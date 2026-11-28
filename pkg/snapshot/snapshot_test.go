@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/snapshot"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/snapshot"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 func TestSnapshotVersionDarlingAndZipBackup(t *testing.T) {

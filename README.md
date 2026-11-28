@@ -1,4 +1,4 @@
-# novel-mcp (`novel`)
+# novel
 
 **A fast, single-binary, pure-Go (`CGO_ENABLED=0`) CLI toolkit and Model Context Protocol (MCP) server for writing, outlining, analysing, linting, visualizing, and managing novels and multi-book series.**
 
@@ -54,7 +54,7 @@ Built to work cleanly alongside local-first writing apps—and heavily inspired 
 
 ### Using & Migrating from MondoWrite
 
-**[MondoWrite](https://mondowrite.app)** inspired `novel-mcp`'s relational Story Bible model, dramaturgy scene sheets (goal, conflict, turn, change, polarity), multi-framework beat projections, setup-and-payoff wires, and dialogue-masked Vale prose workflows.
+**[MondoWrite](https://mondowrite.app)** inspired `novel`'s relational Story Bible model, dramaturgy scene sheets (goal, conflict, turn, change, polarity), multi-framework beat projections, setup-and-payoff wires, and dialogue-masked Vale prose workflows.
 
 **How to migrate or interop:**
 
@@ -74,12 +74,12 @@ Notes, aliases, relationships, setup/payoff wires, dramaturgy fields, `[[cosmos:
 
 ### Option 1: Prebuilt Static Binary (Recommended)
 
-Download the latest archive for Linux, macOS, or Windows (`amd64` / `arm64`) from [GitHub Releases](https://github.com/darkliquid/novel-mcp/releases), extract `novel`, and place it on your `$PATH`.
+Download the latest archive for Linux, macOS, or Windows (`amd64` / `arm64`) from [GitHub Releases](https://github.com/darkliquid/novel/releases), extract `novel`, and place it on your `$PATH`.
 
 ### Option 2: Install via Go (`Go 1.27+`)
 
 ```bash
-CGO_ENABLED=0 go install github.com/darkliquid/novel-mcp/cmd/novel@latest
+CGO_ENABLED=0 go install github.com/darkliquid/novel/cmd/novel@latest
 ```
 
 *(Because SQLite FTS5 runs via embedded WASM using `ncruces/go-sqlite3`, no C compiler or `gcc` is required.)*
@@ -87,8 +87,8 @@ CGO_ENABLED=0 go install github.com/darkliquid/novel-mcp/cmd/novel@latest
 ### Option 3: Build from Source with `mise`
 
 ```bash
-git clone https://github.com/darkliquid/novel-mcp.git
-cd novel-mcp
+git clone https://github.com/darkliquid/novel.git
+cd novel
 mise install
 mise run build
 # Produces ./novel
@@ -479,7 +479,7 @@ novel export bible ./bible-compendium.md
 
 Track contributions across **Author Identity $\times$ Mode (`human`, `ai`, `human_edited_ai`)** without putting fragile tags inside your manuscript or Story Bible files:
 
-- **Sharded Ledger (`attribution/<author>.<device-id>.jsonl`):** Agent writes via `novel-mcp` (and `novel scene write --ai`) automatically stamp new/changed sentence & 4-word shingle fingerprints; partial human rewrites in external editors are detected as `human_edited_ai`.
+- **Sharded Ledger (`attribution/<author>.<device-id>.jsonl`):** Agent writes via `novel mcp` (and `novel scene write --ai`) automatically stamp new/changed sentence & 4-word shingle fingerprints; partial human rewrites in external editors are detected as `human_edited_ai`.
 - **Safe Multi-Author Sync (`novel sync`):** Co-authors work in separate local copies (`novel sync clone <hub-dir> <local-dir>`) and sync cleanly over either a **Shared Folder Hub** (Dropbox/iCloud/NAS) or a **Git Remote** (`--git`), with a **mandatory `pre-sync` snapshot** before every merge.
 
 ```bash

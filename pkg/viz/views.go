@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/darkliquid/novel-mcp/pkg/bible"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/linker"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 // FormatPresenceMatrix builds a Markdown table showing character appearances

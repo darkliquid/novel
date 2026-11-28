@@ -1,6 +1,6 @@
 version: 2
 
-project_name: novel-mcp
+project_name: novel
 
 before:
   hooks:
@@ -24,9 +24,9 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      - -X github.com/darkliquid/novel-mcp/cmd/novel/commands.Version={{.Version}}
-      - -X github.com/darkliquid/novel-mcp/cmd/novel/commands.Commit={{.ShortCommit}}
-      - -X github.com/darkliquid/novel-mcp/cmd/novel/commands.BuildDate={{.Date}}
+      - -X github.com/darkliquid/novel/cmd/novel/commands.Version={{.Version}}
+      - -X github.com/darkliquid/novel/cmd/novel/commands.Commit={{.ShortCommit}}
+      - -X github.com/darkliquid/novel/cmd/novel/commands.BuildDate={{.Date}}
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
@@ -51,7 +51,7 @@ nfpms:
     ids:
       - novel
     vendor: darkliquid
-    homepage: https://github.com/darkliquid/novel-mcp
+    homepage: https://github.com/darkliquid/novel
     maintainer: "darkliquid <darkliquid@users.noreply.github.com>"
     description: |
       Pure-Go CLI toolkit and MCP server for writing, outlining, analysing,

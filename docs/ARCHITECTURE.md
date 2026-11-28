@@ -1,10 +1,10 @@
-# `novel-mcp` Architecture (`novel` CLI & MCP Server)
+# `novel` Architecture (CLI & MCP Server)
 
 `novel` is a fast, library-first, pure-Go (`CGO_ENABLED=0`) CLI toolkit and Model Context Protocol (MCP) server for planning, outlining, drafting, analysing, linting, visualizing, and editing novels and multi-book series.
 
 ## Relationship to NEO Editor & MondoWrite
 
-`novel-mcp` directly bridges two local-first novel authoring tools:
+`novel` directly bridges two local-first novel authoring tools:
 
 - **[NEO Editor](https://github.com/hughhowey/neo)** (by Hugh Howey) — `novel` uses NEO's local directory format (`book.json`, `chapters/ch-*.html` split on `<p class="scene-break">***</p>`, `darlings.json`, `stickies.json`, and `snapshots/`) as the default manuscript format so humans can write in NEO while CLI tools and MCP agents operate safely on the same folder.
 - **[MondoWrite](https://mondowrite.app)** (by Sébastien Piconnier) — `novel` draws its relational Story Bible note archetypes, dramaturgy scene sheets, multi-framework outlines, setup/payoff wires, dialogue-masked Vale prose styles, and `verrous/` lock awareness from MondoWrite workflows, and includes a lossless `novel import mondowrite` converter.

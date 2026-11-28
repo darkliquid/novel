@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/darkliquid/novel-mcp/cmd/novel/commands"
+	"github.com/darkliquid/novel/cmd/novel/commands"
 )
 
 func main() {

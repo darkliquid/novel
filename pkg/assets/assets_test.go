@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/darkliquid/novel-mcp/pkg/assets"
-	"github.com/darkliquid/novel-mcp/pkg/bible"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/assets"
+	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 func TestAssetLinkAndReferencePromptAssembly(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/darkliquid/novel-mcp/pkg/e2e"
+	"github.com/darkliquid/novel/pkg/e2e"
 )
 
 var (

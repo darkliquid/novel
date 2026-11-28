@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 const (

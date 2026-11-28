@@ -10,7 +10,7 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/darkliquid/novel-mcp
+        - github.com/darkliquid/novel
     golines:
       max-len: 120
 

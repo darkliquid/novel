@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/darkliquid/novel-mcp/pkg/skills"
+	"github.com/darkliquid/novel/pkg/skills"
 )
 
 func TestListGetAndExportSkills(t *testing.T) {

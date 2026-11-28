@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/darkliquid/novel-mcp/pkg/bible"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
-	"github.com/darkliquid/novel-mcp/pkg/viz"
+	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/storage"
+	"github.com/darkliquid/novel/pkg/viz"
 )
 
 func TestDOTAndMermaidFilters(t *testing.T) {

@@ -196,7 +196,7 @@ func (c LocalConfig) EffectiveAuthor() string {
 	return strings.TrimSpace(c.AuthorInfo.Name)
 }
 
-// NovelMeta holds novel-mcp extensions embedded inside book.json under "novel".
+// NovelMeta holds novel extensions embedded inside book.json under "novel".
 type NovelMeta struct {
 	ProseFormat   ProseFormat `json:"proseFormat,omitempty"`
 	WritePolicy   WritePolicy `json:"writePolicy,omitempty"`

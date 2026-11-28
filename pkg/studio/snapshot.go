@@ -9,15 +9,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/darkliquid/novel-mcp/pkg/attribution"
-	"github.com/darkliquid/novel-mcp/pkg/bible"
-	"github.com/darkliquid/novel-mcp/pkg/comments"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/linker"
-	"github.com/darkliquid/novel-mcp/pkg/lint"
-	"github.com/darkliquid/novel-mcp/pkg/outline"
-	"github.com/darkliquid/novel-mcp/pkg/stats"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/comments"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/lint"
+	"github.com/darkliquid/novel/pkg/outline"
+	"github.com/darkliquid/novel/pkg/stats"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 const (

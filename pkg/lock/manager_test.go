@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/darkliquid/novel-mcp/pkg/lock"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/lock"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 func TestLeaseLifecycleAndExternalLock(t *testing.T) {

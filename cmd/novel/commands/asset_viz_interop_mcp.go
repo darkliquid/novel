@@ -7,14 +7,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/darkliquid/novel-mcp/pkg/assets"
-	"github.com/darkliquid/novel-mcp/pkg/bible"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/interop"
-	"github.com/darkliquid/novel-mcp/pkg/linker"
-	novelmcp "github.com/darkliquid/novel-mcp/pkg/mcp"
-	"github.com/darkliquid/novel-mcp/pkg/series"
-	"github.com/darkliquid/novel-mcp/pkg/viz"
+	"github.com/darkliquid/novel/pkg/assets"
+	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/interop"
+	"github.com/darkliquid/novel/pkg/linker"
+	novelmcp "github.com/darkliquid/novel/pkg/mcp"
+	"github.com/darkliquid/novel/pkg/series"
+	"github.com/darkliquid/novel/pkg/viz"
 )
 
 const (
@@ -376,7 +376,7 @@ var mcpCmd = &cobra.Command{
 			return err
 		}
 		srv.SetAuthor(mcpAuthor)
-		fmt.Fprintf(os.Stderr, "novel-mcp serving %s (policy=%s)\n", flagProject, mcpPolicy)
+		fmt.Fprintf(os.Stderr, "novel mcp serving %s (policy=%s)\n", flagProject, mcpPolicy)
 		return srv.RunStdio(cmd.Context())
 	},
 }

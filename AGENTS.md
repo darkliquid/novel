@@ -1,6 +1,6 @@
-# Agent Guide for `novel-mcp`
+# Agent Guide for `novel`
 
-Operational conventions and design boundaries for developing `novel-mcp`. Follow the project's **buy-over-build**, **pure-Go**, and **Unix single-view** principles across all packages.
+Operational conventions and design boundaries for developing `novel`. Follow the project's **buy-over-build**, **pure-Go**, and **Unix single-view** principles across all packages.
 
 ## Core Architecture & Stack
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/darkliquid/novel-mcp/pkg/index"
+	"github.com/darkliquid/novel/pkg/index"
 )
 
 func TestSQLiteIndexAndFTS(t *testing.T) {

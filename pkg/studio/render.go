@@ -14,9 +14,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	xhtml "golang.org/x/net/html"
 
-	"github.com/darkliquid/novel-mcp/pkg/attribution"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/linker"
+	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/linker"
 )
 
 const (

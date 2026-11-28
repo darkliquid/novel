@@ -9,7 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel/pkg/core"
 )
 
 // ParseNoteMarkdown parses a Story Bible Markdown file with YAML frontmatter.

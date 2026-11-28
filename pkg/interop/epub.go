@@ -13,7 +13,7 @@ import (
 
 	xhtml "golang.org/x/net/html"
 
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 const maxEPUBEntryBytes = 32 * 1024 * 1024 // 32 MiB per zip entry safety cap

@@ -9,10 +9,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/darkliquid/novel-mcp/pkg/attribution"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	novelmcp "github.com/darkliquid/novel-mcp/pkg/mcp"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/core"
+	novelmcp "github.com/darkliquid/novel/pkg/mcp"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 var (

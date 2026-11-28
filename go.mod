@@ -1,4 +1,4 @@
-module github.com/darkliquid/novel-mcp
+module github.com/darkliquid/novel
 
 go 1.27.4
 

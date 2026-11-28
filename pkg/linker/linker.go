@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/darkliquid/novel-mcp/pkg/bible"
-	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/core"
 )
 
 const (

@@ -6,10 +6,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/darkliquid/novel-mcp/pkg/comments"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/lock"
-	"github.com/darkliquid/novel-mcp/pkg/snapshot"
+	"github.com/darkliquid/novel/pkg/comments"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/lock"
+	"github.com/darkliquid/novel/pkg/snapshot"
 )
 
 const defaultLockTTL = 5 * time.Minute

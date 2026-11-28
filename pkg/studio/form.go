@@ -9,7 +9,7 @@ import (
 	"charm.land/huh/v2"
 	lipgloss "charm.land/lipgloss/v2"
 
-	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel/pkg/core"
 )
 
 const (

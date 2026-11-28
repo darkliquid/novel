@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/darkliquid/novel-mcp/pkg/core"
+	"github.com/darkliquid/novel/pkg/core"
 )
 
 const (

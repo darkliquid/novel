@@ -5,7 +5,7 @@ import (
 	"os/exec"
 	"testing"
 
-	"github.com/darkliquid/novel-mcp/pkg/lint"
+	"github.com/darkliquid/novel/pkg/lint"
 )
 
 func TestNativeProseLinter(t *testing.T) {

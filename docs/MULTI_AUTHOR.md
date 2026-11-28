@@ -1,6 +1,6 @@
 # Multi-Author Collaboration, Attribution & Sync
 
-`novel-mcp` tracks contributions along **two dimensions — Author Identity $\times$ Mode (`human`, `ai`, `human_edited_ai`)**—and pairs it with a conflict-safe synchronization workflow (`novel sync`) so multiple writers and AI agents can work together without losing prose or muddling attribution.
+`novel` tracks contributions along **two dimensions — Author Identity $\times$ Mode (`human`, `ai`, `human_edited_ai`)**—and pairs it with a conflict-safe synchronization workflow (`novel sync`) so multiple writers and AI agents can work together without losing prose or muddling attribution.
 
 ---
 
@@ -56,8 +56,8 @@ my-novel/
     └── bob.7c3a91.jsonl                # Written ONLY by Bob's workstation (device 7c3a91)
 ```
 
-- **Device Isolation (`XDG` state/config):** Each machine generates a persistent 6-character device ID stored outside the book folder (`$XDG_CONFIG_HOME/novel-mcp/device-id`). Two machines never append to the same `.jsonl` file, eliminating ledger sync conflicts.
-- **Agent writes default to `ai`:** Any prose or Story Bible note written via `novel-mcp` (`write_scene`, `replace_passage`, `apply_comment_suggestion`, `upsert_note`, `derive_bible`) or `novel scene write --ai` automatically stamps new/changed sentences under `<author>:ai`.
+- **Device Isolation (`XDG` state/config):** Each machine generates a persistent 6-character device ID stored outside the book folder (`$XDG_CONFIG_HOME/novel/device-id`). Two machines never append to the same `.jsonl` file, eliminating ledger sync conflicts.
+- **Agent writes default to `ai`:** Any prose or Story Bible note written via `novel mcp` (`write_scene`, `replace_passage`, `apply_comment_suggestion`, `upsert_note`, `derive_bible`) or `novel scene write --ai` automatically stamps new/changed sentences under `<author>:ai`.
 - **External human writes stamp cleanly at sync time:** When `novel sync` runs, untracked sentences added since the last sync baseline are stamped under `<author>:human`.
 - **Mixed / Human-Edited AI tracking:** If a human author edits an AI-generated sentence in NEO Editor or Vim, `novel attribution` matches its 4-word shingles (at $\ge 25\%$ overlap) against the AI shard and classifies it as **`human_edited_ai`**, preserving both who generated the original AI scaffold (`bob:ai`) and who revised it (`alice:human`).
 - **Signing off / accepting AI prose:** Running `novel attribution accept <scene|chapter|note|all> --author Alice` records `human_accepted` entries once you have reviewed or rewritten an AI-assisted section.

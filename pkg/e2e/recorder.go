@@ -502,7 +502,7 @@ func (d *demoRunner) composeScreen(left, right []string) []string {
 
 	topBorder := borderFG + "┌" + strings.Repeat("─", bannerInnerW) + "┐" + reset
 	head1Text := padClipANSI(
-		fmt.Sprintf(" \x1b[1;34mnovel-mcp Multi-Author Demo\x1b[0m  │  \x1b[1;33m%s\x1b[0m", d.actTitle),
+		fmt.Sprintf(" \x1b[1;34mnovel Multi-Author Demo\x1b[0m  │  \x1b[1;33m%s\x1b[0m", d.actTitle),
 		bannerInnerW,
 	)
 	head1 := borderFG + "│" + reset + head1Text + borderFG + "│" + reset
@@ -615,7 +615,7 @@ func writeAsciicast(frames []recordedFrame, outDir string) (string, error) {
 		"version": asciicastVersion,
 		"width":   termCols,
 		"height":  termRows,
-		"title":   "novel-mcp Multi-Author Sync & Attribution Demo",
+		"title":   "novel Multi-Author Sync & Attribution Demo",
 		"env":     map[string]string{"SHELL": "/bin/bash", "TERM": "xterm-256color"},
 	})
 	buf.Write(header)

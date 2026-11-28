@@ -1,6 +1,6 @@
 ---
 name: novel-architect
-description: Plan novels from premise to beat-mapped scene skeleton and relational Story Bible graphs using `novel` CLI and `novel-mcp`.
+description: Plan novels from premise to beat-mapped scene skeleton and relational Story Bible graphs using the `novel` CLI and MCP server.
 ---
 
 # Novel Architect — Outlining & Story Bible Graph

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/darkliquid/novel-mcp/pkg/bible"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/interop"
+	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/interop"
 )
 
 func TestImportMondoWriteAndExportMarkdown(t *testing.T) {

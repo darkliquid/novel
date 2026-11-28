@@ -10,25 +10,25 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/darkliquid/novel-mcp/pkg/assets"
-	"github.com/darkliquid/novel-mcp/pkg/attribution"
-	"github.com/darkliquid/novel-mcp/pkg/bible"
-	"github.com/darkliquid/novel-mcp/pkg/comments"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/index"
-	"github.com/darkliquid/novel-mcp/pkg/interop"
-	"github.com/darkliquid/novel-mcp/pkg/linker"
-	"github.com/darkliquid/novel-mcp/pkg/lint"
-	"github.com/darkliquid/novel-mcp/pkg/lock"
-	"github.com/darkliquid/novel-mcp/pkg/outline"
-	"github.com/darkliquid/novel-mcp/pkg/rag"
-	"github.com/darkliquid/novel-mcp/pkg/series"
-	"github.com/darkliquid/novel-mcp/pkg/snapshot"
-	"github.com/darkliquid/novel-mcp/pkg/stats"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
-	"github.com/darkliquid/novel-mcp/pkg/studio"
-	novelsync "github.com/darkliquid/novel-mcp/pkg/sync"
-	"github.com/darkliquid/novel-mcp/pkg/viz"
+	"github.com/darkliquid/novel/pkg/assets"
+	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/comments"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/index"
+	"github.com/darkliquid/novel/pkg/interop"
+	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/lint"
+	"github.com/darkliquid/novel/pkg/lock"
+	"github.com/darkliquid/novel/pkg/outline"
+	"github.com/darkliquid/novel/pkg/rag"
+	"github.com/darkliquid/novel/pkg/series"
+	"github.com/darkliquid/novel/pkg/snapshot"
+	"github.com/darkliquid/novel/pkg/stats"
+	"github.com/darkliquid/novel/pkg/storage"
+	"github.com/darkliquid/novel/pkg/studio"
+	novelsync "github.com/darkliquid/novel/pkg/sync"
+	"github.com/darkliquid/novel/pkg/viz"
 )
 
 const (
@@ -37,7 +37,7 @@ const (
 	statsFormatJSON            = "json"
 )
 
-// Server wraps novel-mcp domain operations into an MCP server with Write Policy
+// Server wraps novel domain operations into an MCP server with Write Policy
 // enforcement, locking, attribution, and snapshots.
 type Server struct {
 	projectRoot string
@@ -70,7 +70,7 @@ func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*S
 		author:      author,
 		mcpServer: mcp.NewServer(
 			&mcp.Implementation{
-				Name:    "novel-mcp",
+				Name:    "novel",
 				Version: version,
 			},
 			&mcp.ServerOptions{
@@ -88,7 +88,7 @@ func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*S
 func buildServerInstructions(proj *storage.Project, policy core.WritePolicy, author string) string {
 	var parts []string
 	parts = append(parts,
-		"novel-mcp operating rules:",
+		"novel MCP operating rules:",
 		"1. Always call project_overview first to check writePolicy ("+string(policy)+
 			"), activeAuthor ("+author+"), sync status, openSyncConflicts, and sharedBibleRoot.",
 	)

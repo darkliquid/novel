@@ -6,11 +6,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/darkliquid/novel-mcp/pkg/index"
-	"github.com/darkliquid/novel-mcp/pkg/lint"
-	"github.com/darkliquid/novel-mcp/pkg/rag"
-	"github.com/darkliquid/novel-mcp/pkg/stats"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/index"
+	"github.com/darkliquid/novel/pkg/lint"
+	"github.com/darkliquid/novel/pkg/rag"
+	"github.com/darkliquid/novel/pkg/stats"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 const (

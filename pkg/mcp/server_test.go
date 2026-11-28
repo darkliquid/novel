@@ -10,11 +10,11 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	novel_mcp "github.com/darkliquid/novel-mcp/pkg/mcp"
-	"github.com/darkliquid/novel-mcp/pkg/series"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
-	"github.com/darkliquid/novel-mcp/pkg/studio"
+	"github.com/darkliquid/novel/pkg/core"
+	novel_mcp "github.com/darkliquid/novel/pkg/mcp"
+	"github.com/darkliquid/novel/pkg/series"
+	"github.com/darkliquid/novel/pkg/storage"
+	"github.com/darkliquid/novel/pkg/studio"
 )
 
 func TestMCPWritePoliciesAndMutations(t *testing.T) {

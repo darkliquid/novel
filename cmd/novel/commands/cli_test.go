@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/skills"
-	"github.com/darkliquid/novel-mcp/pkg/stats"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/skills"
+	"github.com/darkliquid/novel/pkg/stats"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 func TestCLIProjectFixtureCreation(t *testing.T) {

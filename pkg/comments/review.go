@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 // ReviewTagItem represents a resolved quick-review paragraph tag returned by queries and MCP tools.

@@ -1,11 +1,11 @@
 ---
 name: novel-writer
-description: Router and operating protocol for AI agents driving a novel project via the `novel` CLI or `novel-mcp` MCP server. Covers write policies (`ask`, `comment-only`, `autonomous`), cooperative locks, ETag concurrency, multi-author sync, 2D attribution, shared series Bibles, and workflow selection.
+description: Router and operating protocol for AI agents driving a novel project via the `novel` CLI or `novel mcp` server. Covers write policies (`ask`, `comment-only`, `autonomous`), cooperative locks, ETag concurrency, multi-author sync, 2D attribution, shared series Bibles, and workflow selection.
 ---
 
 # Novel Writer — Agent Operating Protocol
 
-Use this skill whenever working inside a `novel-mcp` / external-editor-compatible novel repository.
+Use this skill whenever working inside a `novel` / external-editor-compatible novel repository.
 
 ## 1. Check Project State, Sync & Policy First
 - **CLI:** `novel overview --json` and `novel lock status`

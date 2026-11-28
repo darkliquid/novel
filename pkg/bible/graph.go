@@ -16,8 +16,8 @@ import (
 	dgraph "github.com/dominikbraun/graph"
 	"github.com/google/uuid"
 
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 const filePerm = 0o640

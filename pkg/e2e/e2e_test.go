@@ -6,7 +6,7 @@ import (
 	"os/exec"
 	"testing"
 
-	"github.com/darkliquid/novel-mcp/pkg/e2e"
+	"github.com/darkliquid/novel/pkg/e2e"
 )
 
 func TestMultiAuthorEndToEndScenario(t *testing.T) {

@@ -11,14 +11,14 @@ import (
 	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/darkliquid/novel-mcp/pkg/attribution"
-	"github.com/darkliquid/novel-mcp/pkg/bible"
-	"github.com/darkliquid/novel-mcp/pkg/comments"
-	"github.com/darkliquid/novel-mcp/pkg/core"
-	"github.com/darkliquid/novel-mcp/pkg/outline"
-	"github.com/darkliquid/novel-mcp/pkg/snapshot"
-	"github.com/darkliquid/novel-mcp/pkg/storage"
-	"github.com/darkliquid/novel-mcp/pkg/studio"
+	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/comments"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/outline"
+	"github.com/darkliquid/novel/pkg/snapshot"
+	"github.com/darkliquid/novel/pkg/storage"
+	"github.com/darkliquid/novel/pkg/studio"
 )
 
 func setupStudioProject(t *testing.T) *storage.Project {

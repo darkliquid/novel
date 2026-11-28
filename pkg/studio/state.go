@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/darkliquid/novel-mcp/pkg/storage"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 const stateFilePerm = 0o640
