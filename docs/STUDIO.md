@@ -32,7 +32,8 @@ novel studio manuscript --once --layers entities,attribution,comments --column-w
 ## Layout, Centering & Progress Strip
 
 - **Full-Width UI Chrome & Centered Reading Column:** Top navigation tabs, layer pills, dividers, multi-level progress strip, and footer controls span the full terminal width. Your active reading viewport is **horizontally centered** on wide screens while keeping prose inside the column **left-aligned**.
-- **Configurable Column Width (`--column-width` / `w` / `+` / `-`):** Launch with `--column-width 80`, `--column-width 120`, `--column-width full`, or a custom character width, or adjust live with **`w`** (cycles `80 → 120 → full`) and **`+`** / **`-`** (10-column increments).
+- **Dynamic Surface Width Scaling (`--column-width` / `w` / `+` / `-`):** Split views (**Bible**, **Outline**, **Stats**, **Search**) dynamically scale to fill the terminal width by default, while **Manuscript** keeps your reading column centered (`80` or `120`). Pressing **`w`** (cycles `80 → 120 → full`) or **`+`** / **`-`** (10-column increments) resizes the active view dynamically.
+- **Borderless Surface Blocks & Configurable Derived Themes:** Panels and full-bleed toolbars use clean gutter separation and solid surface tones derived mathematically from a few seed colors (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, or custom hex overrides via `studio.theme` in `.novel.json` / `config.json`). You can also switch themes live via Quick-Jump (`J` then `theme:nord`).
 - **4-Level Progress Strip:** Always displays explicit completion across **`Scene`** (paragraph cursor), **`Chapter`** (words & scenes in chapter), **`Act`** (Act I / II / III progress), and **`Novel`** (global scene & cumulative word count).
 
 ---
@@ -65,9 +66,13 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | `)` / `>`, `(` / `<` | Next / previous **act** (`Act I` / `II` / `III`) |
 | `Home` / `0`, `End` / `$` | First / last paragraph of current scene |
 | `g`, `G` | Jump directly to **start** (`Ch 1.1 ¶1`) / **end** of **novel** |
-| `J` or `:` | Open **Quick-Jump** bar (`start`, `end`, `ch2`, `2.1`, `#5`, `act2`, `p8`, `tag`, `slow`, `confusing`, `clunky`, `zen`) |
+| `J` or `:` | Open **Quick-Jump** bar (`start`, `end`, `ch2`, `2.1`, `#5`, `act2`, `p8`, `tag`, `slow`, `confusing`, `clunky`, `zen`, `theme:nord`) |
 | `v` | Toggle **Quick Review** mode in Manuscript reader view |
 | `z` | Toggle **Zen Mode** (prose only, no chrome or layers) |
+| `T` / `\` | Toggle collapsible **Manuscript Spine** & active entity rail |
+| `m` / `[` / `]` *(in Stats)* | Switch Stats sub-tabs between **`1·Overview & Pacing`** and **`2·Trends & Snapshots`** |
+| `j`/`k`, `x`, `Enter` *(in Stats)* | Scroll chapters (or select snapshots in Tab 2), expand all chapters (`x`), or open selected chapter (`Enter`) |
+| `m` *(in Outline)* | Toggle between **Split Dramaturgy** list and 3-column **Act Corkboard** |
 | `s`, `u`, `y`, `X` *(in Quick Review)* | Toggle paragraph tag: **`SLOW`** (`s`), **`CONFUSING`** (`u`), **`CLUNKY`** (`y`), or clear tags (`X`/`Bksp`) |
 | `.` / `'`, `,` / `;` | Jump to **next / previous** review-tagged paragraph across the manuscript |
 | `w`, `+` / `=`, `-` | Cycle **column width** (`80 → 120 → full`) or widen/narrow by 10 cols |
@@ -90,14 +95,18 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | `r` | Force reload from disk |
 | `q` / `Ctrl+C` | Quit |
 
-### Custom Keybindings & Column Defaults (`.novel.json` / `config.json`)
+### Custom Keybindings, Column Defaults & Theme (`.novel.json` / `config.json`)
 
-Every action keybinding can be overridden per-project (`.novel.json`) or globally (`~/.config/novel/config.json`) under `"studio"`:
+Every action keybinding and theme seed color can be configured per-project (`.novel.json`) or globally (`~/.config/novel/config.json`) under `"studio"`:
 
 ```json
 {
   "studio": {
     "columnWidth": "120",
+    "theme": {
+      "preset": "catppuccin",
+      "accent": "#89B4FA"
+    },
     "keybindings": {
       "edit": ["f9"],
       "insert_below": ["ctrl+o"],
@@ -106,6 +115,8 @@ Every action keybinding can be overridden per-project (`.novel.json`) or globall
   }
 }
 ```
+
+Supported `theme.preset` values are `"midnight"` (default), `"catppuccin"`, `"nord"`, `"gruvbox"`, `"tokyo-night"`, and `"rose-pine"`. Any of `background`, `foreground`, `accent`, `secondary`, `success`, `warning`, or `danger` can be overridden with hex colors (`#RRGGBB`), and all surface elevations and contrast badges are derived from those seeds.
 
 Unset actions keep their default bindings shown above. Human edits made in `novel studio` automatically acquire a cooperative lock lease, create a session snapshot before the first save, and record 2D `Author × human` attribution (`human` for new sentences, `human_edited_ai` when revising AI prose).
 

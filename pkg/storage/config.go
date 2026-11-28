@@ -325,6 +325,7 @@ func MergeStudioConfig(high, base core.StudioConfig) core.StudioConfig {
 	if v := strings.TrimSpace(high.ColumnWidth); v != "" {
 		out.ColumnWidth = v
 	}
+	out.Theme = mergeStudioThemeConfig(high.Theme, base.Theme)
 	if len(base.Keybindings) > 0 || len(high.Keybindings) > 0 {
 		merged := make(map[string][]string, len(base.Keybindings)+len(high.Keybindings))
 		for k, keys := range base.Keybindings {
@@ -340,6 +341,24 @@ func MergeStudioConfig(high, base core.StudioConfig) core.StudioConfig {
 			out.Keybindings = merged
 		}
 	}
+	return out
+}
+
+func mergeStudioThemeConfig(high, base core.StudioThemeConfig) core.StudioThemeConfig {
+	out := base
+	overlay := func(dst *string, src string) {
+		if v := strings.TrimSpace(src); v != "" {
+			*dst = v
+		}
+	}
+	overlay(&out.Preset, high.Preset)
+	overlay(&out.Background, high.Background)
+	overlay(&out.Foreground, high.Foreground)
+	overlay(&out.Accent, high.Accent)
+	overlay(&out.Secondary, high.Secondary)
+	overlay(&out.Success, high.Success)
+	overlay(&out.Warning, high.Warning)
+	overlay(&out.Danger, high.Danger)
 	return out
 }
 

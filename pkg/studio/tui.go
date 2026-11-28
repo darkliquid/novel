@@ -37,6 +37,7 @@ type Options struct {
 	Layers       []DisplayLayer
 	Follow       bool
 	ColumnWidth  int
+	Theme        core.StudioThemeConfig
 	KeyOverrides map[string][]string
 	Width        int
 	Height       int
@@ -89,6 +90,7 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 		keyOverrides = snap.Project.Config.Studio.Keybindings
 	}
 	colW := opts.ColumnWidth
+	customWidthSet := opts.ColumnWidth != 0 && opts.ColumnWidth != ColWidth80
 	if colW == 0 && snap != nil && snap.Project != nil && snap.Project.Config.Studio.ColumnWidth != "" {
 		if parsed, err := ParseColumnWidth(snap.Project.Config.Studio.ColumnWidth); err == nil {
 			colW = parsed
@@ -97,6 +99,10 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 	if colW == 0 {
 		colW = ColWidth80
 	}
+	themeCfg := opts.Theme
+	if themeCfg == (core.StudioThemeConfig{}) && snap != nil && snap.Project != nil {
+		themeCfg = snap.Project.Config.Studio.Theme
+	}
 	ti := textinput.New()
 	ti.Prompt = "Search: "
 	ti.Placeholder = "title, name, or phrase"
@@ -104,7 +110,7 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 
 	ji := textinput.New()
 	ji.Prompt = "Jump: "
-	ji.Placeholder = "start, end, ch2, 2.1, #5, act2, p8"
+	ji.Placeholder = "start, end, ch2, 2.1, #5, act2, p8, theme:nord"
 	ji.SetWidth(max(minSearchWidth, w-jumpInputPad))
 
 	bf := textinput.New()
@@ -122,14 +128,16 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 		bibleFilterInput: bf,
 		keys:             NewKeyMap(keyOverrides),
 		state: ViewState{
-			View:         view,
-			ParaIdx:      opts.ParaIdx,
-			Layers:       layers,
-			Follow:       opts.Follow,
-			ColumnWidth:  colW,
-			KeyOverrides: keyOverrides,
-			Width:        w,
-			Height:       h,
+			View:           view,
+			ParaIdx:        opts.ParaIdx,
+			Layers:         layers,
+			Follow:         opts.Follow,
+			ColumnWidth:    colW,
+			CustomWidthSet: customWidthSet,
+			Theme:          themeCfg,
+			KeyOverrides:   keyOverrides,
+			Width:          w,
+			Height:         h,
 		},
 	}
 	m.initEditorAndPrompt(w, h, colW)
@@ -248,15 +256,16 @@ func (m *Model) buildCurrentBibleViewport() (viewport.Model, int, int, bool) {
 	if m.state.View != ViewBible || m.snap == nil || len(m.snap.Notes) == 0 || m.state.EditMode == EditBibleNote {
 		return viewport.Model{}, 0, 0, false
 	}
-	pal, _, colWidth, innerHeight, _, _ := computeInnerHeight(m.snap, m.state)
+	pal, width, colWidth, innerHeight, _, _ := computeInnerHeight(m.snap, m.state)
 
 	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
-	selectorBlock, activeNote, hasActive := renderBibleSelector(pal, m.snap, m.state, filtered)
+	activeNote, hasActive, vpColW, maxCardLines := resolveBibleViewportMetrics(
+		pal, m.snap, m.state, filtered, width, colWidth, innerHeight,
+	)
 	if !hasActive {
 		return viewport.Model{}, 0, 0, false
 	}
-	maxCardLines := max(minBibleViewportLines, innerHeight-countLines(selectorBlock)-cardBorderLines)
-	vp, totalLines, availLines := buildBibleViewport(pal, m.snap, m.state, activeNote, colWidth, maxCardLines)
+	vp, totalLines, availLines := buildBibleViewport(pal, m.snap, m.state, activeNote, vpColW, maxCardLines)
 	return vp, totalLines, availLines, true
 }
 
@@ -321,6 +330,9 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return cmd, true
 	case m.state.View == ViewBible && key.Matches(msg, m.keys.ToggleLinks):
 		m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
+		return nil, true
+	case m.state.View == ViewStats && key.Matches(msg, m.keys.ToggleLinks):
+		m.state.StatsExpandChaps = !m.state.StatsExpandChaps
 		return nil, true
 	case key.Matches(msg, m.keys.Search):
 		m.state.View = ViewSearch
@@ -416,18 +428,31 @@ func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case key.Matches(msg, m.keys.ToggleZen):
 		m.toggleZenMode()
 		return nil, true
+	case key.Matches(msg, m.keys.ToggleSpine) && m.state.View == ViewManuscript:
+		m.state.SpineOpen = !m.state.SpineOpen
+		m.keepManuscriptCursorVisible()
+		return nil, true
+	case key.Matches(msg, m.keys.ToggleCorkboard) && m.state.View == ViewOutline:
+		m.state.OutlineCorkboard = !m.state.OutlineCorkboard
+		return nil, true
+	case key.Matches(msg, m.keys.ToggleCorkboard) && m.state.View == ViewStats:
+		m.toggleStatsTab(1)
+		return nil, true
 	case key.Matches(msg, m.keys.CycleWidth):
 		m.cycleColumnWidth()
+		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
 		return nil, true
 	case key.Matches(msg, m.keys.WidenCol):
 		m.adjustColumnWidth(ColWidthStep)
+		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
 		return nil, true
 	case key.Matches(msg, m.keys.NarrowCol):
 		m.adjustColumnWidth(-ColWidthStep)
+		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
 		return nil, true
@@ -635,7 +660,43 @@ func (m *Model) moveCursorKey(msg tea.KeyPressMsg) {
 			m.state.SearchIdx = clampIndex(m.state.SearchIdx+delta, len(hits))
 		}
 	case ViewStats:
+		m.moveStatsCursor(delta, scope)
 	}
+}
+
+func (m *Model) toggleStatsTab(delta int) {
+	const numStatsTabs = 2
+	m.state.StatsTab = (m.state.StatsTab + delta + numStatsTabs) % numStatsTabs
+	m.snap.EnsureStats()
+}
+
+func (m *Model) moveStatsCursor(delta int, scope moveScope) {
+	if scope == scopeScene {
+		m.toggleStatsTab(delta)
+		return
+	}
+	m.snap.EnsureStats()
+	if m.state.StatsTab == 1 {
+		n := len(m.snap.Snapshots)
+		if n == 0 {
+			return
+		}
+		if scope == scopeSceneEdge || scope == scopeNovelEdge {
+			m.state.StatsSnapIdx = edgeIndex(delta, n)
+			return
+		}
+		m.state.StatsSnapIdx = clampIndex(m.state.StatsSnapIdx+delta, n)
+		return
+	}
+	chaps := aggregateChapterStats(m.snap)
+	if len(chaps) == 0 {
+		return
+	}
+	if scope == scopeSceneEdge || scope == scopeNovelEdge {
+		m.state.StatsChapIdx = edgeIndex(delta, len(chaps))
+		return
+	}
+	m.state.StatsChapIdx = clampIndex(m.state.StatsChapIdx+delta, len(chaps))
 }
 
 func (m *Model) moveBibleCursor(delta int, scope moveScope) {
@@ -839,6 +900,7 @@ func (m *Model) jumpToSceneIndex(sceneIdx, paraIdx int) {
 }
 
 func (m *Model) cycleColumnWidth() {
+	m.state.CustomWidthSet = true
 	switch m.state.ColumnWidth {
 	case 0, ColWidth80:
 		m.state.ColumnWidth = ColWidth120
@@ -851,7 +913,11 @@ func (m *Model) cycleColumnWidth() {
 }
 
 func (m *Model) adjustColumnWidth(delta int) {
+	m.state.CustomWidthSet = true
 	base := resolveColumnWidth(m.state.Width, m.state.ColumnWidth)
+	if m.state.View != ViewManuscript && !m.state.ZenMode {
+		base = wideSurfaceWidth(m.state.Width, m.state.ColumnWidth, m.state.CustomWidthSet)
+	}
 	m.state.ColumnWidth = clampRange(base+delta, colWidthMinCustom, colWidthMaxCustom)
 	m.state.StatusBanner = "col:" + FormatColumnWidthLabel(m.state.ColumnWidth, m.state.Width)
 }
@@ -859,7 +925,19 @@ func (m *Model) adjustColumnWidth(delta int) {
 // ExecuteJump parses a quick-jump specification (start, end, chN, actN, C.S, #N, pN) and navigates there.
 func (m *Model) ExecuteJump(raw string) bool {
 	q := strings.ToLower(strings.TrimSpace(raw))
-	if q == "" || m.snap == nil || len(m.snap.Scenes) == 0 {
+	if q == "" {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(q, "theme:"); ok {
+		preset := strings.TrimSpace(rest)
+		if preset == "" {
+			return false
+		}
+		m.state.Theme = core.StudioThemeConfig{Preset: preset}
+		m.state.StatusBanner = "theme:" + DeriveThemeColors(m.state.Theme).Preset
+		return true
+	}
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
 		return false
 	}
 	switch q {
@@ -888,6 +966,14 @@ func (m *Model) ExecuteJump(raw string) bool {
 		return true
 	case "zen":
 		m.toggleZenMode()
+		return true
+	case "spine", "toc":
+		m.state.SpineOpen = !m.state.SpineOpen
+		m.state.View = ViewManuscript
+		return true
+	case "corkboard":
+		m.state.OutlineCorkboard = !m.state.OutlineCorkboard
+		m.state.View = ViewOutline
 		return true
 	}
 	if strings.Contains(q, ".") && m.jumpChapterSceneDot(q) {
@@ -1053,7 +1139,7 @@ func (m *Model) activateCurrentItem(switchToBible bool) {
 			m.state.SceneIdx = h.SceneIdx
 			m.state.ParaIdx = h.ParaIdx
 			m.state.View = ViewManuscript
-		} else if h.Kind == "note" && h.NoteIdx >= 0 {
+		} else if h.Kind == searchKindNote && h.NoteIdx >= 0 {
 			m.state.NoteIdx = h.NoteIdx
 			m.state.View = ViewBible
 		}
@@ -1075,7 +1161,22 @@ func (m *Model) activateCurrentItem(switchToBible bool) {
 			m.state.StatusBanner = "jumped to " + target.Title
 		}
 	case ViewStats:
+		m.activateStatsChapter()
 	}
+}
+
+func (m *Model) activateStatsChapter() {
+	if m.state.StatsTab != 0 {
+		return
+	}
+	chaps := aggregateChapterStats(m.snap)
+	if len(chaps) == 0 {
+		return
+	}
+	ch := chaps[clampIndex(m.state.StatsChapIdx, len(chaps))]
+	m.jumpToSceneIndex(ch.firstSceneIdx, 0)
+	m.state.View = ViewManuscript
+	m.state.StatusBanner = fmt.Sprintf("opened Ch %02d", ch.num)
 }
 
 func (m *Model) stepBibleLink(delta int) {

@@ -15,67 +15,69 @@ const (
 // studioKeyMap defines structured Bubble Tea v2 keybindings implementing help.KeyMap
 // with full user customizability via layered config.
 type studioKeyMap struct {
-	LineDown       key.Binding
-	LineUp         key.Binding
-	Down           key.Binding
-	Up             key.Binding
-	PageDown       key.Binding
-	PageUp         key.Binding
-	SceneStart     key.Binding
-	SceneEnd       key.Binding
-	NovelStart     key.Binding
-	NovelEnd       key.Binding
-	NextScene      key.Binding
-	PrevScene      key.Binding
-	NextChapter    key.Binding
-	PrevChapter    key.Binding
-	NextAct        key.Binding
-	PrevAct        key.Binding
-	Jump           key.Binding
-	CycleWidth     key.Binding
-	WidenCol       key.Binding
-	NarrowCol      key.Binding
-	NextView       key.Binding
-	PrevView       key.Binding
-	View1          key.Binding
-	View2          key.Binding
-	View3          key.Binding
-	View4          key.Binding
-	View5          key.Binding
-	ToggleEntity   key.Binding
-	ToggleAttr     key.Binding
-	ToggleComment  key.Binding
-	ToggleTags     key.Binding
-	ToggleLint     key.Binding
-	ToggleFollow   key.Binding
-	ToggleReview   key.Binding
-	ToggleZen      key.Binding
-	TagSlow        key.Binding
-	TagConfusing   key.Binding
-	TagClunky      key.Binding
-	ClearTag       key.Binding
-	NextTag        key.Binding
-	PrevTag        key.Binding
-	Inspect        key.Binding
-	NextLink       key.Binding
-	PrevLink       key.Binding
-	ToggleLinks    key.Binding
-	FilterBible    key.Binding
-	BackNote       key.Binding
-	Edit           key.Binding
-	InsertBelow    key.Binding
-	InsertAbove    key.Binding
-	NewItem        key.Binding
-	AddComment     key.Binding
-	ResolveComment key.Binding
-	EditorSave     key.Binding
-	EditorCancel   key.Binding
-	EditorBold     key.Binding
-	EditorItalic   key.Binding
-	Search         key.Binding
-	Reload         key.Binding
-	Help           key.Binding
-	Quit           key.Binding
+	LineDown        key.Binding
+	LineUp          key.Binding
+	Down            key.Binding
+	Up              key.Binding
+	PageDown        key.Binding
+	PageUp          key.Binding
+	SceneStart      key.Binding
+	SceneEnd        key.Binding
+	NovelStart      key.Binding
+	NovelEnd        key.Binding
+	NextScene       key.Binding
+	PrevScene       key.Binding
+	NextChapter     key.Binding
+	PrevChapter     key.Binding
+	NextAct         key.Binding
+	PrevAct         key.Binding
+	Jump            key.Binding
+	CycleWidth      key.Binding
+	WidenCol        key.Binding
+	NarrowCol       key.Binding
+	NextView        key.Binding
+	PrevView        key.Binding
+	View1           key.Binding
+	View2           key.Binding
+	View3           key.Binding
+	View4           key.Binding
+	View5           key.Binding
+	ToggleEntity    key.Binding
+	ToggleAttr      key.Binding
+	ToggleComment   key.Binding
+	ToggleTags      key.Binding
+	ToggleLint      key.Binding
+	ToggleFollow    key.Binding
+	ToggleReview    key.Binding
+	ToggleZen       key.Binding
+	ToggleSpine     key.Binding
+	ToggleCorkboard key.Binding
+	TagSlow         key.Binding
+	TagConfusing    key.Binding
+	TagClunky       key.Binding
+	ClearTag        key.Binding
+	NextTag         key.Binding
+	PrevTag         key.Binding
+	Inspect         key.Binding
+	NextLink        key.Binding
+	PrevLink        key.Binding
+	ToggleLinks     key.Binding
+	FilterBible     key.Binding
+	BackNote        key.Binding
+	Edit            key.Binding
+	InsertBelow     key.Binding
+	InsertAbove     key.Binding
+	NewItem         key.Binding
+	AddComment      key.Binding
+	ResolveComment  key.Binding
+	EditorSave      key.Binding
+	EditorCancel    key.Binding
+	EditorBold      key.Binding
+	EditorItalic    key.Binding
+	Search          key.Binding
+	Reload          key.Binding
+	Help            key.Binding
+	Quit            key.Binding
 }
 
 type keyBindingSpec struct {
@@ -155,6 +157,8 @@ func keyMapSpecs(k *studioKeyMap) []keyBindingSpec {
 		{"toggle_follow", &k.ToggleFollow, []string{"f"}, "f", "follow"},
 		{"toggle_review", &k.ToggleReview, []string{"v"}, "v", "review"},
 		{"toggle_zen", &k.ToggleZen, []string{"z"}, "z", "zen"},
+		{"toggle_spine", &k.ToggleSpine, []string{"T", "\\"}, "T", "spine"},
+		{"toggle_corkboard", &k.ToggleCorkboard, []string{"m"}, "m", "corkboard"},
 		{"tag_slow", &k.TagSlow, []string{"s"}, "s", "SLOW"},
 		{"tag_confusing", &k.TagConfusing, []string{"u"}, "u", "CONFUSING"},
 		{"tag_clunky", &k.TagClunky, []string{"y"}, "y", "CLUNKY"},
@@ -209,7 +213,16 @@ func (k studioKeyMap) FullHelp() [][]key.Binding {
 		{k.LineDown, k.Down, k.PageDown, k.PageUp, k.SceneStart, k.NovelStart},
 		{k.NextScene, k.PrevScene, k.NextChapter, k.PrevChapter, k.NextAct, k.Jump},
 		{k.Edit, k.InsertBelow, k.NewItem, k.AddComment, k.ResolveComment, k.BackNote},
-		{k.ToggleReview, k.ToggleZen, k.TagSlow, k.TagConfusing, k.TagClunky, k.ClearTag, k.NextTag, k.PrevTag},
-		{k.CycleWidth, k.ToggleEntity, k.ToggleFollow, k.Inspect, k.Search, k.Reload, k.Quit},
+		{
+			k.ToggleReview,
+			k.ToggleZen,
+			k.ToggleSpine,
+			k.ToggleCorkboard,
+			k.TagSlow,
+			k.TagConfusing,
+			k.TagClunky,
+			k.ClearTag,
+		},
+		{k.NextTag, k.PrevTag, k.CycleWidth, k.ToggleEntity, k.ToggleFollow, k.Inspect, k.Search, k.Reload, k.Quit},
 	}
 }

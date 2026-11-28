@@ -16,6 +16,7 @@ import (
 	"github.com/darkliquid/novel/pkg/linker"
 	"github.com/darkliquid/novel/pkg/lint"
 	"github.com/darkliquid/novel/pkg/outline"
+	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/stats"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -68,21 +69,24 @@ type SearchItem struct {
 
 // DataSnapshot holds an immutable point-in-time read model of the project for rendering.
 type DataSnapshot struct {
-	Project           *storage.Project
-	Scenes            []SceneViewData
-	Graph             *bible.Graph
-	Notes             []core.Note
-	NoteBacklinks     map[string][]string
-	NoteEdges         map[string][]core.Edge
-	Outline           *outline.Outline
-	Stats             *stats.ProjectStatsReport
-	Attribution       *attribution.ProjectReport
-	ReviewTags        map[string]int
-	TotalWords        int
-	ChapterCount      int
-	OpenSyncConflicts int
-	ModSignature      string
-	DiskStamp         string
+	Project             *storage.Project
+	Scenes              []SceneViewData
+	Graph               *bible.Graph
+	Notes               []core.Note
+	NoteBacklinks       map[string][]string
+	NoteEdges           map[string][]core.Edge
+	Outline             *outline.Outline
+	Stats               *stats.ProjectStatsReport
+	Attribution         *attribution.ProjectReport
+	Snapshots           []snapshot.Info
+	SnapshotComparisons map[string]*stats.SnapshotComparisonReport
+	SnapshotsLoaded     bool
+	ReviewTags          map[string]int
+	TotalWords          int
+	ChapterCount        int
+	OpenSyncConflicts   int
+	ModSignature        string
+	DiskStamp           string
 }
 
 // BuildDataSnapshot loads manuscript scenes, Bible graph, comments, sentence attribution, and outline.
@@ -151,6 +155,32 @@ func (s *DataSnapshot) EnsureStats() {
 			s.Attribution = &aRep
 		}
 	}
+	if !s.SnapshotsLoaded {
+		s.SnapshotsLoaded = true
+		if list, err := snapshot.ListSnapshots(s.Project); err == nil {
+			s.Snapshots = list
+		}
+	}
+}
+
+// EnsureSnapshotComparison lazily computes and caches a chapter-level diff between a snapshot and working state.
+func (s *DataSnapshot) EnsureSnapshotComparison(fromRef string) *stats.SnapshotComparisonReport {
+	if s == nil || s.Project == nil || strings.TrimSpace(fromRef) == "" {
+		return nil
+	}
+	if s.SnapshotComparisons == nil {
+		s.SnapshotComparisons = make(map[string]*stats.SnapshotComparisonReport)
+	}
+	if rep, ok := s.SnapshotComparisons[fromRef]; ok {
+		return rep
+	}
+	rep, err := stats.CompareVersions(s.Project, fromRef, "working", stats.GranularityChapter)
+	if err != nil {
+		s.SnapshotComparisons[fromRef] = nil
+		return nil
+	}
+	s.SnapshotComparisons[fromRef] = &rep
+	return &rep
 }
 
 // ComputeDiskStamp builds a lightweight metadata fingerprint from file counts, sizes, and mtimes
@@ -167,6 +197,7 @@ func ComputeDiskStamp(projectRoot string) string {
 		"attribution",
 		"scenes",
 		"outlines",
+		"snapshots",
 	}
 	for _, sub := range dirs {
 		var count int
@@ -1006,7 +1037,7 @@ func (s *DataSnapshot) SearchLocal(query string) []SearchItem {
 		hay := strings.ToLower(n.Title + " " + strings.Join(n.Aliases, " ") + " " + n.Body)
 		if q == "" || strings.Contains(hay, q) {
 			hits = append(hits, SearchItem{
-				Kind:     "note",
+				Kind:     searchKindNote,
 				ID:       n.ID,
 				Title:    fmt.Sprintf("[%s] %s", n.Type, n.Title),
 				Snippet:  truncateRunes(strings.ReplaceAll(n.Body, "\n", " "), maxSnippetRunes),

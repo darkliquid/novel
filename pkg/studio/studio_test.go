@@ -1483,3 +1483,345 @@ func TestSideMarginLayersAndZenMode(t *testing.T) {
 		t.Fatalf("expected 't' to hide tags in Zen+QuickReview:\n%s", zenTagsOff)
 	}
 }
+
+func TestSurfaceBlockedUISpineCorkboardContextualEditorAndSplitViews(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	if _, err := comments.SetReviewTag(
+		proj, proj.Manifest.ChapterOrder[0]+"#s1", 0, core.ReviewTagSlow, "Clara", "Pacing check",
+	); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := studio.BuildDataSnapshot(reloaded, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:        studio.ViewManuscript,
+		ColumnWidth: studio.ColWidth80,
+		Width:       132,
+		Height:      28,
+	})
+
+	// 1. Toggle collapsible Spine ('T') in Manuscript view.
+	m.Update(tea.KeyPressMsg{Code: 'T', Text: "T"})
+	if !m.State().SpineOpen {
+		t.Fatal("expected SpineOpen=true after pressing 'T'")
+	}
+	spineFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	for _, want := range []string{"SPINE", "Clockwork Dawn", "ACTIVE ENTITIES", "Clara"} {
+		if !strings.Contains(spineFrame, want) {
+			t.Fatalf("expected %q in Manuscript Spine frame:\n%s", want, spineFrame)
+		}
+	}
+	if strings.Contains(spineFrame, "╭") {
+		t.Fatalf("expected borderless surface blocks without wireframe box borders:\n%s", spineFrame)
+	}
+
+	// 2. Contextual in-place prose editor ('E'): keeps neighboring paragraph and revision reference visible.
+	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if m.State().EditMode != studio.EditParagraph {
+		t.Fatalf("expected EditParagraph after 'E', got %v", m.State().EditMode)
+	}
+	edFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	for _, want := range []string{"REVISION REFERENCE", "REVIEW TAGS", "SLOW", "quiet patience"} {
+		if !strings.Contains(edFrame, want) {
+			t.Fatalf("expected %q in contextual editor frame:\n%s", want, edFrame)
+		}
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// 3. Bible 2-pane split + presence bar + h-m-m relationship tree.
+	m.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
+	m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	bibleFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	for _, want := range []string{"STORY BIBLE", "Presence:", "──┬──"} {
+		if !strings.Contains(bibleFrame, want) {
+			t.Fatalf("expected %q in split Bible frame:\n%s", want, bibleFrame)
+		}
+	}
+	var rootCol, branchCol int
+	for line := range strings.SplitSeq(bibleFrame, "\n") {
+		if pre, _, ok := strings.Cut(line, "┬"); ok {
+			rootCol = lipgloss.Width(pre)
+		}
+		if pre, _, ok := strings.Cut(line, "╰"); ok {
+			branchCol = lipgloss.Width(pre)
+		}
+	}
+	if rootCol == 0 || rootCol != branchCol {
+		t.Fatalf("expected Bible graph tree root ┬ (%d) and branch ╰ (%d) columns to align:\n%s",
+			rootCol, branchCol, bibleFrame)
+	}
+
+	// 4. Outline Split Dramaturgy Dossier & Corkboard ('m').
+	m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
+	outlineSplit := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	for _, want := range []string{"DRAMATURGY", "Selected Scene Sheet:"} {
+		if !strings.Contains(outlineSplit, want) {
+			t.Fatalf("expected %q in split Outline frame:\n%s", want, outlineSplit)
+		}
+	}
+	m.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	if !m.State().OutlineCorkboard {
+		t.Fatal("expected OutlineCorkboard=true after pressing 'm'")
+	}
+	corkFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	for _, want := range []string{"ACT I · SETUP", "ACT II · ESCALATION", "ACT III · CLIMAX"} {
+		if !strings.Contains(corkFrame, want) {
+			t.Fatalf("expected %q in Corkboard frame:\n%s", want, corkFrame)
+		}
+	}
+
+	// 5. Search Split Preview shows surrounding paragraph context.
+	m.Update(tea.KeyPressMsg{Code: '5', Text: "5"})
+	searchFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if !strings.Contains(searchFrame, "PASSAGE PREVIEW") || !strings.Contains(searchFrame, "brass bell tolled") {
+		t.Fatalf("expected split passage preview in Search frame:\n%s", searchFrame)
+	}
+}
+
+func TestDerivedThemeEngineContinuousBackgroundsAndConfig(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+
+	// Persist custom theme in .novel.json and verify reload picks it up.
+	cfgPath := filepath.Join(proj.Root, ".novel.json")
+	cfgJSON := `{"studio":{"columnWidth":"100","theme":{"preset":"nord","accent":"#FF6600"}}}`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := studio.BuildDataSnapshot(reloaded, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	colors := studio.DeriveThemeColors(reloaded.Config.Studio.Theme)
+	if colors.Preset != "nord" || colors.Accent != "#FF6600" {
+		t.Fatalf("expected derived nord preset with #FF6600 accent override, got %+v", colors)
+	}
+	for _, preset := range studio.ValidThemePresets() {
+		pc := studio.DeriveThemeColors(core.StudioThemeConfig{Preset: preset})
+		if pc.BgPanel == "" || pc.BgDetail == "" || pc.BgSelected == "" {
+			t.Fatalf("expected derived surface colors for preset %q, got %+v", preset, pc)
+		}
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewBible,
+		Width:  124,
+		Height: 28,
+	})
+	frame := studio.RenderFrame(snap, m.State())
+	lines := strings.Split(frame, "\n")
+	// Top bar (line 0) and footer (last line) must maintain continuous BgBar SGR across internal resets.
+	if !strings.Contains(lines[0], "\x1b[48;2;") {
+		t.Fatalf("expected truecolor surface background SGR on top bar: %q", lines[0])
+	}
+	if !strings.Contains(lines[len(lines)-1], "\x1b[48;2;") {
+		t.Fatalf("expected truecolor surface background SGR on footer bar: %q", lines[len(lines)-1])
+	}
+	// Quick-jump theme switching works live.
+	if !m.ExecuteJump("theme:catppuccin") {
+		t.Fatal("expected ExecuteJump('theme:catppuccin') to succeed")
+	}
+	if got := studio.DeriveThemeColors(m.State().Theme).Preset; got != "catppuccin" {
+		t.Fatalf("expected live theme preset switched to catppuccin, got %q", got)
+	}
+}
+
+func TestDynamicWidthScalingAcrossAllViews(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, view := range []studio.ViewMode{studio.ViewBible, studio.ViewOutline, studio.ViewStats, studio.ViewSearch} {
+		mNarrow := studio.NewModel(snap, studio.Options{View: view, Width: 100, Height: 28})
+		narrowOut := ansi.Strip(studio.RenderFrame(snap, mNarrow.State()))
+
+		mWide := studio.NewModel(snap, studio.Options{View: view, Width: 172, Height: 28})
+		wideOut := ansi.Strip(studio.RenderFrame(snap, mWide.State()))
+
+		maxNarrow, maxWide := 0, 0
+		for l := range strings.SplitSeq(narrowOut, "\n") {
+			maxNarrow = max(maxNarrow, lipgloss.Width(l))
+		}
+		for l := range strings.SplitSeq(wideOut, "\n") {
+			maxWide = max(maxWide, lipgloss.Width(l))
+		}
+		if maxNarrow > 100 {
+			t.Fatalf("view %s exceeded narrow width 100: got %d", view, maxNarrow)
+		}
+		if maxWide < 160 || maxWide > 172 {
+			t.Fatalf("expected view %s at Width=172 to scale past old 136 cap (160..172), got %d", view, maxWide)
+		}
+
+		// Explicit 'w' and '+' / '-' adjustments resize surface views smoothly.
+		mWide.Update(tea.KeyPressMsg{Code: 'w', Text: "w"})
+		if mWide.State().ColumnWidth != studio.ColWidth120 {
+			t.Fatalf("view %s expected ColumnWidth=120 after 'w', got %d", view, mWide.State().ColumnWidth)
+		}
+		mWide.Update(tea.KeyPressMsg{Code: '-', Text: "-"})
+		if mWide.State().ColumnWidth != 110 {
+			t.Fatalf("view %s expected ColumnWidth=110 after '-', got %d", view, mWide.State().ColumnWidth)
+		}
+	}
+}
+
+func TestStatsChapterPacingScrollExpandAndTrendsTab(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "stats-novel")
+	proj, err := storage.InitProject(dir, "Chronicle of Ash", "Clara", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Populate 14 chapters so chapter pacing exceeds the compact 10-chapter window.
+	const chapCount = 14
+	for i := 1; i <= chapCount; i++ {
+		var chID string
+		if i == 1 {
+			chID = proj.Manifest.ChapterOrder[0]
+			proj.Manifest.ChapterTitles[chID] = "Opening"
+			if err := proj.SaveManifest(); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			chID, err = proj.CreateChapter("Chapter "+string(rune('A'+i-1)), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		sc := core.Scene{
+			ID:          chID + "#s1",
+			ChapterID:   chID,
+			ChapterNum:  i,
+			SceneInChap: 1,
+			Title:       "Scene " + chID,
+			Paragraphs: []core.Paragraph{{
+				Index:     0,
+				HTML:      `<p>Clara stepped into the foundry. "Hold the gate," Mara called.</p>`,
+				PlainText: `Clara stepped into the foundry. "Hold the gate," Mara called.`,
+			}},
+		}
+		if _, err := proj.SaveChapter(chID, []core.Scene{sc}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Create Snapshot 1 (baseline), edit Ch 1 (+13w), create Snapshot 2, edit Ch 1 again (+9w) for working diff.
+	if _, err := snapshot.CreateSnapshot(proj, "m"); err != nil {
+		t.Fatal(err)
+	}
+	ch1ID := proj.Manifest.ChapterOrder[0]
+	ch1, err := proj.LoadChapter(ch1ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch1.Scenes[0].Paragraphs = append(ch1.Scenes[0].Paragraphs, core.Paragraph{
+		Index:     1,
+		HTML:      `<p>Lantern light spilled across the iron floor and warmed the cold stone steps.</p>`,
+		PlainText: "Lantern light spilled across the iron floor and warmed the cold stone steps.",
+	})
+	if _, err := proj.SaveChapter(ch1ID, ch1.Scenes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "m"); err != nil {
+		t.Fatal(err)
+	}
+	ch1.Scenes[0].Paragraphs = append(ch1.Scenes[0].Paragraphs, core.Paragraph{
+		Index:     2,
+		HTML:      `<p>Beyond the archway, gears thundered inside the sleeping tower.</p>`,
+		PlainText: "Beyond the archway, gears thundered inside the sleeping tower.",
+	})
+	if _, err := proj.SaveChapter(ch1ID, ch1.Scenes); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := studio.BuildDataSnapshot(reloaded, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewStats,
+		Width:  144,
+		Height: 36,
+	})
+
+	// Tab 0 initial compact view shows Chapters 1-10 of 14.
+	tab0 := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	for _, want := range []string{"1·Overview & Pacing", "2·Trends & Snapshots (2)", "Chapters 1-10 of 14"} {
+		if !strings.Contains(tab0, want) {
+			t.Fatalf("expected %q in Stats Tab 0:\n%s", want, tab0)
+		}
+	}
+
+	// Scroll to the end ('G'): Ch 14 becomes visible & selected; press 'x' to expand all 14 chapters.
+	m.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+	scrolled := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if !strings.Contains(scrolled, "Ch 14") {
+		t.Fatalf("expected Ch 14 visible after scrolling with 'G':\n%s", scrolled)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	expanded := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	for _, want := range []string{"All 14 chapters", "Ch 01", "Ch 14"} {
+		if !strings.Contains(expanded, want) {
+			t.Fatalf("expected %q in expanded chapter pacing:\n%s", want, expanded)
+		}
+	}
+
+	// Pressing Enter on selected Ch 14 opens it in Manuscript view.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().View != studio.ViewManuscript {
+		t.Fatalf("expected Enter in Stats Tab 0 to switch to ViewManuscript, got %s", m.State().View)
+	}
+	if gotCh := snap.Scenes[m.State().SceneIdx].ChapterNum; gotCh != chapCount {
+		t.Fatalf("expected Enter to jump to Chapter %d, landed on Chapter %d", chapCount, gotCh)
+	}
+
+	// Return to Stats ('4') and switch to Tab 1 ('m') Trends & Snapshots.
+	m.Update(tea.KeyPressMsg{Code: '4', Text: "4"})
+	m.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	if m.State().StatsTab != 1 {
+		t.Fatalf("expected StatsTab=1 after 'm', got %d", m.State().StatsTab)
+	}
+	tab1 := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	for _, want := range []string{
+		"SNAPSHOT TIMELINE & WORD TRAJECTORY (2)",
+		"WORKING NOW",
+		"CHANGES VS CURRENT WORKING STATE",
+		"OVERALL DELTAS",
+		"CHAPTER CHANGES (14 chapters)",
+		"+22w",
+	} {
+		if !strings.Contains(tab1, want) {
+			t.Fatalf("expected %q in Stats Trends & Snapshots tab:\n%s", want, tab1)
+		}
+	}
+
+	// Select second snapshot with 'j' and confirm delta updates.
+	m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if m.State().StatsSnapIdx != 1 {
+		t.Fatalf("expected StatsSnapIdx=1 after 'j', got %d", m.State().StatsSnapIdx)
+	}
+	tab1Next := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if !strings.Contains(tab1Next, "+9w") {
+		t.Fatalf("expected updated delta +9w when comparing second snapshot -> working:\n%s", tab1Next)
+	}
+}

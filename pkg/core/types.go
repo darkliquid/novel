@@ -168,10 +168,23 @@ type AuthorConfig struct {
 	Role  string `json:"role,omitempty"`
 }
 
+// StudioThemeConfig configures the derived Studio UI palette via preset or hex seed colors.
+type StudioThemeConfig struct {
+	Preset     string `json:"preset,omitempty"`
+	Background string `json:"background,omitempty"`
+	Foreground string `json:"foreground,omitempty"`
+	Accent     string `json:"accent,omitempty"`
+	Secondary  string `json:"secondary,omitempty"`
+	Success    string `json:"success,omitempty"`
+	Warning    string `json:"warning,omitempty"`
+	Danger     string `json:"danger,omitempty"`
+}
+
 // StudioConfig stores terminal UI defaults and customizable action-to-key bindings.
 type StudioConfig struct {
 	ColumnWidth string              `json:"columnWidth,omitempty"`
 	Keybindings map[string][]string `json:"keybindings,omitempty"`
+	Theme       StudioThemeConfig   `json:"theme,omitzero"`
 }
 
 // LocalConfig represents layered configuration loaded with precedence:

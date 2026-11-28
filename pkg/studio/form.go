@@ -42,8 +42,12 @@ type bibleFormState struct {
 }
 
 func formDimensionsForState(snap *DataSnapshot, st ViewState) (int, int) {
-	_, _, colWidth, innerHeight, _, _ := computeInnerHeight(snap, st)
-	innerW := max(formMinWidth, colWidth-editorCardChrome)
+	_, width, colWidth, innerHeight, _, _ := computeInnerHeight(snap, st)
+	targetW := colWidth
+	if st.View == ViewBible || st.View == ViewOutline {
+		targetW = wideSurfaceWidth(width, colWidth, st.CustomWidthSet)
+	}
+	innerW := max(formMinWidth, targetW-editorCardChrome)
 	formH := max(formMinHeight, innerHeight-formCardChromeLines)
 	return innerW, formH
 }
