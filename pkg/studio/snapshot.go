@@ -3,6 +3,7 @@ package studio
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -64,9 +65,11 @@ type DataSnapshot struct {
 	Attribution       *attribution.ProjectReport
 	OpenSyncConflicts int
 	ModSignature      string
+	DiskStamp         string
 }
 
-// BuildDataSnapshot loads manuscript scenes, Bible graph, comments, attribution, outline, and stats.
+// BuildDataSnapshot loads manuscript scenes, Bible graph, comments, sentence attribution, and outline.
+// Full-book stats and project attribution reports are computed lazily via EnsureStats.
 func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, error) {
 	if proj == nil {
 		return nil, errors.New("studio: nil project")
@@ -97,6 +100,7 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 		NoteEdges:     indexNoteEdges(g),
 		Outline:       outPtr,
 		ModSignature:  chaptersSignature(chapters, allComments, g),
+		DiskStamp:     ComputeDiskStamp(proj.Root),
 	}
 
 	for _, c := range allComments {
@@ -106,14 +110,73 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 	}
 
 	populateScenes(snap, chapters, gz, attrIdx, defAuthor, allComments, beatByScene, includeLint)
-
-	if stRep, sErr := stats.ComputeProjectStats(proj); sErr == nil {
-		snap.Stats = &stRep
-	}
-	if aRep, aErr := attribution.AnalyzeProject(proj); aErr == nil {
-		snap.Attribution = &aRep
-	}
 	return snap, nil
+}
+
+// EnsureStats computes project-wide readability, stylometrics, and 2D attribution lazily on demand.
+func (s *DataSnapshot) EnsureStats() {
+	if s == nil || s.Project == nil {
+		return
+	}
+	if s.Stats == nil {
+		if stRep, err := stats.ComputeProjectStats(s.Project); err == nil {
+			s.Stats = &stRep
+		}
+	}
+	if s.Attribution == nil {
+		if aRep, err := attribution.AnalyzeProject(s.Project); err == nil {
+			s.Attribution = &aRep
+		}
+	}
+}
+
+// ComputeDiskStamp builds a lightweight metadata fingerprint from file counts, sizes, and mtimes
+// across project content directories so the TUI tick avoids reading files unless disk state changed.
+func ComputeDiskStamp(projectRoot string) string {
+	var sb strings.Builder
+	if info, err := os.Stat(filepath.Join(projectRoot, "book.json")); err == nil {
+		fmt.Fprintf(&sb, "b:%d:%d;", info.Size(), info.ModTime().UnixNano())
+	}
+	dirs := []string{
+		"chapters",
+		"notes",
+		"comments",
+		"attribution",
+		"scenes",
+		"outlines",
+	}
+	for _, sub := range dirs {
+		var count int
+		var maxMod int64
+		var totalSize int64
+		accumDirStamp(filepath.Join(projectRoot, sub), &count, &maxMod, &totalSize, sub == "notes")
+		fmt.Fprintf(&sb, "%s=%d:%d:%d;", sub, count, totalSize, maxMod)
+	}
+	return sb.String()
+}
+
+func accumDirStamp(dir string, count *int, maxMod, totalSize *int64, descend bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		if ent.IsDir() {
+			if descend {
+				accumDirStamp(filepath.Join(dir, ent.Name()), count, maxMod, totalSize, false)
+			}
+			continue
+		}
+		info, iErr := ent.Info()
+		if iErr != nil {
+			continue
+		}
+		*count++
+		*totalSize += info.Size()
+		if m := info.ModTime().UnixNano(); m > *maxMod {
+			*maxMod = m
+		}
+	}
 }
 
 func loadActiveOutline(proj *storage.Project) (*outline.Outline, map[string]string) {

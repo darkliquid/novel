@@ -7,12 +7,20 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/darkliquid/novel-mcp/pkg/storage"
 )
 
-const pollInterval = 350 * time.Millisecond
+const (
+	pollInterval   = 500 * time.Millisecond
+	pageJumpCount  = 5
+	searchInputPad = 32
+	minSearchWidth = 20
+)
 
 // Options configures how novel studio initializes and synchronizes focus.
 type Options struct {
@@ -28,12 +36,17 @@ type Options struct {
 
 type tickMsg time.Time
 
-// Model implements the Bubble Tea v2 Elm-architecture state machine for one studio pane.
+// Model implements the Bubble Tea v2 Elm-architecture state machine for one studio pane
+// using official Bubbles v2 viewport, textinput, key, and help components.
 type Model struct {
-	projectRoot   string
-	snap          *DataSnapshot
-	state         ViewState
-	lastStateHash string
+	projectRoot    string
+	snap           *DataSnapshot
+	state          ViewState
+	viewport       viewport.Model
+	searchInput    textinput.Model
+	keys           studioKeyMap
+	lastStateHash  string
+	lastStateMtime int64
 }
 
 // NewModel builds an initialized Model for the given project snapshot and options.
@@ -54,9 +67,18 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 	if h <= 0 {
 		h = defaultHeight
 	}
+	ti := textinput.New()
+	ti.Prompt = "Search: "
+	ti.Placeholder = "title, name, or phrase"
+	ti.SetWidth(max(minSearchWidth, w-searchInputPad))
+
+	vpHeight := max(minProseViewportLines, h-outerChromeLines)
 	m := &Model{
 		projectRoot: snap.Project.Root,
 		snap:        snap,
+		viewport:    viewport.New(viewport.WithWidth(w), viewport.WithHeight(vpHeight)),
+		searchInput: ti,
+		keys:        defaultKeyMap(),
 		state: ViewState{
 			View:    view,
 			ParaIdx: opts.ParaIdx,
@@ -81,8 +103,10 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 		if st, ok, err := LoadState(m.projectRoot); err == nil && ok {
 			m.ApplyFocus(st, false)
 			m.lastStateHash = focusFingerprint(st)
+			m.lastStateMtime = stateFileModTime(m.projectRoot)
 		}
 	}
+	m.keepManuscriptCursorVisible()
 	return m
 }
 
@@ -102,16 +126,20 @@ func scheduleTick() tea.Cmd {
 	})
 }
 
-// Update handles Bubble Tea v2 messages (keyboard, window resize, and periodic focus/data sync).
+// Update handles Bubble Tea v2 messages (keyboard, mouse wheel, window resize, and periodic sync).
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch ev := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.state.Width = ev.Width
 		m.state.Height = ev.Height
+		m.searchInput.SetWidth(max(minSearchWidth, ev.Width-searchInputPad))
+		m.keepManuscriptCursorVisible()
 		return m, nil
 	case tickMsg:
 		m.syncExternal()
 		return m, scheduleTick()
+	case tea.MouseWheelMsg:
+		return m.handleMouseWheel(ev), nil
 	case tea.KeyPressMsg:
 		return m.handleKey(ev)
 	}
@@ -122,88 +150,125 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) View() tea.View {
 	v := tea.NewView(RenderFrame(m.snap, m.state))
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 
-func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if m.state.SearchInputActive {
-		m.handleSearchKey(msg)
-		return m, nil
+func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) *Model {
+	if m.state.View != ViewManuscript || m.snap == nil || len(m.snap.Scenes) == 0 {
+		return m
 	}
-	key := msg.String()
-	switch key {
-	case "q", "ctrl+c":
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	pal := newPalette(m.state.Width)
+	_, headerLines := renderManuscriptHeader(pal, sv, m.state.Layers)
+	drawerLines := countLines(renderManuscriptDrawers(pal, m.snap, m.state, sIdx))
+	innerHeight := max(minInnerHeight, m.state.Height-outerChromeLines)
+	m.viewport, _, _ = buildManuscriptViewport(pal, sv, m.state, m.state.Width, innerHeight, headerLines, drawerLines)
+	m.viewport, _ = m.viewport.Update(msg)
+	m.state.ScrollOffset = m.viewport.YOffset()
+	return m
+}
+
+func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.searchInput.Focused() {
+		return m.handleSearchKey(msg)
+	}
+	switch {
+	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
-	case "f":
+	case key.Matches(msg, m.keys.Help):
+		m.state.ShowFullHelp = !m.state.ShowFullHelp
+		return m, nil
+	case key.Matches(msg, m.keys.ToggleFollow):
 		m.state.Follow = !m.state.Follow
 		m.state.StatusBanner = ""
 		return m, nil
-	case "r":
+	case key.Matches(msg, m.keys.Reload):
 		m.reloadSnapshot()
 		m.state.StatusBanner = "reloaded"
 		return m, nil
-	case "/":
+	case key.Matches(msg, m.keys.Search):
 		m.state.View = ViewSearch
-		m.state.SearchInputActive = true
-		return m, nil
-	case "tab":
-		m.cycleView(1)
-	case "shift+tab":
-		m.cycleView(-1)
-	case "1", "f1":
-		m.state.View = ViewManuscript
-	case "2", "f2":
-		m.state.View = ViewBible
-	case "3", "f3":
-		m.state.View = ViewOutline
-	case "4", "f4":
-		m.state.View = ViewStats
-	case "5", "f5":
-		m.state.View = ViewSearch
-	case "e", "a", "c", "l":
-		m.toggleLayerKey(key)
-	case "j", "down", "k", "up", "n", "right", "]", "p", "left", "[":
-		m.moveCursorKey(key)
-	case "enter", "g":
-		m.activateCurrentItem(key == "g")
+		m.searchInput.SetValue(m.state.SearchQuery)
+		cmd := m.searchInput.Focus()
+		m.syncSearchState()
+		return m, cmd
+	case key.Matches(msg, m.keys.Inspect):
+		m.activateCurrentItem(msg.String() == "g")
 	default:
-		return m, nil
+		if !m.handleNavOrToggleKey(msg) {
+			return m, nil
+		}
 	}
+	m.keepManuscriptCursorVisible()
 	m.broadcastFocus()
 	return m, nil
 }
 
-func (m *Model) handleSearchKey(msg tea.KeyPressMsg) {
+func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
+	switch {
+	case key.Matches(msg, m.keys.NextView):
+		m.cycleView(1)
+	case key.Matches(msg, m.keys.PrevView):
+		m.cycleView(-1)
+	case key.Matches(msg, m.keys.View1):
+		m.state.View = ViewManuscript
+	case key.Matches(msg, m.keys.View2):
+		m.state.View = ViewBible
+	case key.Matches(msg, m.keys.View3):
+		m.state.View = ViewOutline
+	case key.Matches(msg, m.keys.View4):
+		m.state.View = ViewStats
+	case key.Matches(msg, m.keys.View5):
+		m.state.View = ViewSearch
+	case key.Matches(msg, m.keys.ToggleEntity, m.keys.ToggleAttr, m.keys.ToggleComment, m.keys.ToggleLint):
+		m.toggleLayerKey(msg)
+	case key.Matches(msg, m.keys.Down, m.keys.Up, m.keys.PageDown, m.keys.PageUp,
+		m.keys.Top, m.keys.Bottom, m.keys.NextScene, m.keys.PrevScene):
+		m.moveCursorKey(msg)
+	default:
+		return false
+	}
+	return true
+}
+
+func (m *Model) handleSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
-		m.state.SearchInputActive = false
+		m.searchInput.Blur()
+		m.syncSearchState()
+		return m, nil
 	case "enter":
-		m.state.SearchInputActive = false
+		m.searchInput.Blur()
 		m.state.SearchIdx = 0
+		m.syncSearchState()
 		m.broadcastFocus()
-	case "backspace":
-		r := []rune(m.state.SearchQuery)
-		if len(r) > 0 {
-			m.state.SearchQuery = string(r[:len(r)-1])
-			m.state.SearchIdx = 0
-		}
+		return m, nil
 	default:
-		if txt := msg.Key().Text; txt != "" {
-			m.state.SearchQuery += txt
-			m.state.SearchIdx = 0
-		}
+		var cmd tea.Cmd
+		m.searchInput, cmd = m.searchInput.Update(msg)
+		m.state.SearchIdx = 0
+		m.syncSearchState()
+		return m, cmd
 	}
 }
 
-func (m *Model) toggleLayerKey(key string) {
-	switch key {
-	case "e":
+func (m *Model) syncSearchState() {
+	m.state.SearchInputActive = m.searchInput.Focused()
+	m.state.SearchQuery = m.searchInput.Value()
+	m.state.SearchInputView = m.searchInput.View()
+}
+
+func (m *Model) toggleLayerKey(msg tea.KeyPressMsg) {
+	switch {
+	case key.Matches(msg, m.keys.ToggleEntity):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerEntities)
-	case "a":
+	case key.Matches(msg, m.keys.ToggleAttr):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerAttribution)
-	case "c":
+	case key.Matches(msg, m.keys.ToggleComment):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerComments)
-	case "l":
+	case key.Matches(msg, m.keys.ToggleLint):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerLint)
 		if HasLayer(m.state.Layers, LayerLint) {
 			m.snap.EnsureLint(m.state.SceneIdx)
@@ -211,12 +276,8 @@ func (m *Model) toggleLayerKey(key string) {
 	}
 }
 
-func (m *Model) moveCursorKey(key string) {
-	delta := 1
-	if key == "k" || key == "up" || key == "p" || key == "left" || key == "[" {
-		delta = -1
-	}
-	sceneStep := key == "n" || key == "right" || key == "]" || key == "p" || key == "left" || key == "["
+func (m *Model) moveCursorKey(msg tea.KeyPressMsg) {
+	delta, sceneStep, jumpEdge := m.parseMovementKey(msg)
 
 	switch m.state.View {
 	case ViewManuscript:
@@ -224,16 +285,29 @@ func (m *Model) moveCursorKey(key string) {
 			m.stepScene(delta)
 			return
 		}
+		if jumpEdge != 0 {
+			m.jumpParaEdge(jumpEdge)
+			return
+		}
 		m.stepPara(delta)
 	case ViewBible:
 		if len(m.snap.Notes) > 0 {
+			if jumpEdge != 0 {
+				m.state.NoteIdx = edgeIndex(jumpEdge, len(m.snap.Notes))
+				return
+			}
 			m.state.NoteIdx = clampIndex(m.state.NoteIdx+delta, len(m.snap.Notes))
 		}
 	case ViewOutline:
 		if len(m.snap.Scenes) > 0 {
-			m.state.OutlineIdx = clampIndex(m.state.OutlineIdx+delta, len(m.snap.Scenes))
+			if jumpEdge != 0 {
+				m.state.OutlineIdx = edgeIndex(jumpEdge, len(m.snap.Scenes))
+			} else {
+				m.state.OutlineIdx = clampIndex(m.state.OutlineIdx+delta, len(m.snap.Scenes))
+			}
 			m.state.SceneIdx = m.state.OutlineIdx
 			m.state.ParaIdx = 0
+			m.state.ScrollOffset = 0
 		}
 	case ViewSearch:
 		hits := m.snap.SearchLocal(m.state.SearchQuery)
@@ -242,6 +316,42 @@ func (m *Model) moveCursorKey(key string) {
 		}
 	case ViewStats:
 	}
+}
+
+func (m *Model) parseMovementKey(msg tea.KeyPressMsg) (int, bool, int) {
+	switch {
+	case key.Matches(msg, m.keys.Up):
+		return -1, false, 0
+	case key.Matches(msg, m.keys.PageDown):
+		return pageJumpCount, false, 0
+	case key.Matches(msg, m.keys.PageUp):
+		return -pageJumpCount, false, 0
+	case key.Matches(msg, m.keys.Top):
+		return 0, false, -1
+	case key.Matches(msg, m.keys.Bottom):
+		return 0, false, 1
+	case key.Matches(msg, m.keys.PrevScene):
+		return -1, true, 0
+	case key.Matches(msg, m.keys.NextScene):
+		return 1, true, 0
+	default:
+		return 1, false, 0
+	}
+}
+
+func edgeIndex(jumpEdge, n int) int {
+	if jumpEdge < 0 || n <= 0 {
+		return 0
+	}
+	return n - 1
+}
+
+func (m *Model) jumpParaEdge(jumpEdge int) {
+	if len(m.snap.Scenes) == 0 {
+		return
+	}
+	sv := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
+	m.state.ParaIdx = edgeIndex(jumpEdge, len(sv.Scene.Paragraphs))
 }
 
 func (m *Model) stepScene(delta int) {
@@ -253,6 +363,7 @@ func (m *Model) stepScene(delta int) {
 		m.state.SceneIdx = next
 		m.state.OutlineIdx = next
 		m.state.ParaIdx = 0
+		m.state.ScrollOffset = 0
 	}
 }
 
@@ -269,6 +380,7 @@ func (m *Model) stepPara(delta int) {
 		m.stepScene(-1)
 		prev := m.snap.Scenes[m.state.SceneIdx]
 		m.state.ParaIdx = max(0, len(prev.Scene.Paragraphs)-1)
+		m.state.ScrollOffset = 0
 		return
 	}
 	if next >= len(sv.Scene.Paragraphs) && m.state.SceneIdx+1 < len(m.snap.Scenes) {
@@ -276,6 +388,13 @@ func (m *Model) stepPara(delta int) {
 		return
 	}
 	m.state.ParaIdx = clampIndex(next, len(sv.Scene.Paragraphs))
+}
+
+func (m *Model) keepManuscriptCursorVisible() {
+	if m.state.View != ViewManuscript || m.snap == nil {
+		return
+	}
+	m.state.ScrollOffset = ComputeManuscriptScrollOffset(m.snap, m.state)
 }
 
 func (m *Model) activateCurrentItem(switchToBible bool) {
@@ -335,6 +454,7 @@ func (m *Model) ApplyFocus(st FocusState, applyView bool) {
 	}
 	m.applySceneAndParaFocus(st)
 	m.applyNoteAndOverlayFocus(st)
+	m.keepManuscriptCursorVisible()
 }
 
 func (m *Model) applySceneAndParaFocus(st FocusState) {
@@ -420,14 +540,25 @@ func (m *Model) broadcastFocus() {
 	})
 	if err == nil {
 		m.lastStateHash = focusFingerprint(st)
+		m.lastStateMtime = stateFileModTime(m.projectRoot)
 	}
 }
 
 func (m *Model) syncExternal() {
-	m.reloadSnapshot()
-	if !m.state.Follow || m.projectRoot == "" {
+	if m.projectRoot == "" || m.snap == nil {
 		return
 	}
+	if ComputeDiskStamp(m.projectRoot) != m.snap.DiskStamp {
+		m.reloadSnapshot()
+	}
+	if !m.state.Follow {
+		return
+	}
+	mtime := stateFileModTime(m.projectRoot)
+	if mtime == 0 || mtime == m.lastStateMtime {
+		return
+	}
+	m.lastStateMtime = mtime
 	st, ok, err := LoadState(m.projectRoot)
 	if err != nil || !ok {
 		return
@@ -441,6 +572,14 @@ func (m *Model) syncExternal() {
 	// passive sibling pane updates preserve this pane's dedicated view role while syncing its cursor target.
 	explicitViewChange := strings.HasPrefix(st.Source, "mcp:studio_focus") || strings.HasPrefix(st.Source, "cli:")
 	m.ApplyFocus(st, explicitViewChange)
+}
+
+func stateFileModTime(projectRoot string) int64 {
+	info, err := os.Stat(StateFilePath(projectRoot))
+	if err != nil {
+		return 0
+	}
+	return info.ModTime().UnixNano()
 }
 
 func (m *Model) reloadSnapshot() {

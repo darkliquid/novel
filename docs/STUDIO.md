@@ -47,6 +47,7 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | Keys | Action |
 | :--- | :--- |
 | `j` / `↓`, `k` / `↑` | Move paragraph / item cursor |
+| `PgDn` / `Ctrl+D`, `PgUp` / `Ctrl+U` | Page down / up (`Home`, `End` / `G` jump to start/end) |
 | `n` / `]` / `→`, `p` / `[` / `←` | Next / previous scene (in Manuscript view) |
 | `e`, `a`, `c`, `l` | Toggle Entities, Attribution, Comments/Conflicts, or Lint layer |
 | `f` | Toggle **Follow** mode (ON by default) |

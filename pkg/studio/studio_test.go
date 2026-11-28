@@ -419,3 +419,122 @@ esac
 		}
 	}
 }
+
+func TestManuscriptViewportScrollFollowsCursor(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "scroll-novel")
+	proj, err := storage.InitProject(dir, "Long Scene Book", "Clara", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chID := proj.Manifest.ChapterOrder[0]
+	var paras []core.Paragraph
+	for i := range 25 {
+		text := strings.Repeat("word ", 6) + string(rune('A'+i)) + " unique_marker_" + string(rune('a'+i))
+		paras = append(paras, core.Paragraph{
+			Index:     i,
+			HTML:      "<p>" + text + "</p>",
+			PlainText: text,
+		})
+	}
+	if _, err := proj.SaveChapter(chID, []core.Scene{{
+		ID:          chID + "#s1",
+		ChapterID:   chID,
+		ChapterNum:  1,
+		SceneInChap: 1,
+		GlobalNum:   1,
+		Title:       "Long Chapter",
+		Paragraphs:  paras,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := storage.OpenProject(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := studio.BuildDataSnapshot(reopened, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.DiskStamp == "" {
+		t.Fatal("expected non-empty DiskStamp on snapshot")
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  90,
+		Height: 16,
+	})
+	topFrame := studio.RenderFrame(snap, m.State())
+	if !strings.Contains(topFrame, "unique_marker_a") {
+		t.Fatalf("expected first paragraph visible at top:\n%s", topFrame)
+	}
+	if strings.Contains(topFrame, "unique_marker_w") {
+		t.Fatalf("did not expect paragraph 22 visible before scrolling down:\n%s", topFrame)
+	}
+
+	// Move cursor down 22 paragraphs via 'j' key presses -> viewport must follow!
+	for range 22 {
+		m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	}
+	st := m.State()
+	if st.ParaIdx != 22 || st.ScrollOffset == 0 {
+		t.Fatalf("expected ParaIdx=22 and positive ScrollOffset, got ParaIdx=%d ScrollOffset=%d",
+			st.ParaIdx, st.ScrollOffset)
+	}
+	scrolledFrame := studio.RenderFrame(snap, st)
+	if !strings.Contains(scrolledFrame, "unique_marker_w") {
+		t.Fatalf("expected active paragraph 22 visible after scrolling down:\n%s", scrolledFrame)
+	}
+	if !strings.Contains(scrolledFrame, "¶ 23/25") {
+		t.Fatalf("expected scroll progress indicator for active paragraph:\n%s", scrolledFrame)
+	}
+
+	// Move back to top via Home key -> paragraph 0 visible again and ScrollOffset resets.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyHome})
+	homeSt := m.State()
+	if homeSt.ParaIdx != 0 || homeSt.ScrollOffset != 0 {
+		t.Fatalf("expected Home key to reset ParaIdx and ScrollOffset to 0, got %+v", homeSt)
+	}
+}
+
+func TestSearchInputAndHelpBubbles(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  96,
+		Height: 24,
+	})
+
+	// Activate Search textinput with '/', type "Black", press Enter.
+	m.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	if !m.State().SearchInputActive {
+		t.Fatal("expected SearchInputActive after pressing '/'")
+	}
+	for _, r := range "Black" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if m.State().SearchQuery != "Black" {
+		t.Fatalf("expected SearchQuery=%q via textinput widget, got %q", "Black", m.State().SearchQuery)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().SearchInputActive {
+		t.Fatal("expected Enter to blur SearchInputActive")
+	}
+
+	// Toggle expanded Bubbles help view with '?'.
+	m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	if !m.State().ShowFullHelp {
+		t.Fatal("expected ShowFullHelp=true after '?'")
+	}
+	frame := studio.RenderFrame(snap, m.State())
+	if !strings.Contains(frame, "Blackwood Station") {
+		t.Fatalf("expected search results in rendered frame:\n%s", frame)
+	}
+}
