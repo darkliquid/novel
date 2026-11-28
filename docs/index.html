@@ -582,13 +582,7 @@
       border-block-end: 3px solid var(--accent);
     }
 
-    [role="tabpanel"][hidden="until-found"] {
-      display: block;
-      content-visibility: hidden;
-      height: 0;
-      overflow: hidden;
-    }
-    [role="tabpanel"][hidden]:not([hidden="until-found"]) { display: none; }
+    [role="tabpanel"][hidden=""] { display: none; }
 
     .split-panel {
       display: grid;
@@ -1284,7 +1278,7 @@ $ novel attribution inspect 1</code></pre>
 
       <div class="docs-stack">
         <details class="doc-item" name="docs-accordion" open>
-          <summary>Layered Config (<code>.novel.json</code> &rarr; User Config &rarr; System Config) &amp; Derived Theme Seeds</summary>
+          <summary><span>Layered Config (<code>.novel.json</code> &rarr; User Config &rarr; System Config) &amp; Derived Theme Seeds</span></summary>
           <div class="doc-panel">
             <p>
               <strong>novel</strong> discovers projects via <code>-p</code>, <code>$NOVEL_PROJECT</code>, or upward directory walk from <code>pwd</code> for <code>book.json</code> / <code>.novel.json</code>, merged with user config in <code>os.UserConfigDir()/novel/config.json</code> (e.g. <code>~/.config/novel/config.json</code>) and system fallback config. Supported <code>studio.theme.preset</code> values are <code>"midnight"</code> (default), <code>"catppuccin"</code>, <code>"nord"</code>, <code>"gruvbox"</code>, <code>"tokyo-night"</code>, and <code>"rose-pine"</code>; any of <code>background</code>, <code>foreground</code>, <code>accent</code>, <code>secondary</code>, <code>success</code>, <code>warning</code>, or <code>danger</code> can be overridden as seed hex colors.
@@ -1316,7 +1310,7 @@ $ novel config set -p ./ash-clock --author "Clara" --sync-transport git</code></
         </details>
 
         <details class="doc-item" name="docs-accordion">
-          <summary>Studio Keybindings, Quick-Jump &amp; Mouse Controls</summary>
+          <summary><span>Studio Keybindings, Quick-Jump &amp; Mouse Controls</span></summary>
           <div class="doc-panel">
             <div class="table-wrapper" tabindex="0" role="region" aria-label="Studio keyboard and mouse reference">
               <table>
@@ -1340,7 +1334,7 @@ $ novel config set -p ./ash-clock --author "Clara" --sync-transport git</code></
         </details>
 
         <details class="doc-item" name="docs-accordion">
-          <summary>Complete 35-Tool MCP Server Reference</summary>
+          <summary><span>Complete 35-Tool MCP Server Reference</span></summary>
           <div class="doc-panel">
             <div class="table-wrapper" tabindex="0" role="region" aria-label="Complete 35 MCP tools table">
               <table>
@@ -1359,7 +1353,7 @@ $ novel config set -p ./ash-clock --author "Clara" --sync-transport git</code></
         </details>
 
         <details class="doc-item" name="docs-accordion">
-          <summary>CLI Command Surface (<code>novel --help</code>)</summary>
+          <summary><span>CLI Command Surface (<code>novel --help</code>)</span></summary>
           <div class="doc-panel">
             <pre class="code-block"><code>$ novel --help
 Commands:
@@ -1436,10 +1430,9 @@ Commands:
       const supportsUntilFound = "onbeforematch" in HTMLElement.prototype;
 
       function activateTab(tab) {
-        const targetId = tab.getAttribute("aria-controls");
         tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
         panels.forEach((panel) => {
-          if (panel.id === targetId) {
+          if (panel.getAttribute("aria-labelledby") === tab.id) {
             panel.removeAttribute("hidden");
           } else if (supportsUntilFound) {
             panel.setAttribute("hidden", "until-found");
@@ -1448,6 +1441,8 @@ Commands:
           }
         });
       }
+
+      if (tabs.length) activateTab(tabs[0]);
 
       tabs.forEach((tab, idx) => {
         tab.addEventListener("click", () => activateTab(tab));
@@ -1465,7 +1460,7 @@ Commands:
 
       panels.forEach((panel) => {
         panel.addEventListener("beforematch", () => {
-          const matchingTab = tabs.find((t) => t.getAttribute("aria-controls") === panel.id);
+          const matchingTab = tabs.find((t) => t.id === panel.getAttribute("aria-labelledby"));
           if (matchingTab) activateTab(matchingTab);
         });
       });
