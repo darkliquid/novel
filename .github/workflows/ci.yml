@@ -61,6 +61,11 @@ jobs:
           mkdir -p test-results
           go test -v -count=1 -coverprofile=coverage.out ./...
 
+      - name: Run pure-Go race detector (CGO_ENABLED=0)
+        run: |
+          go install github.com/kolkov/racedetector/cmd/racedetector@v0.8.5
+          racedetector test -short -count=1 ./...
+
       - name: Run fuzz smoke tests
         run: |
           go test -fuzz=FuzzHTMLCodec -fuzztime=2s ./pkg/storage

@@ -36,6 +36,9 @@ func TestMultiAuthorEndToEndScenario(t *testing.T) {
 }
 
 func TestMultiAuthorTmuxDemoRecorder(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping tmux/ffmpeg demo video rasterization in -short mode")
+	}
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
