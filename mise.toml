@@ -6,6 +6,7 @@ TMPDIR = "{{config_root}}/.tmp"
 go = "1.27.4"
 golangci-lint = "2.15.0"
 vale = "3.24.0"
+"go:github.com/kolkov/racedetector/cmd/racedetector" = "0.8.5"
 
 [tasks.build]
 description = "Build the static pure-Go novel binary"
@@ -16,6 +17,11 @@ outputs = ["novel"]
 [tasks.test]
 description = "Run unit and integration tests"
 run = "mkdir -p .tmp && go test -v -count=1 ./..."
+sources = ["**/*.go", "pkg/lint/assets/**/*"]
+
+[tasks.race]
+description = "Run pure-Go data race detection tests (CGO_ENABLED=0)"
+run = "mkdir -p .tmp && racedetector test -short -count=1 ./..."
 sources = ["**/*.go", "pkg/lint/assets/**/*"]
 
 [tasks.e2e]
@@ -61,12 +67,12 @@ description = "Scan dependencies for known vulnerabilities with govulncheck"
 run = "mkdir -p .tmp && go run golang.org/x/vuln/cmd/govulncheck@latest ./..."
 
 [tasks.check]
-description = "Run lint and unit tests"
-depends = ["lint", "test"]
+description = "Run lint, unit tests, and pure-Go race detection"
+depends = ["lint", "test", "race"]
 
 [tasks.ci]
 description = "Run full local CI pipeline"
-depends = ["fmt", "lint", "vuln", "test", "fuzz", "build"]
+depends = ["fmt", "lint", "vuln", "test", "race", "fuzz", "build"]
 
 [tasks.clean]
 description = "Clean build artifacts and temporary directories"

@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 )
 
-//go:embed templates.json
-var templatesData []byte
-
 // BeatTemplate defines one beat/stage in a narrative structure framework.
 type BeatTemplate struct {
 	ID          string  `json:"id"`
@@ -16,6 +13,9 @@ type BeatTemplate struct {
 	TargetStart float64 `json:"targetStartPct"`
 	TargetEnd   float64 `json:"targetEndPct"`
 }
+
+//go:embed templates.json
+var templatesData []byte
 
 // FrameworkTemplate defines a named outlining structure.
 type FrameworkTemplate struct {

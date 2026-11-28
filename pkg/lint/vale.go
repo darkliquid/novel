@@ -15,14 +15,14 @@ import (
 	"time"
 )
 
-//go:embed all:assets/vale
-var embeddedValeFS embed.FS
-
 const (
 	valeTimeout  = 30 * time.Second
 	valeDirPerm  = 0o750
 	valeFilePerm = 0o600
 )
+
+//go:embed all:assets/vale
+var embeddedValeFS embed.FS
 
 // ValeFinding represents one alert emitted by Vale.
 type ValeFinding struct {
