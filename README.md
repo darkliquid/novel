@@ -185,9 +185,31 @@ novel skills show novel-drafter            # Print a SKILL.md to stdout
 novel skills export .agents/skills         # Export all SKILL.md folders (or .claude/skills)
 ```
 
+### Layered Project & User Configuration (`.novel.json`)
+
+Instead of duplicating author identity, AI write policy, and sync flags across every MCP client config, `novel` automatically discovers layered JSON settings in precedence order:
+
+1. **`<project>/.novel.json`** — working-copy / project-local settings (highest precedence; automatically excluded from Git commits by `novel sync --git`)
+2. **`~/.config/novel/config.json`** *(or OS user config dir)* — per-user global defaults
+3. **`/etc/novel/config.json`** *(or `NOVEL_SYSTEM_CONFIG`)* — system-wide defaults
+
+```bash
+# Persist per-user global author identity once
+novel config set --global --author "Alice" --email "alice@example.com" --policy comment-only
+
+# Override settings for a specific working copy (saved to <project>/.novel.json)
+novel config set -p /abs/path/to/my-novel --author "Alice" --policy autonomous --sync-transport git
+
+# Inspect effective merged config and active source files
+novel config -p /abs/path/to/my-novel
+novel config path -p /abs/path/to/my-novel
+```
+
+*(Note: `novel sync clone` automatically writes your `--author` and hub settings to `<local-dir>/.novel.json`.)*
+
 ### Harness Configurations
 
-Replace `/abs/path/to/novel` (if not on `$PATH`, use `"command": "novel"`) and `/abs/path/to/my-novel` with your paths. Passing `--author "Your Name"` (or setting `NOVEL_AUTHOR`) is recommended—especially for multi-author novels—so AI edits attribute under the active co-author rather than defaulting to `book.json`'s primary author.
+Replace `/abs/path/to/novel` (if not on `$PATH`, use `"command": "novel"`) and `/abs/path/to/my-novel` with your paths. When `.novel.json` or `~/.config/novel/config.json` already specifies `author` and `writePolicy`, MCP configs only need `["mcp", "-p", "/abs/path/to/my-novel"]` (explicit CLI flags `--author` and `--policy` remain available as overrides).
 
 On startup, `novel mcp` also sends MCP protocol `instructions` (plus sync/conflict/series telemetry in `project_overview`) so compatible agents automatically know when to call `sync_project`, resolve `sync_conflict` comments, check `series_search`, and preserve offline human edits before writing.
 

@@ -28,8 +28,10 @@ const (
 // Project manages on-disk files for a novel project in NEO-compatible or
 // Markdown format.
 type Project struct {
-	Root     string
-	Manifest core.BookManifest
+	Root          string
+	Manifest      core.BookManifest
+	Config        core.LocalConfig
+	ConfigSources []string
 }
 
 // InitProject creates a new novel project directory on disk (defaulting to
@@ -141,6 +143,7 @@ func InitProject(dir, title, author string, format core.ProseFormat) (*Project, 
 	if err := WriteFileAtomic(chPath, []byte(""), filePerm); err != nil {
 		return nil, err
 	}
+	_ = p.loadLayeredConfig()
 
 	return p, nil
 }
@@ -183,7 +186,20 @@ func OpenProject(dir string) (*Project, error) {
 	}
 	p := &Project{Root: absDir, Manifest: manifest}
 	p.inheritSeriesMetadata()
+	if err := p.loadLayeredConfig(); err != nil {
+		return nil, err
+	}
 	return p, nil
+}
+
+func (p *Project) loadLayeredConfig() error {
+	cfg, sources, err := LoadLayeredConfig(p.Root, p.SeriesRoot())
+	if err != nil {
+		return err
+	}
+	p.Config = cfg
+	p.ConfigSources = sources
+	return nil
 }
 
 // SeriesRoot returns the cleaned absolute path to the linked series directory,
@@ -249,10 +265,37 @@ func (p *Project) inheritSeriesMetadata() {
 
 // ProseFormat returns the configured prose format (defaulting to neo-html).
 func (p *Project) ProseFormat() core.ProseFormat {
-	if p.Manifest.Novel != nil && p.Manifest.Novel.ProseFormat != "" {
+	if p != nil && p.Config.ProseFormat != "" {
+		return p.Config.ProseFormat
+	}
+	if p != nil && p.Manifest.Novel != nil && p.Manifest.Novel.ProseFormat != "" {
 		return p.Manifest.Novel.ProseFormat
 	}
 	return core.ProseFormatNEOHTML
+}
+
+// EffectiveSyncConfig merges layered .novel.json / global sync config over book.json defaults.
+func (p *Project) EffectiveSyncConfig() core.SyncConfig {
+	var base core.SyncConfig
+	if p == nil {
+		return base
+	}
+	if p.Manifest.Novel != nil {
+		base = p.Manifest.Novel.Sync
+	}
+	return MergeSyncConfig(p.Config.Sync, base)
+}
+
+// EffectiveEmbedConfig merges layered .novel.json / global embed config over book.json defaults.
+func (p *Project) EffectiveEmbedConfig() core.EmbedConfig {
+	var base core.EmbedConfig
+	if p == nil {
+		return base
+	}
+	if p.Manifest.Novel != nil {
+		base = p.Manifest.Novel.Embed
+	}
+	return MergeEmbedConfig(p.Config.Embed, base)
 }
 
 // SaveManifest atomically writes book.json (preserving a .bak copy like NEO).

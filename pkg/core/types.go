@@ -2,6 +2,7 @@ package core
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -150,12 +151,41 @@ type GoalsConfig struct {
 	Deadline string `json:"deadline,omitempty"`
 }
 
-// SyncConfig stores multi-author hub or Git sync preferences inside book.json.
+// SyncConfig stores multi-author hub or Git sync preferences.
 type SyncConfig struct {
 	Transport string `json:"transport,omitempty"` // hub | git
 	HubPath   string `json:"hubPath,omitempty"`
 	Remote    string `json:"remote,omitempty"`
 	Branch    string `json:"branch,omitempty"`
+	NoPush    bool   `json:"noPush,omitempty"`
+	AutoSync  bool   `json:"autoSync,omitempty"`
+}
+
+// AuthorConfig stores contributor identity details in .novel.json or global config.json.
+type AuthorConfig struct {
+	Name  string `json:"name,omitempty"`
+	Email string `json:"email,omitempty"`
+	Role  string `json:"role,omitempty"`
+}
+
+// LocalConfig represents layered configuration loaded with precedence:
+// <project>/.novel.json -> <series>/.novel.json -> ~/.config/novel/config.json -> /etc/novel/config.json.
+type LocalConfig struct {
+	Author      string       `json:"author,omitempty"`
+	AuthorInfo  AuthorConfig `json:"authorInfo,omitzero"`
+	WritePolicy WritePolicy  `json:"writePolicy,omitempty"`
+	Actor       string       `json:"actor,omitempty"`
+	ProseFormat ProseFormat  `json:"proseFormat,omitempty"`
+	Sync        SyncConfig   `json:"sync,omitzero"`
+	Embed       EmbedConfig  `json:"embed,omitzero"`
+}
+
+// EffectiveAuthor returns Author if set, falling back to AuthorInfo.Name.
+func (c LocalConfig) EffectiveAuthor() string {
+	if a := strings.TrimSpace(c.Author); a != "" {
+		return a
+	}
+	return strings.TrimSpace(c.AuthorInfo.Name)
 }
 
 // NovelMeta holds novel-mcp extensions embedded inside book.json under "novel".

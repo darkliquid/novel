@@ -57,10 +57,14 @@ func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*S
 	}
 	pol := ResolveWritePolicy(proj, policyOverride)
 	author := attribution.ResolveAuthor(proj, "")
+	actor := "mcp-agent"
+	if a := strings.TrimSpace(proj.Config.Actor); a != "" {
+		actor = a
+	}
 	s := &Server{
 		projectRoot: proj.Root,
 		policy:      pol,
-		actor:       "mcp-agent",
+		actor:       actor,
 		author:      author,
 		mcpServer: mcp.NewServer(
 			&mcp.Implementation{
@@ -86,10 +90,8 @@ func buildServerInstructions(proj *storage.Project, policy core.WritePolicy, aut
 		"1. Always call project_overview first to check writePolicy ("+string(policy)+
 			"), activeAuthor ("+author+"), sync status, openSyncConflicts, and sharedBibleRoot.",
 	)
-	hasSync := proj.Manifest.Novel != nil &&
-		(proj.Manifest.Novel.Sync.Transport != "" ||
-			proj.Manifest.Novel.Sync.HubPath != "" ||
-			proj.Manifest.Novel.Sync.Remote != "")
+	effSync := proj.EffectiveSyncConfig()
+	hasSync := effSync.Transport != "" || effSync.HubPath != "" || effSync.Remote != ""
 	if hasSync {
 		parts = append(parts,
 			"2. Multi-author sync is configured: call sync_project at session start (to pull co-author edits "+
@@ -193,6 +195,7 @@ type (
 		BookNumber        int              `json:"bookNumber,omitempty"`
 		SharedBibleRoot   string           `json:"sharedBibleRoot,omitempty"`
 		Sync              *core.SyncConfig `json:"sync,omitempty"`
+		ConfigSources     []string         `json:"configSources,omitempty"`
 		ProseFormat       string           `json:"proseFormat"`
 		WritePolicy       string           `json:"writePolicy"`
 		TotalWords        int              `json:"totalWords"`
@@ -643,13 +646,13 @@ func (s *Server) handleProjectOverview(
 		edgesN = len(g.Edges)
 	}
 	bookNum := 0
-	var syncCfg *core.SyncConfig
 	if proj.Manifest.Novel != nil {
 		bookNum = proj.Manifest.Novel.BookNumber
-		sc := proj.Manifest.Novel.Sync
-		if sc.Transport != "" || sc.HubPath != "" || sc.Remote != "" {
-			syncCfg = &sc
-		}
+	}
+	var syncCfg *core.SyncConfig
+	sc := proj.EffectiveSyncConfig()
+	if sc.Transport != "" || sc.HubPath != "" || sc.Remote != "" {
+		syncCfg = &sc
 	}
 	sharedBible := ""
 	if proj.HasSharedBible() {
@@ -664,6 +667,7 @@ func (s *Server) handleProjectOverview(
 		BookNumber:        bookNum,
 		SharedBibleRoot:   sharedBible,
 		Sync:              syncCfg,
+		ConfigSources:     proj.ConfigSources,
 		ProseFormat:       string(proj.ProseFormat()),
 		WritePolicy:       string(s.policy),
 		TotalWords:        totalWords,
@@ -836,11 +840,7 @@ func openIndexAndEmbedder(ctx context.Context, proj *storage.Project) (*index.DB
 	if err != nil {
 		return nil, nil, err
 	}
-	var cfg core.EmbedConfig
-	if proj.Manifest.Novel != nil {
-		cfg = proj.Manifest.Novel.Embed
-	}
-	emb, err := rag.NewEmbedder(cfg)
+	emb, err := rag.NewEmbedder(proj.EffectiveEmbedConfig())
 	if err != nil {
 		_ = db.Close()
 		return nil, nil, err

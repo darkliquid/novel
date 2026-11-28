@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/darkliquid/novel-mcp/pkg/core"
 	"github.com/darkliquid/novel-mcp/pkg/index"
 	"github.com/darkliquid/novel-mcp/pkg/lint"
 	"github.com/darkliquid/novel-mcp/pkg/rag"
@@ -41,11 +40,7 @@ var searchCmd = &cobra.Command{
 			return err
 		}
 		defer func() { _ = db.Close() }()
-		var cfg core.EmbedConfig
-		if proj.Manifest.Novel != nil {
-			cfg = proj.Manifest.Novel.Embed
-		}
-		emb, err := rag.NewEmbedder(cfg)
+		emb, err := rag.NewEmbedder(proj.EffectiveEmbedConfig())
 		if err != nil {
 			return err
 		}
@@ -90,11 +85,7 @@ var contextCmd = &cobra.Command{
 			return err
 		}
 		defer func() { _ = db.Close() }()
-		var cfg core.EmbedConfig
-		if proj.Manifest.Novel != nil {
-			cfg = proj.Manifest.Novel.Embed
-		}
-		emb, err := rag.NewEmbedder(cfg)
+		emb, err := rag.NewEmbedder(proj.EffectiveEmbedConfig())
 		if err != nil {
 			return err
 		}

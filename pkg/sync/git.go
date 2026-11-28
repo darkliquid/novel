@@ -28,8 +28,10 @@ func syncWithGit(ctx context.Context, proj *storage.Project, opts Options, res *
 		return err
 	}
 
-	remote := firstNonEmptyStr(opts.Remote, syncCfgRemote(proj), "origin")
-	branch := firstNonEmptyStr(opts.Branch, syncCfgBranch(proj), currentGitBranch(ctx, proj.Root))
+	sc := proj.EffectiveSyncConfig()
+	remote := firstNonEmptyStr(opts.Remote, sc.Remote, "origin")
+	branch := firstNonEmptyStr(opts.Branch, sc.Branch, currentGitBranch(ctx, proj.Root))
+	noPush := opts.NoPush || sc.NoPush
 
 	if !hasGitRemote(ctx, proj.Root, remote) {
 		return nil
@@ -38,7 +40,7 @@ func syncWithGit(ctx context.Context, proj *storage.Project, opts Options, res *
 	pushRefspec := "HEAD:" + branch
 	if err := runGit(ctx, proj.Root, "fetch", remote, branch); err != nil {
 		// Remote branch may not exist yet; attempt initial push if requested.
-		if !opts.NoPush {
+		if !noPush {
 			return runGit(ctx, proj.Root, "push", "-u", remote, pushRefspec)
 		}
 		return nil
@@ -51,7 +53,7 @@ func syncWithGit(ctx context.Context, proj *storage.Project, opts Options, res *
 	}
 	remoteSHA, err := runGitOutput(ctx, proj.Root, "rev-parse", remoteRef)
 	if err != nil {
-		if !opts.NoPush {
+		if !noPush {
 			return runGit(ctx, proj.Root, "push", "-u", remote, pushRefspec)
 		}
 		return nil
@@ -68,7 +70,7 @@ func syncWithGit(ctx context.Context, proj *storage.Project, opts Options, res *
 
 	if baseSHA == remoteSHA {
 		// Local is strictly ahead; push our commits.
-		if !opts.NoPush {
+		if !noPush {
 			return runGit(ctx, proj.Root, "push", remote, pushRefspec)
 		}
 		return nil
@@ -81,7 +83,7 @@ func syncWithGit(ctx context.Context, proj *storage.Project, opts Options, res *
 	if err := runGit(ctx, proj.Root, "merge", "-s", "ours", "--no-edit", remoteRef); err != nil {
 		return err
 	}
-	if !opts.NoPush {
+	if !noPush {
 		return runGit(ctx, proj.Root, "push", remote, pushRefspec)
 	}
 	return nil
@@ -170,7 +172,7 @@ func extractGitTree(ctx context.Context, repoRoot, ref, dstDir string) error {
 func gitCommitWorkingTree(ctx context.Context, repoRoot, msg string) error {
 	if err := runGit(
 		ctx, repoRoot, "add", "-A", "--",
-		".", ":!.novel/sync-base", ":!.novel/index.db", ":!.novel/locks",
+		".", ":!.novel.json", ":!.novel/sync-base", ":!.novel/index.db", ":!.novel/locks",
 	); err != nil {
 		return err
 	}
@@ -206,20 +208,6 @@ func currentGitBranch(ctx context.Context, repoRoot string) string {
 		return "main"
 	}
 	return b
-}
-
-func syncCfgRemote(proj *storage.Project) string {
-	if proj.Manifest.Novel != nil {
-		return proj.Manifest.Novel.Sync.Remote
-	}
-	return ""
-}
-
-func syncCfgBranch(proj *storage.Project) string {
-	if proj.Manifest.Novel != nil {
-		return proj.Manifest.Novel.Sync.Branch
-	}
-	return ""
 }
 
 func runGit(ctx context.Context, dir string, args ...string) error {

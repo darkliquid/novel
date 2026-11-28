@@ -32,7 +32,8 @@ const (
 var ErrPolicyBlocked = errors.New("mcp: action blocked by active write policy")
 
 // ResolveWritePolicy resolves the active write policy:
-// explicit override > NOVEL_WRITE_POLICY > "AI Writing Policy" rule card > book.json > ask.
+// explicit override > NOVEL_WRITE_POLICY > layered config (.novel.json / global config.json) >
+// "AI Writing Policy" rule card > book.json > ask.
 func ResolveWritePolicy(proj *storage.Project, explicit core.WritePolicy) core.WritePolicy {
 	if validPolicy(explicit) {
 		return explicit
@@ -43,6 +44,9 @@ func ResolveWritePolicy(proj *storage.Project, explicit core.WritePolicy) core.W
 		envP,
 	) {
 		return envP
+	}
+	if proj != nil && validPolicy(proj.Config.WritePolicy) {
+		return proj.Config.WritePolicy
 	}
 	if g, err := bible.LoadGraph(proj); err == nil {
 		if n, ok := bible.ResolveNote(g, "AI Writing Policy"); ok && n.Type == core.NoteTypeRule {

@@ -63,8 +63,8 @@ type Entry struct {
 	Words        int      `json:"words"`
 }
 
-// ResolveAuthor resolves the active contributor name from flag override,
-// NOVEL_AUTHOR env var, book.json manifest, or "author".
+// ResolveAuthor resolves the active contributor name in precedence order:
+// explicit flag override > NOVEL_AUTHOR > layered config (.novel.json / global config.json) > book.json > "author".
 func ResolveAuthor(proj *storage.Project, override string) string {
 	if a := strings.TrimSpace(override); a != "" {
 		return a
@@ -72,8 +72,17 @@ func ResolveAuthor(proj *storage.Project, override string) string {
 	if a := strings.TrimSpace(os.Getenv("NOVEL_AUTHOR")); a != "" {
 		return a
 	}
-	if proj != nil && strings.TrimSpace(proj.Manifest.Author) != "" {
-		return strings.TrimSpace(proj.Manifest.Author)
+	if proj != nil {
+		if a := proj.Config.EffectiveAuthor(); a != "" {
+			return a
+		}
+		if a := strings.TrimSpace(proj.Manifest.Author); a != "" {
+			return a
+		}
+	} else if cfg, _, err := storage.LoadLayeredConfig("", ""); err == nil {
+		if a := cfg.EffectiveAuthor(); a != "" {
+			return a
+		}
 	}
 	return "author"
 }
@@ -82,7 +91,13 @@ func ResolveAuthor(proj *storage.Project, override string) string {
 // the OS user config directory (or projRoot/.novel/device-id in restricted sandboxes).
 func ResolveDeviceID(projRoot string) string {
 	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
-		path := filepath.Join(cfgDir, "novel-mcp", "device-id")
+		legacy := filepath.Join(cfgDir, "novel-mcp", "device-id")
+		if raw, rErr := os.ReadFile(legacy); rErr == nil {
+			if id := strings.TrimSpace(string(raw)); len(id) >= deviceIDHexLen {
+				return id[:deviceIDHexLen]
+			}
+		}
+		path := filepath.Join(cfgDir, "novel", "device-id")
 		if id, ok := readOrCreateDeviceID(path); ok {
 			return id
 		}

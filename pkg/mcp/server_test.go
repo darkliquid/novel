@@ -338,6 +338,58 @@ func TestMCPPreMutationHumanAttributionGuardAndSyncHints(t *testing.T) {
 	}
 }
 
+func TestMCPLayeredConfigDiscoveryWithoutCLIArgs(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "layered-mcp-novel")
+	if _, err := storage.InitProject(dir, "Config Book", "Primary Author", core.ProseFormatNEOHTML); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.UpdateConfigFile(storage.ProjectConfigPath(dir), func(cfg *core.LocalConfig) {
+		cfg.Author = "CoAuthor Clara"
+		cfg.WritePolicy = core.WritePolicyAutonomous
+		cfg.Sync = core.SyncConfig{
+			Transport: "git",
+			Remote:    "origin",
+			Branch:    "main",
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pass empty policyOverride and never call SetAuthor; NewServer must discover .novel.json automatically.
+	ctx := context.Background()
+	srv, err := novel_mcp.NewServer(dir, "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := connectInMemory(ctx, t, srv.MCPServer())
+	defer cs.Close()
+
+	initRes := cs.InitializeResult()
+	if initRes == nil ||
+		!strings.Contains(initRes.Instructions, "CoAuthor Clara") ||
+		!strings.Contains(initRes.Instructions, "autonomous") ||
+		!strings.Contains(initRes.Instructions, "Multi-author sync is configured") {
+		t.Fatalf("expected discovered config reflected in MCP Instructions, got %+v", initRes)
+	}
+
+	resOv, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{Name: "project_overview"})
+	if err != nil || resOv.IsError {
+		t.Fatalf("project_overview failed: err=%v res=%+v", err, resOv)
+	}
+	var ov struct {
+		ActiveAuthor  string           `json:"activeAuthor"`
+		WritePolicy   string           `json:"writePolicy"`
+		Sync          *core.SyncConfig `json:"sync"`
+		ConfigSources []string         `json:"configSources"`
+	}
+	_ = json.Unmarshal([]byte(resOv.Content[0].(*sdkmcp.TextContent).Text), &ov)
+	if ov.ActiveAuthor != "CoAuthor Clara" || ov.WritePolicy != "autonomous" ||
+		ov.Sync == nil || ov.Sync.Transport != "git" || len(ov.ConfigSources) == 0 {
+		t.Fatalf("expected layered .novel.json defaults in overview, got %+v", ov)
+	}
+}
+
 func connectInMemory(ctx context.Context, t *testing.T, srv *sdkmcp.Server) *sdkmcp.ClientSession {
 	t.Helper()
 	t1, t2 := sdkmcp.NewInMemoryTransports()

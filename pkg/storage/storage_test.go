@@ -103,6 +103,71 @@ func TestNoteMarkdownRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLayeredConfigPrecedence(t *testing.T) {
+	root := t.TempDir()
+	sysPath := filepath.Join(root, "etc", "novel", "config.json")
+	xdgDir := filepath.Join(root, "xdg")
+	userPath := filepath.Join(xdgDir, "novel", "config.json")
+	projDir := filepath.Join(root, "book-work")
+
+	t.Setenv("NOVEL_SYSTEM_CONFIG", sysPath)
+	t.Setenv("XDG_CONFIG_HOME", xdgDir)
+
+	if err := storage.SaveConfigFile(sysPath, core.LocalConfig{
+		Author:      "System Author",
+		WritePolicy: core.WritePolicyCommentOnly,
+		Sync: core.SyncConfig{
+			Transport: "git",
+			Remote:    "upstream",
+			Branch:    "trunk",
+		},
+		Embed: core.EmbedConfig{Provider: "hash", Dim: 256},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := storage.SaveConfigFile(userPath, core.LocalConfig{
+		Author:      "User Author",
+		WritePolicy: core.WritePolicyAutonomous,
+		Sync: core.SyncConfig{
+			Remote: "origin",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := storage.InitProject(projDir, "Layered Test", "Book Primary", core.ProseFormatNEOHTML); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.UpdateConfigFile(storage.ProjectConfigPath(projDir), func(cfg *core.LocalConfig) {
+		cfg.Author = "Project CoAuthor"
+		cfg.Sync.Branch = "alice-draft"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	proj, err := storage.OpenProject(projDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proj.Config.EffectiveAuthor() != "Project CoAuthor" {
+		t.Fatalf("expected project config author to win, got %q", proj.Config.EffectiveAuthor())
+	}
+	if proj.Config.WritePolicy != core.WritePolicyAutonomous {
+		t.Fatalf("expected user config writePolicy autonomous to override system, got %q", proj.Config.WritePolicy)
+	}
+	effSync := proj.EffectiveSyncConfig()
+	if effSync.Transport != "git" || effSync.Remote != "origin" || effSync.Branch != "alice-draft" {
+		t.Fatalf("unexpected merged sync config: %+v", effSync)
+	}
+	if proj.EffectiveEmbedConfig().Dim != 256 {
+		t.Fatalf("expected system fallback embed dim 256, got %+v", proj.EffectiveEmbedConfig())
+	}
+	if len(proj.ConfigSources) != 3 {
+		t.Fatalf("expected 3 layered config sources, got %v", proj.ConfigSources)
+	}
+}
+
 func FuzzHTMLCodec(f *testing.F) {
 	f.Add(
 		`<p>Hello <i>world</i>.</p><p class="scene-break">***</p><p><span data-entity="character:gavin">Gav</span> ran.</p>`,

@@ -19,6 +19,7 @@ import (
 const (
 	syncDirPerm  = 0o750
 	syncFilePerm = 0o600
+	transportHub = "hub"
 )
 
 // Options configures a multi-author sync operation.
@@ -76,13 +77,22 @@ func CloneHub(hubDir, localDir, author string) (*storage.Project, error) {
 		proj.Manifest.Novel = &core.NovelMeta{}
 	}
 	proj.Manifest.Novel.Sync = core.SyncConfig{
-		Transport: "hub",
+		Transport: transportHub,
 		HubPath:   filepath.ToSlash(relHub),
 	}
 	if strings.TrimSpace(author) != "" && strings.TrimSpace(proj.Manifest.Author) == "" {
 		proj.Manifest.Author = strings.TrimSpace(author)
 	}
 	if err := proj.SaveManifest(); err != nil {
+		return nil, err
+	}
+	if _, err := storage.UpdateConfigFile(storage.ProjectConfigPath(absLocal), func(cfg *core.LocalConfig) {
+		if strings.TrimSpace(author) != "" {
+			cfg.Author = strings.TrimSpace(author)
+		}
+		cfg.Sync.Transport = transportHub
+		cfg.Sync.HubPath = filepath.ToSlash(relHub)
+	}); err != nil {
 		return nil, err
 	}
 	if err := writeBaseline(absLocal); err != nil {
@@ -128,7 +138,7 @@ func Sync(ctx context.Context, proj *storage.Project, opts Options) (Result, err
 	if hubPath == "" {
 		return res, errors.New("sync: configure --hub <dir> or --git (or novel.sync in book.json)")
 	}
-	res.Transport = "hub"
+	res.Transport = transportHub
 	if err := syncWithHub(ctx, proj, hubPath, &res); err != nil {
 		return res, err
 	}
@@ -142,14 +152,13 @@ func resolveTransport(proj *storage.Project, opts Options) (bool, string) {
 	if strings.TrimSpace(opts.HubPath) != "" {
 		return false, resolveHubDir(proj.Root, opts.HubPath)
 	}
-	if proj.Manifest.Novel != nil {
-		switch strings.ToLower(proj.Manifest.Novel.Sync.Transport) {
-		case "git":
-			return true, ""
-		case "hub":
-			if proj.Manifest.Novel.Sync.HubPath != "" {
-				return false, resolveHubDir(proj.Root, proj.Manifest.Novel.Sync.HubPath)
-			}
+	sc := proj.EffectiveSyncConfig()
+	switch strings.ToLower(sc.Transport) {
+	case "git":
+		return true, ""
+	case transportHub:
+		if sc.HubPath != "" {
+			return false, resolveHubDir(proj.Root, sc.HubPath)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(proj.Root, ".git")); err == nil {

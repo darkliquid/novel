@@ -139,18 +139,31 @@ novel snapshot restore <pre-sync-snapshot-name>
 
 ## Configuring MCP Harnesses for Co-Authors
 
-When a co-author uses an AI agent through `novel mcp`, make sure their MCP server config passes their **`--author`** name (or exports `NOVEL_AUTHOR`) and points `-p` at **their own local working copy**, not the shared hub folder:
+The cleanest setup is to store your contributor identity, write policy, and sync preferences in **`<working-copy>/.novel.json`** or your global **`~/.config/novel/config.json`** (with `/etc/novel/config.json` as an optional system-wide fallback):
+
+```bash
+# Set your default contributor name globally once
+novel config set --global --author "Alice" --policy autonomous
+
+# Or configure per-working-copy overrides in .novel.json (automatically created by `novel sync clone`)
+novel config set -p /path/to/alice-working-copy --author "Alice" --sync-transport git --policy autonomous
+novel config show -p /path/to/alice-working-copy
+```
+
+Then your MCP harness config only needs to point `-p` at **your own local working copy** (never the shared hub folder):
 
 ```json
 {
   "mcpServers": {
     "novel": {
       "command": "novel",
-      "args": ["mcp", "-p", "/path/to/alice-working-copy", "--author", "Alice", "--policy", "autonomous"]
+      "args": ["mcp", "-p", "/path/to/alice-working-copy"]
     }
   }
 }
 ```
+
+*(CLI `--author` / `--policy` flags and `NOVEL_AUTHOR` / `NOVEL_WRITE_POLICY` env vars still take highest precedence if you need a one-off override. In Git mode, `novel sync --git` automatically excludes local `.novel.json` from shared commits so co-authors' local settings never collide.)*
 
 - **Protocol-level agent guidance:** `novel mcp` automatically sends initialization `instructions` and returns `activeAuthor`, `sync`, `openSyncConflicts`, and `workflowHints` in `project_overview` so agents know to run `sync_project` before/after work sessions and resolve `sync_conflict` comments.
 - **Pre-mutation offline protection:** Before `write_scene`, `replace_passage`, `apply_comment_suggestion`, or `upsert_note` modifies a scene/note, `novel mcp` automatically stamps any untracked offline edits in that target as `<activeAuthor>:human` so human prose isn't shadowed by an agent edit.
