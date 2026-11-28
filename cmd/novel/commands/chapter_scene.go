@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/darkliquid/novel-mcp/pkg/attribution"
 	"github.com/darkliquid/novel-mcp/pkg/core"
 	"github.com/darkliquid/novel-mcp/pkg/snapshot"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
@@ -74,6 +75,13 @@ var sceneCmd = &cobra.Command{
 	Short: "Read or write individual scenes",
 }
 
+var (
+	sceneReadAttribution bool
+	sceneWriteFile       string
+	sceneWriteAuthor     string
+	sceneWriteAI         bool
+)
+
 var sceneReadCmd = &cobra.Command{
 	Use:   "read <scene>",
 	Short: "Read a scene by global number, chapter.scene, ID, or title",
@@ -88,14 +96,25 @@ var sceneReadCmd = &cobra.Command{
 			return err
 		}
 		if flagJSON {
+			if sceneReadAttribution {
+				idx, _ := attribution.LoadIndex(proj)
+				sum, res := idx.AnalyzePlain(sc.ID, sc.Title, sc.PlainText, attribution.ResolveAuthor(proj, ""))
+				return printJSON(map[string]any{"scene": sc, "attribution": sum, "sentences": res})
+			}
 			return printJSON(sc)
+		}
+		if sceneReadAttribution {
+			idx, _ := attribution.LoadIndex(proj)
+			sum, res := idx.AnalyzePlain(sc.ID, sc.Title, sc.PlainText, attribution.ResolveAuthor(proj, ""))
+			fmt.Printf("# Scene #%d (%s) — %d words (human=%d, ai=%d, ai->human=%d)\n\n%s",
+				sc.GlobalNum, sc.ID, sc.WordCount, sum.HumanWords, sum.AIWords, sum.HumanEditedAIWords,
+				attribution.FormatAnnotatedSentences(res))
+			return nil
 		}
 		fmt.Printf("# Scene #%d (%s) — %d words\n\n%s\n", sc.GlobalNum, sc.ID, sc.WordCount, sc.PlainText)
 		return nil
 	},
 }
-
-var sceneWriteFile string
 
 var sceneWriteCmd = &cobra.Command{
 	Use:   "write <scene>",
@@ -114,6 +133,7 @@ var sceneWriteCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		beforePlain := sc.PlainText
 		_, _ = snapshot.SaveChapterVersion(proj, ch.ID, "cli-write-"+sc.ID)
 		htmlStr, err := storage.MarkdownToNEOHTML(string(raw))
 		if err != nil {
@@ -132,6 +152,22 @@ var sceneWriteCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		mode := attribution.ModeHuman
+		actor := "cli"
+		if sceneWriteAI {
+			mode = attribution.ModeAI
+			actor = "cli-agent"
+		}
+		if reloaded, rErr := proj.LoadChapter(
+			ch.ID,
+			ch.Number,
+		); rErr == nil &&
+			sc.SceneInChap-1 < len(reloaded.Scenes) {
+			_, _ = attribution.RecordDiff(
+				proj, sc.ID, beforePlain, reloaded.Scenes[sc.SceneInChap-1].PlainText,
+				sceneWriteAuthor, actor, mode,
+			)
+		}
 		total, _ := proj.RecalcWordCount()
 		if flagJSON {
 			return printJSON(map[string]any{"sceneId": sc.ID, "contentHash": hash, "totalWords": total})
@@ -145,7 +181,11 @@ func init() {
 	chapterCreateCmd.Flags().StringVar(&chapterCreateTitle, "title", "", "Chapter title")
 	chapterCmd.AddCommand(chapterCreateCmd, chapterReadCmd)
 
+	sceneReadCmd.Flags().
+		BoolVar(&sceneReadAttribution, "attribution", false, "Annotate each sentence with human vs. AI attribution")
 	sceneWriteCmd.Flags().StringVar(&sceneWriteFile, "file", "", "Markdown file to write into scene")
+	sceneWriteCmd.Flags().StringVar(&sceneWriteAuthor, "author", "", "Author name for attribution tracking")
+	sceneWriteCmd.Flags().BoolVar(&sceneWriteAI, "ai", false, "Mark newly written sentences as AI-contributed")
 	_ = sceneWriteCmd.MarkFlagRequired("file")
 	sceneCmd.AddCommand(sceneReadCmd, sceneWriteCmd)
 

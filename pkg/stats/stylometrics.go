@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/darkliquid/novel-mcp/pkg/attribution"
 	"github.com/darkliquid/novel-mcp/pkg/bible"
 	"github.com/darkliquid/novel-mcp/pkg/core"
 	"github.com/darkliquid/novel-mcp/pkg/linker"
@@ -88,14 +89,15 @@ type CharacterPresence struct {
 
 // ProjectStatsReport combines full-manuscript readability, voice, pacing, and cast telemetry.
 type ProjectStatsReport struct {
-	ProjectTitle      string              `json:"projectTitle"`
-	ChapterCount      int                 `json:"chapterCount"`
-	SceneCount        int                 `json:"sceneCount"`
-	Readability       ReadabilityReport   `json:"readability"`
-	Stylometrics      StylometricsReport  `json:"stylometrics"`
-	QuartileSharePct  map[string]float64  `json:"quartileSharePct"`
-	PolarityStreaks   []PolarityStreak    `json:"polarityStreaks,omitempty"`
-	CharacterPresence []CharacterPresence `json:"characterPresence,omitempty"`
+	ProjectTitle      string                  `json:"projectTitle"`
+	ChapterCount      int                     `json:"chapterCount"`
+	SceneCount        int                     `json:"sceneCount"`
+	Readability       ReadabilityReport       `json:"readability"`
+	Stylometrics      StylometricsReport      `json:"stylometrics"`
+	QuartileSharePct  map[string]float64      `json:"quartileSharePct"`
+	PolarityStreaks   []PolarityStreak        `json:"polarityStreaks,omitempty"`
+	CharacterPresence []CharacterPresence     `json:"characterPresence,omitempty"`
+	Attribution       attribution.UnitSummary `json:"attribution,omitzero"`
 }
 
 type polPoint struct {
@@ -418,6 +420,10 @@ func ComputeProjectStats(proj *storage.Project) (ProjectStatsReport, error) {
 	}
 
 	fullPlain := allText.String()
+	var attrSummary attribution.UnitSummary
+	if attrRep, aErr := attribution.AnalyzeProject(proj); aErr == nil {
+		attrSummary = attrRep.Overall
+	}
 	return ProjectStatsReport{
 		ProjectTitle:      proj.Manifest.Title,
 		ChapterCount:      len(chapters),
@@ -427,6 +433,7 @@ func ComputeProjectStats(proj *storage.Project) (ProjectStatsReport, error) {
 		QuartileSharePct:  computeQuartiles(sceneWords),
 		PolarityStreaks:   detectPolarityStreaks(polSeq),
 		CharacterPresence: pt.build(g),
+		Attribution:       attrSummary,
 	}, nil
 }
 

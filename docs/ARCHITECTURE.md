@@ -35,6 +35,9 @@
    - Embedded agent skill workflows (`novel-writer`, `novel-architect`, `novel-drafter`, `novel-dev-editor`, `novel-line-editor`, `novel-voice-study`, `novel-atelier`) exported cleanly via `novel skills list|show|export`.
 9. **Multi-Book Series & Shared World Bible:**
    - A series root (`series.json`) can hold shared `notes/`, `links/edges.jsonl`, and entity `assets/` alongside a shared author and series metadata. Individual books point to `novel.seriesRoot` in `book.json`, automatically resolving World Bible queries, Gazetteer linking, prompt assets, and Bible mutation locks across the series while supporting cross-book search (`series_search`) and per-book trajectory analytics (`series_stats`).
+10. **Sharded 2D Attribution (`Author × Mode`) & Multi-Author Sync:**
+   - Normalized sentence & 4-word shingle hashes recorded out-of-band in per-`(author, device)` shards (`attribution/<author>.<device>.jsonl`), keeping chapters free of inline tags while tracking `human`, `ai`, and `human_edited_ai` prose across MCP, CLI, and external editors.
+   - Multi-author collaboration workflows (`novel sync` via Folder-Hub or Git remote) always create a `pre-sync` snapshot first, stamp untracked human edits, and perform domain-aware 3-way merges. See [MULTI_AUTHOR.md](MULTI_AUTHOR.md).
 
 ## On-Disk Layout
 
@@ -68,6 +71,7 @@ my-novel/
 ├── assets/
 │   └── <id>.<ext> + <id>.json # Linked media & prompt/reference metadata
 ├── snapshots/                 # NEO-compatible snapshots (<ts>-<kind>-<ch>-<words>-<id>/)
+├── attribution/               # Per-(author, device) JSONL sentence/shingle ledgers
 ├── darlings.json              # NEO-compatible cut passages
 ├── stickies.json              # NEO-compatible chapter sticky notes
 └── .novel/                    # Local rebuildable state (index.db, locks/, versions/, journal.jsonl, vale/)

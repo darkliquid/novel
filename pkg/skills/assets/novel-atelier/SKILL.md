@@ -24,3 +24,10 @@ Bring existing drafts into NEO-compatible projects and automatically extract Sto
 Assemble character/location physical anchors, project tone constraints, and reference asset paths so an external generator or agent maintains visual continuity:
 - Link generated or reference images: `novel asset link image.png --target <id> --slot portrait --prompt "..."`
 - Assemble prompt bundle: `novel asset prompt <target> --slot scene_illustration --json` or MCP `assemble_asset_prompt`.
+
+## 4. Attribution & Multi-Author Sync
+- Inspect 2D (`Author × human/ai`) attribution: `novel attribution`, `novel attribution inspect 1`, `get_attribution`
+- Claim/accept AI scaffolding after human revision: `novel attribution accept <scene|chapter|note|all> --author <name>`
+- Multi-author sync (always creates a `pre-sync` snapshot first, then stamps external edits + 3-way merges):
+  - Shared hub: `novel sync clone <hub-dir> <local-dir>` and `novel sync --hub <hub-dir>`
+  - Git remote: `novel sync --git` or MCP `sync_project`.

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/darkliquid/novel-mcp/pkg/attribution"
 	"github.com/darkliquid/novel-mcp/pkg/bible"
 	"github.com/darkliquid/novel-mcp/pkg/core"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
@@ -19,8 +20,9 @@ import (
 const importFilePerm = 0o600
 
 var (
-	cosmosLinkRe = regexp.MustCompile(`\[@([^\]\n]+)\]\(cosmos:([^)\n]+)\)`)
-	iaSpanRe     = regexp.MustCompile(`</?span(?:\s+data-ia="[^"]*")?\s*>`)
+	cosmosLinkRe   = regexp.MustCompile(`\[@([^\]\n]+)\]\(cosmos:([^)\n]+)\)`)
+	iaTaggedSpanRe = regexp.MustCompile(`(?s)<span\s+data-ia="([^"]*)">(.+?)</span>`)
+	iaSpanRe       = regexp.MustCompile(`</?span(?:\s+data-ia="[^"]*")?\s*>`)
 )
 
 type cosmosManifest struct {
@@ -181,6 +183,7 @@ func importMondoCards(srcDir string, proj *storage.Project, g *bible.Graph) (map
 			continue
 		}
 		card.Type = mapMondoType(string(card.Type))
+		recordMondoIA(proj, attribution.NoteTargetID(card.ID), card.Body)
 		card.Body = cleanMondoLinks(card.Body)
 		if card.Type == core.NoteTypeRule && strings.EqualFold(card.Title, "Voice Profile") {
 			card.InjectInContext = true
@@ -222,6 +225,7 @@ func importMondoChapters(
 			sceneIDMap[sid] = newSID
 
 			rawMD, _ := os.ReadFile(filepath.Join(manuscritDir, sid+".md"))
+			recordMondoIA(proj, newSID, string(rawMD))
 			cleanMD := convertMondoProseToMarkdown(string(rawMD), g)
 			htmlStr, _ := storage.MarkdownToNEOHTML(cleanMD)
 			parsed, _ := storage.ParseNEOHTML(chID, chIdx+1, htmlStr)
@@ -370,6 +374,26 @@ func mapMondoPolarity(s string) core.Polarity {
 		return core.PolarityFlat
 	default:
 		return ""
+	}
+}
+
+func recordMondoIA(proj *storage.Project, targetID, raw string) {
+	matches := iaTaggedSpanRe.FindAllStringSubmatch(raw, -1)
+	if len(matches) == 0 {
+		return
+	}
+	var aiParts []string
+	for _, m := range matches {
+		cleaned := cleanMondoLinks(m[2])
+		if strings.TrimSpace(cleaned) != "" {
+			aiParts = append(aiParts, cleaned)
+		}
+	}
+	if len(aiParts) > 0 {
+		_, _ = attribution.RecordDiff(
+			proj, targetID, "", strings.Join(aiParts, "\n"),
+			proj.Manifest.Author, "mondowrite-import", attribution.ModeAI,
+		)
 	}
 }
 

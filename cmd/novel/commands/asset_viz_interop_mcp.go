@@ -362,7 +362,10 @@ var auditCmd = &cobra.Command{
 	},
 }
 
-var mcpPolicy string
+var (
+	mcpPolicy string
+	mcpAuthor string
+)
 
 var mcpCmd = &cobra.Command{
 	Use:   "mcp",
@@ -372,6 +375,7 @@ var mcpCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		srv.SetAuthor(mcpAuthor)
 		fmt.Fprintf(os.Stderr, "novel-mcp serving %s (policy=%s)\n", flagProject, mcpPolicy)
 		return srv.RunStdio(cmd.Context())
 	},
@@ -414,6 +418,7 @@ func init() {
 	exportCmd.AddCommand(exportMarkdownCmd, exportBibleCmd)
 
 	mcpCmd.Flags().StringVar(&mcpPolicy, "policy", "", "Write policy override: ask|comment-only|autonomous")
+	mcpCmd.Flags().StringVar(&mcpAuthor, "author", "", "Author identity attributed to AI contributions from this agent")
 
 	rootCmd.AddCommand(assetCmd, vizCmd, importCmd, exportCmd, auditCmd, mcpCmd)
 }

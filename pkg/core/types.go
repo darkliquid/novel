@@ -150,6 +150,14 @@ type GoalsConfig struct {
 	Deadline string `json:"deadline,omitempty"`
 }
 
+// SyncConfig stores multi-author hub or Git sync preferences inside book.json.
+type SyncConfig struct {
+	Transport string `json:"transport,omitempty"` // hub | git
+	HubPath   string `json:"hubPath,omitempty"`
+	Remote    string `json:"remote,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+}
+
 // NovelMeta holds novel-mcp extensions embedded inside book.json under "novel".
 type NovelMeta struct {
 	ProseFormat   ProseFormat `json:"proseFormat,omitempty"`
@@ -160,6 +168,7 @@ type NovelMeta struct {
 	Pitch         PitchInfo   `json:"pitch,omitzero"`
 	Goals         GoalsConfig `json:"goals,omitzero"`
 	Embed         EmbedConfig `json:"embed,omitzero"`
+	Sync          SyncConfig  `json:"sync,omitzero"`
 }
 
 // SeriesBookEntry records one novel linked into a shared-world series.

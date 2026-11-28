@@ -69,6 +69,7 @@ func writeUnitsDelimited(units []UnitStats, comma rune) (string, error) {
 		"dialogue_ratio_pct", "ttr", "mattr_100", "contraction_rate_pct",
 		"em_dashes_per_1k", "flesch_reading_ease", "fk_grade", "gunning_fog",
 		"reading_time_min",
+		"human_words", "ai_words", "human_edited_ai_words", "ai_share_pct",
 	}
 	if err := w.Write(header); err != nil {
 		return "", err
@@ -97,6 +98,10 @@ func writeUnitsDelimited(units []UnitStats, comma rune) (string, error) {
 			formatFloat(u.Readability.FleschKincaidGrade),
 			formatFloat(u.Readability.GunningFog),
 			formatFloat(u.Readability.ReadingTimeMinutes),
+			strconv.Itoa(u.Attribution.HumanWords),
+			strconv.Itoa(u.Attribution.AIWords),
+			strconv.Itoa(u.Attribution.HumanEditedAIWords),
+			formatFloat(u.Attribution.AISharePct),
 		}
 		if err := w.Write(row); err != nil {
 			return "", err

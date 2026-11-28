@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/darkliquid/novel-mcp/pkg/attribution"
 	"github.com/darkliquid/novel-mcp/pkg/core"
 	"github.com/darkliquid/novel-mcp/pkg/outline"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
@@ -31,16 +32,17 @@ const (
 // UnitStats captures readability and stylometric metrics for one structural unit
 // (the entire novel, an act/beat group, a chapter, or an individual scene).
 type UnitStats struct {
-	Granularity  Granularity        `json:"granularity"`
-	Index        int                `json:"index"`
-	ID           string             `json:"id"`
-	Title        string             `json:"title"`
-	ParentID     string             `json:"parentId,omitempty"`
-	WordCount    int                `json:"wordCount"`
-	WordSharePct float64            `json:"wordSharePct"`
-	VoiceDriftZ  float64            `json:"voiceDriftZ,omitempty"`
-	Readability  ReadabilityReport  `json:"readability"`
-	Stylometrics StylometricsReport `json:"stylometrics"`
+	Granularity  Granularity             `json:"granularity"`
+	Index        int                     `json:"index"`
+	ID           string                  `json:"id"`
+	Title        string                  `json:"title"`
+	ParentID     string                  `json:"parentId,omitempty"`
+	WordCount    int                     `json:"wordCount"`
+	WordSharePct float64                 `json:"wordSharePct"`
+	VoiceDriftZ  float64                 `json:"voiceDriftZ,omitempty"`
+	Readability  ReadabilityReport       `json:"readability"`
+	Stylometrics StylometricsReport      `json:"stylometrics"`
+	Attribution  attribution.UnitSummary `json:"attribution,omitzero"`
 }
 
 // GranularStatsReport holds hierarchical breakdowns across all structural levels.
@@ -121,6 +123,19 @@ func computeGranularFromChapters(
 	chUnits, scUnits := buildChapterAndSceneUnits(chapters, totalWords)
 	actUnits := buildActUnits(proj, framework, chapters, totalWords)
 	applyVoiceDriftZ(scUnits, chUnits)
+
+	attrIdx, _ := attribution.LoadIndex(proj)
+	defaultAuthor := attribution.ResolveAuthor(proj, "")
+	if attrIdx != nil {
+		novelUnit.Attribution, _ = attrIdx.AnalyzePlain(
+			proj.Manifest.ID,
+			proj.Manifest.Title,
+			strings.Join(allParts, "\n\n"),
+			defaultAuthor,
+		)
+		attachAttributionToUnits(attrIdx, defaultAuthor, chUnits, chapters)
+		attachSceneAttribution(attrIdx, defaultAuthor, scUnits, chapters)
+	}
 
 	return GranularStatsReport{
 		ProjectTitle: proj.Manifest.Title,
@@ -346,4 +361,42 @@ func absZ(v, mean, std float64) float64 {
 		return 0
 	}
 	return math.Abs(v-mean) / std
+}
+
+func attachAttributionToUnits(
+	idx *attribution.Index,
+	defaultAuthor string,
+	chUnits []UnitStats,
+	chapters []core.Chapter,
+) {
+	for i, ch := range chapters {
+		if i >= len(chUnits) {
+			break
+		}
+		var parts []string
+		for _, sc := range ch.Scenes {
+			if strings.TrimSpace(sc.PlainText) != "" {
+				parts = append(parts, sc.PlainText)
+			}
+		}
+		chUnits[i].Attribution, _ = idx.AnalyzePlain(ch.ID, ch.Title, strings.Join(parts, "\n\n"), defaultAuthor)
+	}
+}
+
+func attachSceneAttribution(
+	idx *attribution.Index,
+	defaultAuthor string,
+	scUnits []UnitStats,
+	chapters []core.Chapter,
+) {
+	scIdx := 0
+	for _, ch := range chapters {
+		for _, sc := range ch.Scenes {
+			if scIdx >= len(scUnits) {
+				return
+			}
+			scUnits[scIdx].Attribution, _ = idx.AnalyzePlain(sc.ID, sc.Title, sc.PlainText, defaultAuthor)
+			scIdx++
+		}
+	}
 }

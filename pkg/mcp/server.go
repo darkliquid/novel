@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/darkliquid/novel-mcp/pkg/assets"
+	"github.com/darkliquid/novel-mcp/pkg/attribution"
 	"github.com/darkliquid/novel-mcp/pkg/bible"
 	"github.com/darkliquid/novel-mcp/pkg/comments"
 	"github.com/darkliquid/novel-mcp/pkg/core"
@@ -25,6 +26,7 @@ import (
 	"github.com/darkliquid/novel-mcp/pkg/snapshot"
 	"github.com/darkliquid/novel-mcp/pkg/stats"
 	"github.com/darkliquid/novel-mcp/pkg/storage"
+	novelsync "github.com/darkliquid/novel-mcp/pkg/sync"
 	"github.com/darkliquid/novel-mcp/pkg/viz"
 )
 
@@ -35,11 +37,12 @@ const (
 )
 
 // Server wraps novel-mcp domain operations into an MCP server with Write Policy
-// enforcement, locking, and snapshots.
+// enforcement, locking, attribution, and snapshots.
 type Server struct {
 	projectRoot string
 	policy      core.WritePolicy
 	actor       string
+	author      string
 	mcpServer   *mcp.Server
 }
 
@@ -57,6 +60,7 @@ func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*S
 		projectRoot: proj.Root,
 		policy:      pol,
 		actor:       "mcp-agent",
+		author:      attribution.ResolveAuthor(proj, ""),
 		mcpServer: mcp.NewServer(&mcp.Implementation{
 			Name:    "novel-mcp",
 			Version: version,
@@ -67,6 +71,13 @@ func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*S
 	s.registerProseTools()
 	s.registerBibleAndOutlineTools()
 	return s, nil
+}
+
+// SetAuthor overrides the attributed author name recorded on AI mutations.
+func (s *Server) SetAuthor(author string) {
+	if trimmed := strings.TrimSpace(author); trimmed != "" {
+		s.author = trimmed
+	}
 }
 
 // MCPServer returns the underlying SDK server (useful for in-memory testing).
@@ -202,6 +213,20 @@ type (
 	auditOut struct {
 		Issues  []linker.HygieneIssue `json:"issues"`
 		Orphans []string              `json:"orphanNotes,omitempty"`
+	}
+	attributionIn struct {
+		Target string `json:"target,omitempty" jsonschema:"Optional scene ref or Bible note ID/title for sentence inspection"`
+	}
+	attributionOut struct {
+		Report    *attribution.ProjectReport   `json:"report,omitempty"`
+		Summary   *attribution.UnitSummary     `json:"summary,omitempty"`
+		Sentences []attribution.SentenceResult `json:"sentences,omitempty"`
+	}
+	syncProjectIn struct {
+		Author  string `json:"author,omitempty"  jsonschema:"Author identity for stamping external human edits"`
+		HubPath string `json:"hubPath,omitempty" jsonschema:"Shared folder hub path"`
+		UseGit  bool   `json:"useGit,omitempty"  jsonschema:"Sync using Git remote instead of folder hub"`
+		NoPush  bool   `json:"noPush,omitempty"  jsonschema:"Commit/merge locally without pushing (Git mode)"`
 	}
 	listCommentsIn struct {
 		Scope    string `json:"scope,omitempty"`
@@ -445,6 +470,10 @@ func (s *Server) registerReadTools() {
 		Name:        "series_stats",
 		Description: "Compute per-book readability/stylometrics, book-to-book deltas, and cross-book character presence (with CSV/TSV/NDJSON export).",
 	}, s.handleSeriesStats)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "get_attribution",
+		Description: "Inspect 2-dimensional (Author x human/ai) word attribution overall or sentence-by-sentence for a scene/note.",
+	}, s.handleGetAttribution)
 }
 
 func (s *Server) registerAnnotationTools() {
@@ -502,6 +531,10 @@ func (s *Server) registerBibleAndOutlineTools() {
 		Name:        "create_snapshot",
 		Description: "Create a NEO-compatible project snapshot.",
 	}, s.handleCreateSnapshot)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "sync_project",
+		Description: "Create a pre-sync snapshot, stamp external human edits, and 3-way merge with a shared hub or Git remote.",
+	}, s.handleSyncProject)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "acquire_lock",
 		Description: "Acquire a cooperative resource lease before concurrent multi-agent edits.",
@@ -970,6 +1003,65 @@ func (s *Server) handleAuditProject(
 	return nil, auditOut{Issues: issues, Orphans: orphans}, nil
 }
 
+func (s *Server) handleGetAttribution(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in attributionIn,
+) (*mcp.CallToolResult, attributionOut, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, attributionOut{}, err
+	}
+	if strings.TrimSpace(in.Target) == "" {
+		rep, rErr := attribution.AnalyzeProject(proj)
+		if rErr != nil {
+			return nil, attributionOut{}, rErr
+		}
+		return nil, attributionOut{Report: &rep}, nil
+	}
+	idx, err := attribution.LoadIndex(proj)
+	if err != nil {
+		return nil, attributionOut{}, err
+	}
+	defAuthor := attribution.ResolveAuthor(proj, "")
+	if _, sc, sErr := proj.ResolveScene(in.Target); sErr == nil {
+		sum, res := idx.AnalyzePlain(sc.ID, sc.Title, sc.PlainText, defAuthor)
+		return nil, attributionOut{Summary: &sum, Sentences: res}, nil
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		return nil, attributionOut{}, err
+	}
+	n, ok := bible.ResolveNote(g, in.Target)
+	if !ok {
+		return nil, attributionOut{}, fmt.Errorf("target %q not found", in.Target)
+	}
+	sum, res := idx.AnalyzePlain(attribution.NoteTargetID(n.ID), n.Title, attribution.NotePlainText(n), defAuthor)
+	return nil, attributionOut{Summary: &sum, Sentences: res}, nil
+}
+
+func (s *Server) handleSyncProject(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	in syncProjectIn,
+) (*mcp.CallToolResult, novelsync.Result, error) {
+	if err := s.authorize(TierMutate); err != nil {
+		return nil, novelsync.Result{}, err
+	}
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, novelsync.Result{}, err
+	}
+	author := firstNonEmpty(in.Author, s.author)
+	res, err := novelsync.Sync(ctx, proj, novelsync.Options{
+		Author:  author,
+		HubPath: in.HubPath,
+		UseGit:  in.UseGit,
+		NoPush:  in.NoPush,
+	})
+	return nil, res, err
+}
+
 func (s *Server) handleListComments(
 	_ context.Context,
 	_ *mcp.CallToolRequest,
@@ -1129,6 +1221,17 @@ func (s *Server) handleApplyCommentSuggestion(
 			return aErr
 		}
 		updated = c
+		if updated.SuggestedReplace != "" {
+			_, _ = attribution.RecordDiff(
+				proj,
+				updated.TargetID,
+				"",
+				updated.SuggestedReplace,
+				s.author,
+				s.actor,
+				attribution.ModeAI,
+			)
+		}
 		return AppendJournal(proj, core.JournalEntry{
 			Actor:   s.actor,
 			Policy:  string(s.policy),
@@ -1215,6 +1318,7 @@ func (s *Server) applySceneWrite(proj *storage.Project, in writeSceneIn) (writeS
 		return writeSceneOut{}, err
 	}
 	idx := sc.SceneInChap - 1
+	beforePlain := ch.Scenes[idx].PlainText
 	if strings.EqualFold(in.Mode, "append") {
 		ch.Scenes[idx].Paragraphs = append(ch.Scenes[idx].Paragraphs, newParas...)
 	} else {
@@ -1236,6 +1340,12 @@ func (s *Server) applySceneWrite(proj *storage.Project, in writeSceneIn) (writeS
 	newHash, err := proj.SaveChapter(ch.ID, mergedScenes)
 	if err != nil {
 		return writeSceneOut{}, err
+	}
+	if idx < len(mergedScenes) {
+		_, _ = attribution.RecordDiff(
+			proj, sc.ID, beforePlain, mergedScenes[idx].PlainText,
+			s.author, s.actor, attribution.ModeAI,
+		)
 	}
 	totalWords, _ := proj.RecalcWordCount()
 	reanchorSavedComments(proj, ch.ID, ch.Number)
@@ -1311,7 +1421,8 @@ func (s *Server) applyPassageReplace(proj *storage.Project, in replacePassageIn)
 		return writeSceneOut{}, fmt.Errorf("quote not found in scene %s", sc.ID)
 	}
 	_ = snapshot.RecordDarling(proj, ch.ID, ch.Title, "<p>"+in.Quote+"</p>", in.Quote)
-	updatedPlain := strings.Replace(ch.Scenes[idx].PlainText, in.Quote, in.Replacement, 1)
+	beforePlain := ch.Scenes[idx].PlainText
+	updatedPlain := strings.Replace(beforePlain, in.Quote, in.Replacement, 1)
 	newParas, err := markdownToParagraphs(proj, ch.ID, ch.Number, updatedPlain)
 	if err != nil {
 		return writeSceneOut{}, err
@@ -1320,6 +1431,12 @@ func (s *Server) applyPassageReplace(proj *storage.Project, in replacePassageIn)
 	newHash, err := proj.SaveChapter(ch.ID, ch.Scenes)
 	if err != nil {
 		return writeSceneOut{}, err
+	}
+	if reloaded, rErr := proj.LoadChapter(ch.ID, ch.Number); rErr == nil && idx < len(reloaded.Scenes) {
+		_, _ = attribution.RecordDiff(
+			proj, sc.ID, beforePlain, reloaded.Scenes[idx].PlainText,
+			s.author, s.actor, attribution.ModeAI,
+		)
 	}
 	totalWords, _ := proj.RecalcWordCount()
 	if jErr := AppendJournal(proj, core.JournalEntry{
@@ -1462,6 +1579,14 @@ func (s *Server) handleUpsertNote(
 		if err != nil {
 			return err
 		}
+		var prevBody string
+		if in.ID != "" {
+			if existing, ok := g.Notes[in.ID]; ok {
+				prevBody = existing.Body
+			}
+		} else if existing, ok := bible.ResolveNote(g, in.Title); ok {
+			prevBody = existing.Body
+		}
 		n, uErr := bible.UpsertNote(proj, g, core.Note{
 			ID:                in.ID,
 			Type:              core.NoteType(in.Type),
@@ -1476,6 +1601,10 @@ func (s *Server) handleUpsertNote(
 			return uErr
 		}
 		saved = n
+		_, _ = attribution.RecordDiff(
+			proj, attribution.NoteTargetID(saved.ID), prevBody, saved.Body,
+			s.author, s.actor, attribution.ModeAI,
+		)
 		return AppendJournal(proj, core.JournalEntry{
 			Actor:   s.actor,
 			Policy:  string(s.policy),
@@ -1506,6 +1635,16 @@ func (s *Server) handleDeriveBible(
 			return dErr
 		}
 		res = dRes
+		if g, gErr := bible.LoadGraph(proj); gErr == nil {
+			for _, ent := range res.Entities {
+				if n, ok := g.Notes[ent.ID]; ok {
+					_, _ = attribution.RecordDiff(
+						proj, attribution.NoteTargetID(n.ID), "", n.Body,
+						s.author, s.actor, attribution.ModeAI,
+					)
+				}
+			}
+		}
 		return AppendJournal(proj, core.JournalEntry{
 			Actor:   s.actor,
 			Policy:  string(s.policy),

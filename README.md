@@ -30,7 +30,8 @@ Built to work cleanly alongside local-first writing apps—and heavily inspired 
   - [10. Graph Visualizations (`DOT`, `Mermaid`, `setups`, `matrix`)](#10-graph-visualizations)
   - [11. Importing (`epub`, `markdown`, `mondowrite`, `note derive`) & Exporting](#11-importing--exporting)
   - [12. Multi-Agent Concurrency, Locks, Snapshots & Darlings](#12-multi-agent-concurrency-locks-snapshots--darlings)
-- [MCP Tool Reference (33 Tools)](#mcp-tool-reference-33-tools)
+  - [13. 2D Attribution (`Author × Human/AI`) & Multi-Author Sync](#13-2d-attribution-author--humanai--multi-author-sync)
+- [MCP Tool Reference (35 Tools)](#mcp-tool-reference-35-tools)
 - [Development](#development)
 
 ---
@@ -448,9 +449,26 @@ novel export bible ./bible-compendium.md
 - **3-way paragraph merge:** Concurrent writes passing `expectedHash` auto-merge disjoint paragraph edits instead of clobbering work, rejecting only true overlapping conflicts.
 - **Snapshots & automatic darlings:** Every scene rewrite saves a pre-edit chapter snapshot in `.novel/versions/` and archives replaced prose into `darlings.json`; full project milestones are created with `novel snapshot create` and restored with `novel snapshot restore <name>`.
 
+### 13. 2D Attribution (`Author × Human/AI`) & Multi-Author Sync
+
+Track contributions across **Author Identity $\times$ Mode (`human`, `ai`, `human_edited_ai`)** without putting fragile tags inside your manuscript or Story Bible files:
+
+- **Sharded Ledger (`attribution/<author>.<device-id>.jsonl`):** Agent writes via `novel-mcp` (and `novel scene write --ai`) automatically stamp new/changed sentence & 4-word shingle fingerprints; partial human rewrites in external editors are detected as `human_edited_ai`.
+- **Safe Multi-Author Sync (`novel sync`):** Co-authors work in separate local copies (`novel sync clone <hub-dir> <local-dir>`) and sync cleanly over either a **Shared Folder Hub** (Dropbox/iCloud/NAS) or a **Git Remote** (`--git`), with a **mandatory `pre-sync` snapshot** before every merge.
+
+```bash
+novel attribution                              # Author × human/ai word summary
+novel attribution inspect 1                    # Sentence-by-sentence labels
+novel attribution accept all --author Alice    # Mark reviewed AI prose as human-accepted
+novel sync --hub ~/Dropbox/SharedHub --author Alice
+novel sync --git --author Bob
+```
+
+See **[docs/MULTI_AUTHOR.md](docs/MULTI_AUTHOR.md)** for risks, folder layout, and full Folder-Hub vs. Git sync workflows.
+
 ---
 
-## MCP Tool Reference (33 Tools)
+## MCP Tool Reference (35 Tools)
 
 | Tier | Tool Name | Description |
 | :--- | :--- | :--- |
@@ -473,6 +491,7 @@ novel export bible ./bible-compendium.md
 | **Read** | `series_overview` | Overview of all books, shared author, and shared World Bible counts in a series |
 | **Read** | `series_search` | Cross-book + shared World Bible hybrid RAG search |
 | **Read** | `series_stats` | Cross-book stats breakdown, book-to-book deltas, and multi-book character presence |
+| **Read** | `get_attribution` | Inspect 2D (`Author × human/ai`) attribution overall or per scene/note |
 | **Annotate** | `add_comment` | Add non-destructive todo, question, continuity note, or suggested replacement |
 | **Annotate** | `resolve_comment` | Update editorial comment status (`resolved`, `open`, `wontfix`, `in_progress`) |
 | **Mutate** | `apply_comment_suggestion` | Version-snapshot chapter, apply `suggestedReplacement`, and resolve comment |
@@ -485,6 +504,7 @@ novel export bible ./bible-compendium.md
 | **Mutate** | `link_entities` | Create or update a typed edge between Bible cards or scenes |
 | **Mutate** | `assign_outline_beat` | Place a scene into a beat of any narrative outline framework |
 | **Mutate** | `create_snapshot` | Create a NEO-compatible project snapshot |
+| **Mutate** | `sync_project` | Snapshot, stamp external human edits, and 3-way merge with hub or Git remote |
 | **Lease** | `acquire_lock` | Acquire a cooperative time-bounded resource lease |
 | **Lease** | `release_lock` | Release a cooperative resource lease |
 
@@ -503,4 +523,4 @@ mise run build    # Build static pure-Go binary (./novel)
 mise run ci       # Full local CI pipeline
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the internal architecture and on-disk storage specification.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the internal architecture and on-disk storage specification, and [docs/MULTI_AUTHOR.md](docs/MULTI_AUTHOR.md) for multi-author attribution and sync workflows.

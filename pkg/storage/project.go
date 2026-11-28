@@ -98,10 +98,12 @@ func InitProject(dir, title, author string, format core.ProseFormat) (*Project, 
 		"comments",
 		"assets",
 		"snapshots",
+		"attribution",
 		"Backups",
 		".novel",
 		".novel/locks",
 		".novel/versions",
+		".novel/sync-base",
 	}
 	for _, sub := range subdirs {
 		if err := os.MkdirAll(filepath.Join(dir, sub), dirPerm); err != nil {

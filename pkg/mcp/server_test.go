@@ -60,6 +60,7 @@ func TestMCPWritePoliciesAndMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srvAuto.SetAuthor("Alice")
 	cs2 := connectInMemory(ctx, t, srvAuto.MCPServer())
 	defer cs2.Close()
 
@@ -148,6 +149,17 @@ func TestMCPWritePoliciesAndMutations(t *testing.T) {
 	})
 	if err != nil || resCmp.IsError {
 		t.Fatalf("compare_stats failed: err=%v res=%+v", err, resCmp)
+	}
+
+	resAttr, err := cs2.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "get_attribution",
+	})
+	if err != nil || resAttr.IsError {
+		t.Fatalf("get_attribution failed: err=%v res=%+v", err, resAttr)
+	}
+	attrTxt := resAttr.Content[0].(*sdkmcp.TextContent).Text
+	if !strings.Contains(attrTxt, "Alice:ai") {
+		t.Fatalf("expected Alice:ai attribution after MCP writes: %s", attrTxt)
 	}
 }
 
