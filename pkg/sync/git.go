@@ -18,10 +18,8 @@ import (
 const maxArchiveEntryBytes = 32 * 1024 * 1024
 
 func syncWithGit(ctx context.Context, proj *storage.Project, opts Options, res *Result) error {
-	remote := firstNonEmptyStr(opts.Remote, syncCfgRemote(proj), "origin")
-	branch := firstNonEmptyStr(opts.Branch, syncCfgBranch(proj), currentGitBranch(ctx, proj.Root))
-
-	// Stage and commit any local working changes + newly stamped attribution shard.
+	// Stage and commit any local working changes + newly stamped attribution shard first
+	// so HEAD and the active branch always exist even in an initially empty repository.
 	if err := gitCommitWorkingTree(
 		ctx,
 		proj.Root,
@@ -30,14 +28,18 @@ func syncWithGit(ctx context.Context, proj *storage.Project, opts Options, res *
 		return err
 	}
 
+	remote := firstNonEmptyStr(opts.Remote, syncCfgRemote(proj), "origin")
+	branch := firstNonEmptyStr(opts.Branch, syncCfgBranch(proj), currentGitBranch(ctx, proj.Root))
+
 	if !hasGitRemote(ctx, proj.Root, remote) {
 		return nil
 	}
 
+	pushRefspec := "HEAD:" + branch
 	if err := runGit(ctx, proj.Root, "fetch", remote, branch); err != nil {
 		// Remote branch may not exist yet; attempt initial push if requested.
 		if !opts.NoPush {
-			return runGit(ctx, proj.Root, "push", "-u", remote, branch)
+			return runGit(ctx, proj.Root, "push", "-u", remote, pushRefspec)
 		}
 		return nil
 	}
@@ -50,7 +52,7 @@ func syncWithGit(ctx context.Context, proj *storage.Project, opts Options, res *
 	remoteSHA, err := runGitOutput(ctx, proj.Root, "rev-parse", remoteRef)
 	if err != nil {
 		if !opts.NoPush {
-			return runGit(ctx, proj.Root, "push", "-u", remote, branch)
+			return runGit(ctx, proj.Root, "push", "-u", remote, pushRefspec)
 		}
 		return nil
 	}
@@ -67,7 +69,7 @@ func syncWithGit(ctx context.Context, proj *storage.Project, opts Options, res *
 	if baseSHA == remoteSHA {
 		// Local is strictly ahead; push our commits.
 		if !opts.NoPush {
-			return runGit(ctx, proj.Root, "push", remote, branch)
+			return runGit(ctx, proj.Root, "push", remote, pushRefspec)
 		}
 		return nil
 	}
@@ -80,7 +82,7 @@ func syncWithGit(ctx context.Context, proj *storage.Project, opts Options, res *
 		return err
 	}
 	if !opts.NoPush {
-		return runGit(ctx, proj.Root, "push", remote, branch)
+		return runGit(ctx, proj.Root, "push", remote, pushRefspec)
 	}
 	return nil
 }
@@ -196,6 +198,9 @@ func hasGitRemote(ctx context.Context, repoRoot, remote string) bool {
 }
 
 func currentGitBranch(ctx context.Context, repoRoot string) string {
+	if b, err := runGitOutput(ctx, repoRoot, "symbolic-ref", "--short", "HEAD"); err == nil && b != "" {
+		return b
+	}
 	b, err := runGitOutput(ctx, repoRoot, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil || b == "" || b == "HEAD" {
 		return "main"
