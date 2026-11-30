@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>novel — Plain-Folder Literary Studio, Craft Engine &amp; MCP Server</title>
-  <meta name="description" content="A pure-Go, zero-CGO plain-folder novel repository, focused single-view terminal studio, deterministic craft analyzer, and optional 35-tool Model Context Protocol server.">
+  <meta name="description" content="A pure-Go, zero-CGO plain-folder novel repository, focused single-view terminal studio, NEO-styled EPUB/omnibus publisher, KOReader annotation sync, deterministic craft analyzer, and optional 40-tool Model Context Protocol server.">
   <style>
     :root {
       color-scheme: light dark;
@@ -565,13 +565,13 @@
       padding: 0.65rem 1rem;
       font-family: var(--font-mono);
       font-size: 0.82rem;
+      font-weight: 600;
       color: var(--fg-muted);
       cursor: pointer;
     }
     .tabs-bar [role="tab"]:hover { color: var(--fg-main); background: var(--bg-card); }
     .tabs-bar [role="tab"][aria-selected="true"] {
       color: var(--fg-main);
-      font-weight: 700;
       background: var(--bg-card);
     }
     .tabs-bar [role="tab"][aria-selected="true"]::after {
@@ -834,14 +834,14 @@
         <div>
           <h1 class="wordmark"><span class="glyph" aria-hidden="true">✦</span>novel</h1>
           <p class="masthead-deck">
-            A local-first novel repository, focused single-view terminal studio, deterministic craft &amp; readability analyzer, and optional 35-tool MCP server — built around clean HTML/Markdown folders you will still own in thirty years.
+            A local-first novel repository, focused single-view terminal studio, NEO-styled EPUB &amp; omnibus publisher, deterministic craft &amp; readability analyzer, and optional 40-tool MCP server — built around clean HTML/Markdown folders you will still own in thirty years.
           </p>
         </div>
         <aside class="colophon-box" aria-label="Technical colophon">
           <div><strong>STACK:</strong> Pure Go · <code>CGO_ENABLED=0</code></div>
           <div><strong>TUI:</strong> Charm v2 (<code>bubbletea</code>, <code>lipgloss</code>)</div>
           <div><strong>SEARCH:</strong> SQLite FTS5 WASM + 384-dim vectors + graph RRF</div>
-          <div><strong>COMPAT:</strong> NEO Editor · MondoWrite · EPUB · DOT</div>
+          <div><strong>COMPAT:</strong> NEO Editor · MondoWrite · EPUB / KOReader · DOT</div>
         </aside>
       </div>
 
@@ -850,8 +850,8 @@
         <a href="#workflows">§ II. Three Modes (No AI / MCP Only / Multiplexer)</a>
         <a href="#features">§ III. Studio Plates &amp; Graphviz</a>
         <a href="#multi-author">§ IV. Multi-Author Sync</a>
-        <a href="#compatibility">§ V. Compatibility</a>
-        <a href="#docs">§ VI. Reference, Config &amp; 35 MCP Tools</a>
+        <a href="#compatibility">§ V. EPUB, KOReader &amp; Compatibility</a>
+        <a href="#docs">§ VI. Reference, Config &amp; 40 MCP Tools</a>
       </nav>
 
       <div class="studio-progress-strip" aria-label="4-level Studio progress strip">
@@ -926,7 +926,7 @@
             </article>
             <article class="pillar-card">
               <h3>04 · AI STRICTLY OPTIONAL</h3>
-              <p>Run completely offline as a pure human editor &amp; analyzer, headless as a 35-tool MCP server, or side-by-side in a terminal multiplexer.</p>
+              <p>Run completely offline as a pure human editor, EPUB publisher &amp; analyzer, headless as a 40-tool MCP server, or side-by-side in a terminal multiplexer.</p>
             </article>
           </div>
         </div>
@@ -934,7 +934,7 @@
         <aside class="margin-rail" aria-label="Editorial margin annotations">
           <div class="marginalia-item">
             <span class="badge-tag tag-slow">LAYER [t] · SLOW</span>
-            <div>Review tags (<code>SLOW</code>, <code>CONFUSING</code>, <code>CLUNKY</code>) anchor via <code>comments/comments.jsonl</code> and re-anchor across edits via SimHash.</div>
+            <div>Review tags (<code>SLOW</code>, <code>CONFUSING</code>, <code>CLUNKY</code>) and KOReader imports anchor via <code>comments/comments.jsonl</code> and re-anchor across edits via SimHash.</div>
           </div>
           <div class="marginalia-item">
             <span class="badge-tag tag-human">[H:Clara] HUMAN</span>
@@ -958,21 +958,21 @@
       <h2 class="folio-heading">Editor only, MCP server only, or full Unix multiplexer workstation</h2>
 
       <div class="tabs-bar" role="tablist" aria-label="Deployment workflows">
-        <button type="button" role="tab" id="tab-editor" aria-selected="true">1. Editor &amp; TUI Only (Zero AI)</button>
-        <button type="button" role="tab" id="tab-mcp" aria-selected="false">2. MCP Server Only (Headless)</button>
-        <button type="button" role="tab" id="tab-mux" aria-selected="false">3. Multiplexer Studio (herdr / tmux / zellij)</button>
+        <button type="button" role="tab" id="tab-editor" aria-selected="true" tabindex="0">1. Editor &amp; TUI Only (Zero AI)</button>
+        <button type="button" role="tab" id="tab-mcp" aria-selected="false" tabindex="-1">2. MCP Server Only (Headless)</button>
+        <button type="button" role="tab" id="tab-mux" aria-selected="false" tabindex="-1">3. Multiplexer Studio (herdr / tmux / zellij)</button>
       </div>
 
-      <div id="panel-editor" role="tabpanel" aria-labelledby="tab-editor">
+      <div id="panel-editor" role="tabpanel" aria-labelledby="tab-editor" tabindex="0">
         <div class="split-panel">
           <div>
             <h3 class="subhead">Pure distraction-free terminal craft — no LLM keys, no network</h3>
             <p>
-              Use <strong>novel</strong> strictly as an offline literary studio and deterministic craft workbench. You get centered typewriter scrolling, Zen mode (<kbd>z</kbd>), Quick Review triage (<kbd>v</kbd>), contextual inline editing (<kbd>E</kbd>) flanked by neighboring paragraphs and live Scene Sheet reference, 3-column Act Corkboard, snapshot trajectory comparisons, and instant regex/hybrid search.
+              Use <strong>novel</strong> strictly as an offline literary studio, e-reader publisher, and deterministic craft workbench. You get centered typewriter scrolling, Zen mode (<kbd>z</kbd>), Quick Review triage (<kbd>v</kbd> with <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd> tags plus <kbd>c</kbd> comments &amp; <kbd>R</kbd> resolve), contextual inline editing (<kbd>E</kbd>) flanked by neighboring paragraphs and live Scene Sheet reference, 3-column Act Corkboard, snapshot trajectory comparisons, and instant regex/hybrid search.
             </p>
             <ul>
-              <li>Toggle only the margin layers you want: entities (<kbd>e</kbd>), comments (<kbd>c</kbd>), tags (<kbd>t</kbd>), prose lint (<kbd>l</kbd>).</li>
-              <li>Run offline readability metrics (Flesch-Kincaid, Gunning Fog, SMOG, Coleman-Liau, ARI, MATTR-100, burstiness) and export CSV/TSV/NDJSON.</li>
+              <li>Toggle only the margin layers you want: entities (<kbd>e</kbd>), attribution (<kbd>a</kbd>), comments (<kbd>c</kbd>), tags (<kbd>t</kbd>), prose lint (<kbd>l</kbd>).</li>
+              <li>Export NEO-styled EPUBs &amp; series omnibuses (drop caps, embedded fonts, composite covers) and sync back KOReader highlights/notes via <code>novel comment import</code>.</li>
               <li>Every local Studio save snapshots first, acquires a cooperative lock, and records strictly <code>human</code> attribution.</li>
             </ul>
           </div>
@@ -982,6 +982,10 @@ $ novel import epub ./draft.epub ./ash-clock --derive-bible
 
 # Launch interactive Studio TUI directly (zero MCP / zero AI required)
 $ novel studio -p ./ash-clock
+
+# Export a styled EPUB for your e-reader, then sync KOReader review notes back
+$ novel export epub ./ash-clock.epub -p ./ash-clock --font garamond --drop-caps
+$ novel comment import ./ash-clock.epub -p ./ash-clock
 
 # Deterministic offline craft checks &amp; snapshot tracking
 $ novel stats -p ./ash-clock --granularity scene --format csv --out scenes.csv
@@ -998,11 +1002,11 @@ $ novel snapshot create -p ./ash-clock -m "Act I polish"</code></pre>
               Prefer Neovim, VS Code, or NEO Editor for writing while giving Antigravity, Claude Code, Codex CLI, Cursor, or Claude Desktop structured continuity superpowers? Run <code>novel mcp</code> standalone without opening Studio.
             </p>
             <p>
-              When launched from your workspace root (<code>pwd</code>), <code>novel mcp</code> discovers <code>book.json</code> and <code>.novel.json</code> upward automatically. Connect agents with <strong>35 MCP tools</strong> and export all <strong>7 bundled SOP skills</strong> (<code>novel-writer</code>, <code>novel-architect</code>, <code>novel-drafter</code>, <code>novel-dev-editor</code>, <code>novel-line-editor</code>, <code>novel-voice-study</code>, <code>novel-atelier</code>), governed by 3 write policies:
+              When launched from your workspace root (<code>pwd</code>), <code>novel mcp</code> discovers <code>book.json</code> and <code>.novel.json</code> upward automatically. Connect agents with <strong>40 MCP tools</strong> and export all <strong>7 bundled SOP skills</strong> (<code>novel-writer</code>, <code>novel-architect</code>, <code>novel-drafter</code>, <code>novel-dev-editor</code>, <code>novel-line-editor</code>, <code>novel-voice-study</code>, <code>novel-atelier</code>), governed by 3 write policies:
             </p>
             <ul>
-              <li><code>ask</code> <em>(default)</em> — read &amp; analysis tools only; comments and mutations blocked.</li>
-              <li><code>comment-only</code> — reads plus margin comments/todos; prose files stay read-only.</li>
+              <li><code>ask</code> <em>(default)</em> — read &amp; analysis tools only; comments, review tags, and mutations blocked.</li>
+              <li><code>comment-only</code> — reads plus margin comments/todos and quick-review tags (<code>set_review_tag</code>); prose files stay read-only.</li>
               <li><code>autonomous</code> — full drafting/editing with cooperative locks, pre-edit versions, darling archives, and <code>ai</code> ledger stamps.</li>
             </ul>
           </div>
@@ -1085,7 +1089,7 @@ $ novel studio stats</code></pre>
           <img src="./assets/04-quick-review-zen.png" width="1428" height="708" alt="Zen plus Quick Review mode showing bare centered prose with yellow SLOW and coral CONFUSING right-margin review pills.">
           <div class="specimen-body">
             <h3>3. Zen + Quick Review Pass (<kbd>z</kbd> + <kbd>v</kbd>)</h3>
-            <p>Strip bars, cards, and gauges to read pure rhythm at manuscript speed while firing single-key tags (<kbd>s</kbd> <code>SLOW</code>, <kbd>u</kbd> <code>CONFUSING</code>, <kbd>y</kbd> <code>CLUNKY</code>) and jumping with <kbd>.</kbd>/<kbd>,</kbd>.</p>
+            <p>Strip bars, cards, and gauges to read pure rhythm at manuscript speed while firing single-key tags (<kbd>s</kbd> <code>SLOW</code>, <kbd>u</kbd> <code>CONFUSING</code>, <kbd>y</kbd> <code>CLUNKY</code>), adding comments (<kbd>c</kbd>) or resolving (<kbd>R</kbd>) with margin comments kept visible, and jumping with <kbd>.</kbd>/<kbd>,</kbd>.</p>
           </div>
         </article>
 
@@ -1219,10 +1223,37 @@ $ novel attribution inspect 1</code></pre>
       </figure>
     </section>
 
-    <!-- § V. Compatibility -->
+    <!-- § V. EPUB Publishing, KOReader Sync & Compatibility -->
     <section id="compatibility" class="folio-section">
-      <div class="section-kicker">§ V · ZERO LOCK-IN INTEROPERABILITY</div>
-      <h2 class="folio-heading">Drop-in compatibility with the tools writers already trust</h2>
+      <div class="section-kicker">§ V · PUBLISHING, E-READER ROUND-TRIP &amp; ZERO LOCK-IN</div>
+      <h2 class="folio-heading">NEO-styled EPUB &amp; omnibus publishing, KOReader sync, and open formats</h2>
+
+      <div class="sync-grid">
+        <article class="sync-box">
+          <h3>PUBLISHING · NEO-STYLED EPUB &amp; SERIES OMNIBUS</h3>
+          <p style="margin-top: 0; font-size: 0.92rem; color: var(--fg-muted);">
+            Export valid EPUB 3/2 editions with 6 font presets (<code>serif</code>, <code>georgia</code>, <code>palatino</code>, <code>garamond</code>, <code>literata</code>, <code>sans</code>), embedded <code>.ttf</code>/<code>.otf</code>/<code>.woff2</code> fonts (<code>--font-file</code>), chapter-opener drop caps, flush-left opening &amp; smart dialogue indentation, justification, and hyphenation. Bundle multi-book series into a hierarchical omnibus with per-book cover openers and a pure-Go <code>1200×1800</code> mosaic composite cover (or typographic fallback) when <code>--cover</code> is omitted.
+          </p>
+          <pre class="code-block"><code># Single novel with NEO typography &amp; embedded font
+$ novel export epub ./ash-clock.epub --font garamond \
+  --font-file ./fonts/EBGaramond.woff2 --drop-caps --cover ./cover.jpg
+
+# Multi-book series omnibus with auto-generated mosaic composite cover
+$ novel series export epub ./ash-clock-omnibus.epub --books 1,2,3</code></pre>
+        </article>
+
+        <article class="sync-box">
+          <h3>READER ROUND-TRIP · KOREADER ANNOTATION SYNC</h3>
+          <p style="margin-top: 0; font-size: 0.92rem; color: var(--fg-muted);">
+            Proofread your exported EPUB on an e-reader with KOReader, then pull highlights and margin notes straight into <code>comments/comments.jsonl</code> from <code>metadata.epub.lua</code>, a <code>.sdr/</code> sidecar, a sibling <code>.epub</code>, or KOReader JSON. Highlight colors (<code>orange</code> &rarr; <code>SLOW</code>, <code>blue</code> &rarr; <code>CONFUSING</code>, <code>red</code> &rarr; <code>CLUNKY</code>, <code>green</code> &rarr; <code>todo</code>, <code>purple</code> &rarr; <code>continuity</code>, <code>cyan</code> &rarr; <code>question</code>), strikethroughs (<code>line_edit</code>), and note prefixes (<code>fix:</code>, <code>q:</code>, <code>slow:</code>) map automatically with idempotent <code>externalId</code> tracking and SimHash re-anchoring.
+          </p>
+          <pre class="code-block"><code># Preview matched highlights &amp; notes without writing
+$ novel comment import ./ash-clock.epub --dry-run
+
+# Sync KOReader .sdr / metadata.epub.lua into comments &amp; review tags
+$ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code></pre>
+        </article>
+      </div>
 
       <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="compat-caption">
         <table>
@@ -1249,10 +1280,22 @@ $ novel attribution inspect 1</code></pre>
               <td data-label="Notes">Respects external <code>verrous/</code> directory locks during concurrent sessions.</td>
             </tr>
             <tr>
-              <th>EPUB &amp; Markdown Trees</th>
+              <th>EPUB 3/2 &amp; Series Omnibus</th>
               <td data-label="Direction">Bidirectional Import / Export</td>
-              <td data-label="Preserves">Chapter/scene splits, prose styling, clean Markdown exports</td>
-              <td data-label="Notes">Run <code>--derive-bible --min-mentions 2 --link-prose</code> to bootstrap entities &amp; edges automatically.</td>
+              <td data-label="Preserves">Chapters/scenes, 6 font presets, embedded <code>@font-face</code>, drop caps, covers &amp; hierarchical TOC</td>
+              <td data-label="Notes">Import with <code>--derive-bible</code>; export single books or <code>--omnibus</code> editions with pure-Go mosaic covers.</td>
+            </tr>
+            <tr>
+              <th>KOReader Annotations</th>
+              <td data-label="Direction">Idempotent Import / Sync</td>
+              <td data-label="Preserves">Highlights, margin notes, color/drawer/prefix tag &amp; kind mappings</td>
+              <td data-label="Notes">Reads <code>metadata.epub.lua</code>, <code>.sdr/</code>, sibling <code>.epub</code>, or JSON; re-anchors via SimHash.</td>
+            </tr>
+            <tr>
+              <th>Markdown Trees</th>
+              <td data-label="Direction">Bidirectional Import / Export</td>
+              <td data-label="Preserves">Clean Markdown chapters, scene breaks, Story Bible compendium</td>
+              <td data-label="Notes">Run <code>novel import markdown --derive-bible</code> or <code>novel export markdown</code> / <code>bible</code>.</td>
             </tr>
             <tr>
               <th>Graphviz, Mermaid &amp; Data</th>
@@ -1263,7 +1306,7 @@ $ novel attribution inspect 1</code></pre>
             <tr>
               <th>MCP Agents (Claude, Codex, Cursor, Antigravity)</th>
               <td data-label="Direction">Stdio MCP + <code>novel skills export</code></td>
-              <td data-label="Preserves">35 tools gated by <code>ask</code> / <code>comment-only</code> / <code>autonomous</code></td>
+              <td data-label="Preserves">40 tools gated by <code>ask</code> / <code>comment-only</code> / <code>autonomous</code></td>
               <td data-label="Notes"><code>pwd</code>-aware discovery plus sharded <code>ai</code> attribution ledgers.</td>
             </tr>
           </tbody>
@@ -1274,14 +1317,14 @@ $ novel attribution inspect 1</code></pre>
     <!-- § VI. Documentation & Configuration -->
     <section id="docs" class="folio-section">
       <div class="section-kicker">§ VI · MANUAL, CONFIGURATION &amp; TOOL REFERENCE</div>
-      <h2 class="folio-heading">Documentation — Layered Config, Keybindings, 35 MCP Tools &amp; CLI Help</h2>
+      <h2 class="folio-heading">Documentation — Layered Config, Keybindings, 40 MCP Tools &amp; CLI Help</h2>
 
       <div class="docs-stack">
         <details class="doc-item" name="docs-accordion" open>
-          <summary><span>Layered Config (<code>.novel.json</code> &rarr; User Config &rarr; System Config) &amp; Derived Theme Seeds</span></summary>
+          <summary><span>Layered Config (<code>.novel.json</code> &rarr; User Config &rarr; System Config) &amp; EPUB / Review Sync Seeds</span></summary>
           <div class="doc-panel">
             <p>
-              <strong>novel</strong> discovers projects via <code>-p</code>, <code>$NOVEL_PROJECT</code>, or upward directory walk from <code>pwd</code> for <code>book.json</code> / <code>.novel.json</code>, merged with user config in <code>os.UserConfigDir()/novel/config.json</code> (e.g. <code>~/.config/novel/config.json</code>) and system fallback config. Supported <code>studio.theme.preset</code> values are <code>"midnight"</code> (default), <code>"catppuccin"</code>, <code>"nord"</code>, <code>"gruvbox"</code>, <code>"tokyo-night"</code>, and <code>"rose-pine"</code>; any of <code>background</code>, <code>foreground</code>, <code>accent</code>, <code>secondary</code>, <code>success</code>, <code>warning</code>, or <code>danger</code> can be overridden as seed hex colors.
+              <strong>novel</strong> discovers projects via <code>-p</code>, <code>$NOVEL_PROJECT</code>, or upward directory walk from <code>pwd</code> for <code>book.json</code> / <code>.novel.json</code>, merged with user config in <code>os.UserConfigDir()/novel/config.json</code> (e.g. <code>~/.config/novel/config.json</code>) and system fallback config. Supported <code>studio.theme.preset</code> values are <code>"midnight"</code> (default), <code>"catppuccin"</code>, <code>"nord"</code>, <code>"gruvbox"</code>, <code>"tokyo-night"</code>, and <code>"rose-pine"</code>; any of <code>background</code>, <code>foreground</code>, <code>accent</code>, <code>secondary</code>, <code>success</code>, <code>warning</code>, or <code>danger</code> can be overridden as seed hex colors. You can also persist default typography under <code>epub</code> and custom KOReader mapping rules under <code>reviewSync</code>.
             </p>
             <pre class="code-block"><code>{
   "author": "Clara",
@@ -1299,6 +1342,20 @@ $ novel attribution inspect 1</code></pre>
       "edit": ["f9"],
       "insert_below": ["ctrl+o"],
       "add_comment": ["M"]
+    }
+  },
+  "epub": {
+    "font": "garamond",
+    "dropCaps": true,
+    "dialogueIndent": true,
+    "justify": true,
+    "hyphens": true
+  },
+  "reviewSync": {
+    "highlightAs": "comment",
+    "colorMap": {
+      "orange": { "tag": "SLOW" },
+      "purple": { "kind": "continuity" }
     }
   }
 }
@@ -1323,7 +1380,7 @@ $ novel config set -p ./ash-clock --author "Clara" --sync-transport git</code></
                   <tr><th><kbd>n</kbd>/<kbd>p</kbd>, <kbd>N</kbd>/<kbd>P</kbd>, <kbd>(</kbd>/<kbd>)</kbd>, <kbd>g</kbd>/<kbd>G</kbd></th><td data-label="Scope">Hierarchy</td><td data-label="Action">Step Scene, Chapter, Act (I/II/III), or jump to novel start/end</td></tr>
                   <tr><th><kbd>J</kbd> or <kbd>:</kbd></th><td data-label="Scope">Quick-Jump</td><td data-label="Action">Jump bar: <code>ch2</code>, <code>2.1</code>, <code>#5</code>, <code>act2</code>, <code>tag</code>, <code>slow</code>, <code>zen</code>, <code>theme:nord</code></td></tr>
                   <tr><th><kbd>e</kbd> <kbd>a</kbd> <kbd>c</kbd> <kbd>t</kbd> <kbd>l</kbd> / Click</th><td data-label="Scope">Layers</td><td data-label="Action">Toggle Entities, Attribution, Comments/Conflicts, Review Tags, Craft Lint overlays</td></tr>
-                  <tr><th><kbd>v</kbd> + <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd>/<kbd>X</kbd> · <kbd>.</kbd>/<kbd>,</kbd></th><td data-label="Scope">Quick Review</td><td data-label="Action">Tag paragraph <code>SLOW</code> (<kbd>s</kbd>), <code>CONFUSING</code> (<kbd>u</kbd>), <code>CLUNKY</code> (<kbd>y</kbd>), clear (<kbd>X</kbd>), step tags (<kbd>.</kbd>/<kbd>,</kbd>)</td></tr>
+                  <tr><th><kbd>v</kbd> + <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd>/<kbd>c</kbd>/<kbd>R</kbd>/<kbd>X</kbd> · <kbd>.</kbd>/<kbd>,</kbd></th><td data-label="Scope">Quick Review</td><td data-label="Action">Tag paragraph <code>SLOW</code> (<kbd>s</kbd>), <code>CONFUSING</code> (<kbd>u</kbd>), <code>CLUNKY</code> (<kbd>y</kbd>), add comment (<kbd>c</kbd>), resolve (<kbd>R</kbd>), clear (<kbd>X</kbd>), step tags (<kbd>.</kbd>/<kbd>,</kbd>)</td></tr>
                   <tr><th><kbd>z</kbd> · <kbd>T</kbd>/<kbd>\</kbd> · <kbd>w</kbd>/<kbd>+</kbd>/<kbd>-</kbd></th><td data-label="Scope">Viewport</td><td data-label="Action">Zen mode (<kbd>z</kbd>), collapsible Spine (<kbd>T</kbd>), cycle column width <code>80 &rarr; 120 &rarr; full</code> (<kbd>w</kbd>)</td></tr>
                   <tr><th><kbd>E</kbd>/<kbd>Ctrl+E</kbd>, <kbd>o</kbd>/<kbd>O</kbd>, <kbd>C</kbd>, <kbd>R</kbd></th><td data-label="Scope">Edit &amp; Review</td><td data-label="Action">In-place paragraph/form editor, insert ¶ below/above, add comment, resolve comment/conflict</td></tr>
                   <tr><th><kbd>m</kbd> / <kbd>[</kbd> <kbd>]</kbd> · <kbd>x</kbd> · <kbd>f</kbd></th><td data-label="Scope">Panels &amp; Sync</td><td data-label="Action">Switch Stats/Outline sub-tabs (<kbd>m</kbd>), expand Bible tree/chapters (<kbd>x</kbd>), toggle Follow mode (<kbd>f</kbd>)</td></tr>
@@ -1334,17 +1391,17 @@ $ novel config set -p ./ash-clock --author "Clara" --sync-transport git</code></
         </details>
 
         <details class="doc-item" name="docs-accordion">
-          <summary><span>Complete 35-Tool MCP Server Reference</span></summary>
+          <summary><span>Complete 40-Tool MCP Server Reference</span></summary>
           <div class="doc-panel">
-            <div class="table-wrapper" tabindex="0" role="region" aria-label="Complete 35 MCP tools table">
+            <div class="table-wrapper" tabindex="0" role="region" aria-label="Complete 40 MCP tools table">
               <table>
                 <thead>
                   <tr><th>Tier</th><th>Tool Name</th><th>Purpose</th></tr>
                 </thead>
                 <tbody>
-                  <tr><th>Read (20)</th><td data-label="Tool"><code>project_overview</code>, <code>read_chapter</code>, <code>read_scene</code>, <code>list_notes</code>, <code>read_note</code>, <code>search_hybrid</code>, <code>get_drafting_context</code>, <code>get_stats</code>, <code>get_granular_stats</code>, <code>compare_stats</code>, <code>lint_prose</code>, <code>audit_project</code>, <code>list_comments</code>, <code>visualize_graph</code>, <code>assemble_asset_prompt</code>, <code>list_snapshots</code>, <code>series_overview</code>, <code>series_search</code>, <code>series_stats</code>, <code>get_attribution</code></td><td data-label="Purpose">Project metadata, scene/chapter ETags, Bible notes, RRF hybrid RAG search, budgeted context packets, telemetry, native+Vale lint, hygiene audits, graphs, asset prompts, snapshots, series queries, and 2D attribution reads.</td></tr>
-                  <tr><th>Annotate (2)</th><td data-label="Tool"><code>add_comment</code>, <code>resolve_comment</code></td><td data-label="Purpose">Attach scoped todos, continuity flags, and suggested replacements in <code>comments/comments.jsonl</code> without altering chapter prose (allowed in <code>comment-only</code>).</td></tr>
-                  <tr><th>Mutate (11)</th><td data-label="Tool"><code>apply_comment_suggestion</code>, <code>write_scene</code>, <code>replace_passage</code>, <code>set_scene_sheet</code>, <code>create_chapter</code>, <code>upsert_note</code>, <code>derive_bible</code>, <code>link_entities</code>, <code>assign_outline_beat</code>, <code>create_snapshot</code>, <code>sync_project</code></td><td data-label="Purpose">Revisions with automatic pre-edit versions, darling archives, 3-way paragraph merge, Story Bible derivation/edges, outline beats, snapshots, and hub/Git sync (requires <code>autonomous</code> policy).</td></tr>
+                  <tr><th>Read (23)</th><td data-label="Tool"><code>project_overview</code>, <code>read_chapter</code>, <code>read_scene</code>, <code>list_notes</code>, <code>read_note</code>, <code>search_hybrid</code>, <code>get_drafting_context</code>, <code>get_stats</code>, <code>get_granular_stats</code>, <code>compare_stats</code>, <code>lint_prose</code>, <code>audit_project</code>, <code>list_comments</code>, <code>get_review_tags</code>, <code>visualize_graph</code>, <code>assemble_asset_prompt</code>, <code>list_snapshots</code>, <code>series_overview</code>, <code>series_search</code>, <code>series_stats</code>, <code>get_attribution</code>, <code>studio_status</code>, <code>studio_focus</code></td><td data-label="Purpose">Project metadata, scene/chapter ETags, Bible notes, RRF hybrid RAG search, budgeted context packets, telemetry, native+Vale lint, hygiene audits, comments &amp; quick-review tags, graphs, asset prompts, snapshots, series queries, 2D attribution reads, and live Studio pane inspection/focus.</td></tr>
+                  <tr><th>Annotate (3)</th><td data-label="Tool"><code>add_comment</code>, <code>resolve_comment</code>, <code>set_review_tag</code></td><td data-label="Purpose">Attach scoped todos, continuity flags, suggested replacements, and quick-review paragraph tags (<code>SLOW</code>, <code>CONFUSING</code>, <code>CLUNKY</code>) in <code>comments/comments.jsonl</code> without altering chapter prose (allowed in <code>comment-only</code>).</td></tr>
+                  <tr><th>Mutate (12)</th><td data-label="Tool"><code>apply_comment_suggestion</code>, <code>write_scene</code>, <code>replace_passage</code>, <code>set_scene_sheet</code>, <code>create_chapter</code>, <code>upsert_note</code>, <code>derive_bible</code>, <code>link_entities</code>, <code>assign_outline_beat</code>, <code>create_snapshot</code>, <code>stamp_attribution</code>, <code>sync_project</code></td><td data-label="Purpose">Revisions with automatic pre-edit versions, darling archives, 3-way paragraph merge, Story Bible derivation/edges, outline beats, snapshots, explicit attribution stamping, and hub/Git sync (requires <code>autonomous</code> policy).</td></tr>
                   <tr><th>Lease (2)</th><td data-label="Tool"><code>acquire_lock</code>, <code>release_lock</code></td><td data-label="Purpose">Cooperative time-bounded resource leases coordinated with OS <code>flock</code> and external <code>verrous/</code> locks.</td></tr>
                 </tbody>
               </table>
@@ -1361,10 +1418,11 @@ Commands:
   attribution  Inspect 2-dimensional (Author x Mode: human/ai) word attribution
   audit        Audit link hygiene, uncarded proper nouns, meta-card leaks, and orphan cards
   chapter      Manage chapters (list, create, read)
-  comment      Manage multi-granularity editorial todos and margin comments
+  comment      Manage multi-granularity editorial todos, margin comments, and KOReader sync (import)
   config       Inspect and update layered config (.novel.json -&gt; ~/.config/novel/config.json -&gt; /etc/novel/config.json)
   context      Build a compact drafting context packet for a scene
-  export       Export manuscript or Story Bible
+  demo         Run demo scenarios (studio TUI showcase and 7-act multi-author workflow)
+  export       Export manuscript (epub, markdown) or Story Bible
   import       Import external novel formats (EPUB, Markdown, NEO, MondoWrite)
   init         Initialize a new NEO-compatible (or Markdown) novel project
   link         Link two Story Bible notes or scenes
@@ -1376,10 +1434,10 @@ Commands:
   overview     Show project overview, chapters, scenes, and word counts
   scene        Read or write individual scenes
   search       Hybrid FTS5 + vector similarity + graph search across prose and Bible notes
-  series       Manage multi-book series sharing a World Bible, assets, and author
+  series       Manage multi-book series sharing a World Bible, assets, author, and omnibus EPUB export
   skills       Inspect or export embedded agent skills (SKILL.md) for using novel
   snapshot     Manage NEO-compatible snapshots and zip backups
-  stats        Compute readability, stylometrics, multi-granularity breakdowns, and comparisons
+  stats        Compute readability, stylometrics, multi-granularity breakdowns, and exportable comparisons
   studio       Launch a focused single-view TUI pane (or companion layout helpers)
   sync         Snapshot, stamp human edits, and 3-way merge with a shared hub folder or Git remote
   viz          Generate Graphviz DOT, Mermaid, Setup-Payoff, and Presence Matrix visualizations</code></pre>
@@ -1430,14 +1488,24 @@ Commands:
       const supportsUntilFound = "onbeforematch" in HTMLElement.prototype;
 
       function activateTab(tab) {
-        tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+        tabs.forEach((t) => {
+          const selected = t === tab;
+          t.setAttribute("aria-selected", String(selected));
+          t.tabIndex = selected ? 0 : -1;
+        });
         panels.forEach((panel) => {
           if (panel.getAttribute("aria-labelledby") === tab.id) {
             panel.removeAttribute("hidden");
-          } else if (supportsUntilFound) {
-            panel.setAttribute("hidden", "until-found");
+            if (!panel.querySelector("a, button, input, select, textarea, [tabindex]")) {
+              panel.setAttribute("tabindex", "0");
+            }
           } else {
-            panel.hidden = true;
+            panel.removeAttribute("tabindex");
+            if (supportsUntilFound) {
+              panel.setAttribute("hidden", "until-found");
+            } else {
+              panel.hidden = true;
+            }
           }
         });
       }
@@ -1450,6 +1518,8 @@ Commands:
           let nextIndex = null;
           if (event.key === "ArrowRight") nextIndex = (idx + 1) % tabs.length;
           if (event.key === "ArrowLeft") nextIndex = (idx - 1 + tabs.length) % tabs.length;
+          if (event.key === "Home") nextIndex = 0;
+          if (event.key === "End") nextIndex = tabs.length - 1;
           if (nextIndex !== null) {
             event.preventDefault();
             tabs[nextIndex].focus();
