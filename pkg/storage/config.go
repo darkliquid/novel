@@ -316,7 +316,44 @@ func MergeLocalConfig(high, low core.LocalConfig) core.LocalConfig {
 	out.Sync = MergeSyncConfig(high.Sync, low.Sync)
 	out.Embed = MergeEmbedConfig(high.Embed, low.Embed)
 	out.Studio = MergeStudioConfig(high.Studio, low.Studio)
+	out.ReviewSync = MergeReviewSyncConfig(high.ReviewSync, low.ReviewSync)
 	return out
+}
+
+// MergeReviewSyncConfig overlays high-precedence ReviewSyncConfig fields and maps onto base defaults.
+func MergeReviewSyncConfig(high, base core.ReviewSyncConfig) core.ReviewSyncConfig {
+	out := base
+	if v := strings.TrimSpace(high.Author); v != "" {
+		out.Author = v
+	}
+	if v := strings.TrimSpace(high.DefaultKind); v != "" {
+		out.DefaultKind = strings.ToLower(v)
+	}
+	if v := strings.TrimSpace(high.HighlightAs); v != "" {
+		out.HighlightAs = strings.ToLower(v)
+	}
+	out.ColorMap = mergeReaderRuleMap(high.ColorMap, base.ColorMap)
+	out.DrawerMap = mergeReaderRuleMap(high.DrawerMap, base.DrawerMap)
+	out.PrefixMap = mergeReaderRuleMap(high.PrefixMap, base.PrefixMap)
+	return out
+}
+
+func mergeReaderRuleMap(high, base map[string]core.ReaderRule) map[string]core.ReaderRule {
+	if len(base) == 0 && len(high) == 0 {
+		return nil
+	}
+	merged := make(map[string]core.ReaderRule, len(base)+len(high))
+	for k, rule := range base {
+		if norm := strings.ToLower(strings.TrimSpace(k)); norm != "" {
+			merged[norm] = rule
+		}
+	}
+	for k, rule := range high {
+		if norm := strings.ToLower(strings.TrimSpace(k)); norm != "" {
+			merged[norm] = rule
+		}
+	}
+	return merged
 }
 
 // MergeStudioConfig overlays high-precedence StudioConfig fields and keybindings onto base defaults.

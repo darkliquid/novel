@@ -639,7 +639,9 @@ func renderFooterContent(pal studioPalette, snap *DataSnapshot, st ViewState, wi
 	}
 	if st.QuickReview && st.View == ViewManuscript && !st.ShowFullHelp {
 		left := pal.reviewActive.Render("QUICK REVIEW") + " " +
-			pal.muted.Render("s:SLOW (skim) • u:CONFUSING (action) • y:CLUNKY (voice) • X:clear • ,/.:tag nav • v:exit")
+			pal.muted.Render(
+				"s:SLOW (skim) • u:CONFUSING (action) • y:CLUNKY (voice) • c:comment • R:resolve • X:clear • ,/.:tag nav • v:exit",
+			)
 		return fullWidthRow(left, right, width)
 	}
 	pal.help.ShowAll = st.ShowFullHelp
@@ -854,14 +856,24 @@ func showTagsInState(st ViewState) bool {
 	return hasTagLayer
 }
 
+func showCommentsInState(st ViewState) bool {
+	if st.QuickReview {
+		return true
+	}
+	if st.ZenMode {
+		return false
+	}
+	return HasLayer(st.Layers, LayerComments)
+}
+
 func manuscriptMarginLayout(width, colWidth int, st ViewState) (int, int, bool) {
 	if width <= colWidth+1 {
 		return 0, 0, false
 	}
 	leftPad := (width - colWidth) / bibleColSplitDivisor
 	rightMargin := max(0, width-leftPad-colWidth)
-	showSide := showTagsInState(st) ||
-		(!st.ZenMode && (HasLayer(st.Layers, LayerAttribution) || HasLayer(st.Layers, LayerComments)))
+	showSide := showTagsInState(st) || showCommentsInState(st) ||
+		(!st.ZenMode && HasLayer(st.Layers, LayerAttribution))
 	return leftPad, rightMargin, showSide && rightMargin >= minSideTagMargin
 }
 
@@ -1015,7 +1027,7 @@ func collectSideMarginLines(
 	if !st.ZenMode && HasLayer(st.Layers, LayerAttribution) {
 		sideLines = append(sideLines, renderSideAttributionLines(pal, p.PlainText, sv.AttrSentences, marginAvail)...)
 	}
-	if !st.ZenMode && HasLayer(st.Layers, LayerComments) {
+	if showCommentsInState(st) {
 		sideLines = append(sideLines, renderSideCommentLines(pal, sv.Comments, p.Index, p.PlainText, marginAvail)...)
 	}
 	return sideLines
@@ -1135,17 +1147,17 @@ func renderManuscriptPara(
 			sb.WriteString("  " + strings.Join(pills, " ") + "\n")
 		}
 	}
+	if showCommentsInState(st) {
+		for _, c := range commentsForPara(sv.Comments, p.Index, p.PlainText) {
+			sb.WriteString("  " + renderCommentLine(pal, c) + "\n")
+		}
+	}
 	if st.ZenMode {
 		return sb.String()
 	}
 	if HasLayer(st.Layers, LayerAttribution) {
 		if badgeLine := renderParaAttributionLine(pal, p.PlainText, sv.AttrSentences); badgeLine != "" {
 			sb.WriteString("  " + badgeLine + "\n")
-		}
-	}
-	if HasLayer(st.Layers, LayerComments) {
-		for _, c := range commentsForPara(sv.Comments, p.Index, p.PlainText) {
-			sb.WriteString("  " + renderCommentLine(pal, c) + "\n")
 		}
 	}
 	return sb.String()

@@ -115,6 +115,7 @@ func runConfigShow(_ *cobra.Command, _ []string) error {
 				"proseFormat":   proj.ProseFormat(),
 				"sync":          effSync,
 				"embed":         proj.EffectiveEmbedConfig(),
+				"reviewSync":    proj.EffectiveReviewSyncConfig(),
 				"configSources": proj.ConfigSources,
 			})
 		}

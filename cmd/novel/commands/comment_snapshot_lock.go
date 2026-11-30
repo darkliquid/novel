@@ -20,17 +20,21 @@ var commentCmd = &cobra.Command{
 }
 
 var (
-	cmtScope         string
-	cmtTarget        string
-	cmtQuote         string
-	cmtKind          string
-	cmtBody          string
-	cmtReplace       string
-	cmtListScope     string
-	cmtListTarget    string
-	cmtListStatus    string
-	cmtListKind      string
-	cmtResolveStatus string
+	cmtScope           string
+	cmtTarget          string
+	cmtQuote           string
+	cmtKind            string
+	cmtBody            string
+	cmtReplace         string
+	cmtListScope       string
+	cmtListTarget      string
+	cmtListStatus      string
+	cmtListKind        string
+	cmtResolveStatus   string
+	cmtImportAuthor    string
+	cmtImportDefKind   string
+	cmtImportHighlight string
+	cmtImportDryRun    bool
 )
 
 var commentAddCmd = &cobra.Command{
@@ -127,6 +131,45 @@ var commentApplyCmd = &cobra.Command{
 			return printJSON(c)
 		}
 		fmt.Printf("Applied suggestion for %s and marked resolved\n", c.ID)
+		return nil
+	},
+}
+
+var commentImportCmd = &cobra.Command{
+	Use:     "import <koreader-lua-json-sdr-or-epub>",
+	Aliases: []string{"sync"},
+	Short:   "Import or sync external e-reader notes and highlights (KOReader metadata.epub.lua / JSON)",
+	Args:    cobra.ExactArgs(1),
+	RunE: func(_ *cobra.Command, args []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		res, err := comments.SyncReaderAnnotations(proj, args[0], comments.ReaderSyncOptions{
+			Author:      cmtImportAuthor,
+			DefaultKind: cmtImportDefKind,
+			HighlightAs: cmtImportHighlight,
+			DryRun:      cmtImportDryRun,
+		})
+		if err != nil {
+			return err
+		}
+		if flagJSON {
+			return printJSON(res)
+		}
+		prefix := "Synced"
+		if res.DryRun {
+			prefix = "Dry-run"
+		}
+		fmt.Printf(
+			"%s %d annotation(s) from %s (%s): created=%d updated=%d skipped=%d unmatched=%d\n",
+			prefix, res.Total, res.Source, res.Format, res.Created, res.Updated, res.Skipped, res.Unmatched,
+		)
+		for _, item := range res.Items {
+			if item.Action == "unmatched" {
+				fmt.Printf("  ! unmatched: %q (%s)\n", item.Quote, item.Reason)
+			}
+		}
 		return nil
 	},
 }
@@ -273,7 +316,13 @@ func init() {
 	commentListCmd.Flags().StringVar(&cmtListKind, "kind", "", "Filter kind")
 
 	commentResolveCmd.Flags().StringVar(&cmtResolveStatus, "status", "resolved", "New status")
-	commentCmd.AddCommand(commentAddCmd, commentListCmd, commentResolveCmd, commentApplyCmd)
+	commentImportCmd.Flags().StringVar(&cmtImportAuthor, "author", "", "Author attributed to imported reader notes")
+	commentImportCmd.Flags().
+		StringVar(&cmtImportDefKind, "default-kind", "", "Fallback comment kind (default: comment)")
+	commentImportCmd.Flags().
+		StringVar(&cmtImportHighlight, "highlight-as", "", "Note-less highlight handling: comment|ignore")
+	commentImportCmd.Flags().BoolVar(&cmtImportDryRun, "dry-run", false, "Preview matches without writing comments")
+	commentCmd.AddCommand(commentAddCmd, commentListCmd, commentResolveCmd, commentApplyCmd, commentImportCmd)
 
 	snapshotCreateCmd.Flags().StringVar(&snapKind, "kind", "m", "Snapshot kind tag")
 	snapshotCmd.AddCommand(snapshotCreateCmd, snapshotListCmd, snapshotRestoreCmd)

@@ -10,6 +10,7 @@ import (
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/interop"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 func TestImportMondoWriteAndExportMarkdown(t *testing.T) {
@@ -168,6 +169,124 @@ func TestImportEPUBWithDerivedBible(t *testing.T) {
 	if res.Notes < 2 {
 		t.Fatalf("expected derived Bible notes from EPUB, got %+v", res)
 	}
+}
+
+func TestExportEPUBRoundTrip(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	proj, err := storage.InitProject(
+		filepath.Join(dir, "book"),
+		"Clockwork Harbor",
+		"Clara Vance",
+		core.ProseFormatNEOHTML,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch1ID := proj.Manifest.ChapterOrder[0]
+	if _, err := proj.SaveChapter(ch1ID, []core.Scene{
+		{
+			ID: ch1ID + "#s1",
+			Paragraphs: []core.Paragraph{
+				{
+					HTML:      `<p><span data-entity="char-clara">Clara</span> waited at the <em>iron</em> pier.</p>`,
+					PlainText: `Clara waited at the iron pier.`,
+				},
+			},
+		},
+		{
+			ID: ch1ID + "#s2",
+			Paragraphs: []core.Paragraph{
+				{
+					HTML:      `<p>Fog rolled past <strong>Blackwood</strong> Station.</p>`,
+					PlainText: `Fog rolled past Blackwood Station.`,
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ch2ID, err := proj.CreateChapter("Two: Rising Tide", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proj.SaveChapter(ch2ID, []core.Scene{
+		{
+			ID: ch2ID + "#s1",
+			Paragraphs: []core.Paragraph{
+				{HTML: `<p>The bell struck midnight.</p>`, PlainText: `The bell struck midnight.`},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proj.RecalcWordCount(); err != nil {
+		t.Fatal(err)
+	}
+
+	epubPath := filepath.Join(dir, "clockwork.epub")
+	words, err := interop.ExportEPUB(proj, epubPath, interop.EPUBExportOptions{})
+	if err != nil {
+		t.Fatalf("ExportEPUB failed: %v", err)
+	}
+	if words < 10 {
+		t.Fatalf("expected exported word count >= 10, got %d", words)
+	}
+
+	zr, err := zip.OpenReader(epubPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	if len(zr.File) == 0 || zr.File[0].Name != "mimetype" || zr.File[0].Method != zip.Store {
+		t.Fatalf("expected first zip entry to be uncompressed mimetype, got %+v", zr.File[0])
+	}
+	for _, f := range zr.File {
+		if f.Name != "OEBPS/ch-001.xhtml" {
+			continue
+		}
+		xhtmlBody := readZipEntryString(t, f)
+		if strings.Contains(xhtmlBody, "data-entity") {
+			t.Fatalf("expected data-entity stripped from EPUB XHTML:\n%s", xhtmlBody)
+		}
+		if !strings.Contains(xhtmlBody, "<em>iron</em>") || !strings.Contains(xhtmlBody, "<strong>Blackwood</strong>") {
+			t.Fatalf("expected inline formatting preserved in EPUB XHTML:\n%s", xhtmlBody)
+		}
+	}
+
+	reimported, res, err := interop.ImportEPUB(epubPath, filepath.Join(dir, "reimported"), interop.ImportOptions{
+		DeriveBible: false,
+	})
+	if err != nil {
+		t.Fatalf("re-ImportEPUB failed: %v", err)
+	}
+	if reimported.Manifest.Title != "Clockwork Harbor" || reimported.Manifest.Author != "Clara Vance" {
+		t.Fatalf("unexpected re-imported metadata: %+v", reimported.Manifest)
+	}
+	if res.Chapters != 2 || res.Scenes != 3 {
+		t.Fatalf("expected 2 chapters and 3 scenes on EPUB round-trip, got %+v", res)
+	}
+}
+
+func readZipEntryString(t *testing.T, f *zip.File) string {
+	t.Helper()
+	rc, err := f.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	var raw strings.Builder
+	buf := make([]byte, 4096)
+	for {
+		n, rErr := rc.Read(buf)
+		if n > 0 {
+			raw.Write(buf[:n])
+		}
+		if rErr != nil {
+			break
+		}
+	}
+	return raw.String()
 }
 
 func writeTestEPUB(t *testing.T, epubPath string) {

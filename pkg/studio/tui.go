@@ -294,13 +294,15 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case m.state.View == ViewManuscript && key.Matches(msg, m.keys.ToggleReview):
 		m.state.QuickReview = !m.state.QuickReview
 		if m.state.QuickReview {
-			m.state.Layers = EnsureLayer(m.state.Layers, LayerTags)
-			m.state.StatusBanner = "quick review ON (s:SLOW  u:CONFUSING  y:CLUNKY  X:clear)"
+			m.state.Layers = EnsureLayer(EnsureLayer(m.state.Layers, LayerTags), LayerComments)
+			m.state.StatusBanner = "quick review ON (s:SLOW  u:CONFUSING  y:CLUNKY  c:comment  R:resolve  X:clear)"
 		} else {
 			m.state.StatusBanner = "quick review OFF"
 		}
 		m.broadcastFocus()
 		return nil, true
+	case m.state.View == ViewManuscript && m.state.QuickReview && key.Matches(msg, m.keys.ToggleComment):
+		return m.beginPrompt(PromptAddComment), true
 	case m.handleQuickReviewKey(msg):
 		return nil, true
 	case key.Matches(msg, m.keys.Reload):

@@ -298,6 +298,18 @@ func (p *Project) EffectiveEmbedConfig() core.EmbedConfig {
 	return MergeEmbedConfig(p.Config.Embed, base)
 }
 
+// EffectiveReviewSyncConfig merges layered .novel.json / global reviewSync config over book.json defaults.
+func (p *Project) EffectiveReviewSyncConfig() core.ReviewSyncConfig {
+	var base core.ReviewSyncConfig
+	if p == nil {
+		return base
+	}
+	if p.Manifest.Novel != nil {
+		base = p.Manifest.Novel.ReviewSync
+	}
+	return MergeReviewSyncConfig(p.Config.ReviewSync, base)
+}
+
 // SaveManifest atomically writes book.json (preserving a .bak copy like NEO).
 func (p *Project) SaveManifest() error {
 	p.Manifest.Modified = time.Now().UTC().Format(time.RFC3339Nano)

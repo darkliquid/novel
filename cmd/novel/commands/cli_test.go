@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/interop"
 	"github.com/darkliquid/novel/pkg/skills"
 	"github.com/darkliquid/novel/pkg/stats"
 	"github.com/darkliquid/novel/pkg/storage"
@@ -29,5 +31,45 @@ func TestCLIProjectFixtureCreation(t *testing.T) {
 	rep, err := stats.ComputeGranularStats(proj, "three-act")
 	if err != nil || rep.Framework != "three-act" {
 		t.Fatalf("expected granular stats on empty fixture: %+v err=%v", rep, err)
+	}
+}
+
+func TestExportEPUBAndSiblingSDRSync(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	proj, err := storage.InitProject(filepath.Join(dir, "book"), "Harbor Lights", "Clara", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chID := proj.Manifest.ChapterOrder[0]
+	if _, err := proj.SaveChapter(chID, []core.Scene{{
+		ID: chID + "#s1",
+		Paragraphs: []core.Paragraph{{
+			HTML:      `<p>Rain hissed on the lantern glass.</p>`,
+			PlainText: `Rain hissed on the lantern glass.`,
+		}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	epubPath := filepath.Join(dir, "harbor.epub")
+	if _, err := interop.ExportEPUB(proj, epubPath, interop.EPUBExportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	sdrDir := filepath.Join(dir, "harbor.sdr")
+	if err := os.MkdirAll(sdrDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	luaData := `return { ["annotations"] = { [1] = { ["color"] = "blue", ["text"] = "lantern glass", ["note"] = "what kind of lantern?", ["datetime"] = "2026-11-30 12:00:00" } } }`
+	if err := os.WriteFile(filepath.Join(sdrDir, "metadata.epub.lua"), []byte(luaData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pointing directly at harbor.epub discovers harbor.sdr/metadata.epub.lua.
+	res, err := comments.SyncReaderAnnotations(proj, epubPath, comments.ReaderSyncOptions{})
+	if err != nil {
+		t.Fatalf("SyncReaderAnnotations from epub path failed: %v", err)
+	}
+	if res.Created != 1 || res.Unmatched != 0 {
+		t.Fatalf("unexpected sync result: %+v", res)
 	}
 }

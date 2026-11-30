@@ -180,6 +180,23 @@ type StudioThemeConfig struct {
 	Danger     string `json:"danger,omitempty"`
 }
 
+// ReaderRule maps an external e-reader highlight color, drawer style, or note prefix
+// to a novel quick-review tag and/or editorial comment kind.
+type ReaderRule struct {
+	Tag  ReviewTag `json:"tag,omitempty"`  // SLOW | CONFUSING | CLUNKY
+	Kind string    `json:"kind,omitempty"` // comment | todo | question | continuity | pacing | line_edit
+}
+
+// ReviewSyncConfig configures external reader (e.g. KOReader) annotation importing.
+type ReviewSyncConfig struct {
+	Author      string                `json:"author,omitempty"`
+	DefaultKind string                `json:"defaultKind,omitempty"`
+	HighlightAs string                `json:"highlightAs,omitempty"` // comment | ignore
+	ColorMap    map[string]ReaderRule `json:"colorMap,omitempty"`
+	DrawerMap   map[string]ReaderRule `json:"drawerMap,omitempty"`
+	PrefixMap   map[string]ReaderRule `json:"prefixMap,omitempty"`
+}
+
 // StudioConfig stores terminal UI defaults and customizable action-to-key bindings.
 type StudioConfig struct {
 	ColumnWidth string              `json:"columnWidth,omitempty"`
@@ -190,15 +207,16 @@ type StudioConfig struct {
 // LocalConfig represents layered configuration loaded with precedence:
 // <project>/.novel.json -> <series>/.novel.json -> ~/.config/novel/config.json -> /etc/novel/config.json.
 type LocalConfig struct {
-	Project     string       `json:"project,omitempty"`
-	Author      string       `json:"author,omitempty"`
-	AuthorInfo  AuthorConfig `json:"authorInfo,omitzero"`
-	WritePolicy WritePolicy  `json:"writePolicy,omitempty"`
-	Actor       string       `json:"actor,omitempty"`
-	ProseFormat ProseFormat  `json:"proseFormat,omitempty"`
-	Sync        SyncConfig   `json:"sync,omitzero"`
-	Embed       EmbedConfig  `json:"embed,omitzero"`
-	Studio      StudioConfig `json:"studio,omitzero"`
+	Project     string           `json:"project,omitempty"`
+	Author      string           `json:"author,omitempty"`
+	AuthorInfo  AuthorConfig     `json:"authorInfo,omitzero"`
+	WritePolicy WritePolicy      `json:"writePolicy,omitempty"`
+	Actor       string           `json:"actor,omitempty"`
+	ProseFormat ProseFormat      `json:"proseFormat,omitempty"`
+	Sync        SyncConfig       `json:"sync,omitzero"`
+	Embed       EmbedConfig      `json:"embed,omitzero"`
+	Studio      StudioConfig     `json:"studio,omitzero"`
+	ReviewSync  ReviewSyncConfig `json:"reviewSync,omitzero"`
 }
 
 // EffectiveAuthor returns Author if set, falling back to AuthorInfo.Name.
@@ -211,15 +229,16 @@ func (c LocalConfig) EffectiveAuthor() string {
 
 // NovelMeta holds novel extensions embedded inside book.json under "novel".
 type NovelMeta struct {
-	ProseFormat   ProseFormat `json:"proseFormat,omitempty"`
-	WritePolicy   WritePolicy `json:"writePolicy,omitempty"`
-	ActiveOutline string      `json:"activeOutline,omitempty"`
-	SeriesRoot    string      `json:"seriesRoot,omitempty"` // Relative or absolute path to shared series/world root
-	BookNumber    int         `json:"bookNumber,omitempty"` // 1-based book number within the series
-	Pitch         PitchInfo   `json:"pitch,omitzero"`
-	Goals         GoalsConfig `json:"goals,omitzero"`
-	Embed         EmbedConfig `json:"embed,omitzero"`
-	Sync          SyncConfig  `json:"sync,omitzero"`
+	ProseFormat   ProseFormat      `json:"proseFormat,omitempty"`
+	WritePolicy   WritePolicy      `json:"writePolicy,omitempty"`
+	ActiveOutline string           `json:"activeOutline,omitempty"`
+	SeriesRoot    string           `json:"seriesRoot,omitempty"` // Relative or absolute path to shared series/world root
+	BookNumber    int              `json:"bookNumber,omitempty"` // 1-based book number within the series
+	Pitch         PitchInfo        `json:"pitch,omitzero"`
+	Goals         GoalsConfig      `json:"goals,omitzero"`
+	Embed         EmbedConfig      `json:"embed,omitzero"`
+	Sync          SyncConfig       `json:"sync,omitzero"`
+	ReviewSync    ReviewSyncConfig `json:"reviewSync,omitzero"`
 }
 
 // SeriesBookEntry records one novel linked into a shared-world series.
@@ -401,6 +420,7 @@ const (
 // Comment represents an editorial todo, margin note, or beta-reader item.
 type Comment struct {
 	ID               string        `json:"id"`
+	ExternalID       string        `json:"externalId,omitempty"`
 	Scope            CommentScope  `json:"scope"`
 	TargetID         string        `json:"targetId"`
 	SceneNum         int           `json:"sceneNum,omitempty"`

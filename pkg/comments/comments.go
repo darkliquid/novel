@@ -23,10 +23,11 @@ import (
 )
 
 const (
-	filePerm      = 0o640
-	contextWindow = 32
-	simHashBits   = 64
-	maxSimHamming = 14
+	filePerm           = 0o640
+	contextWindow      = 32
+	simHashBits        = 64
+	maxSimHamming      = 14
+	defaultCommentKind = "comment"
 )
 
 // LoadComments reads all editorial comments/todos from comments/comments.jsonl.
@@ -88,7 +89,7 @@ func AddComment(proj *storage.Project, c core.Comment) (core.Comment, error) {
 		c.Scope = core.ScopeBook
 	}
 	if c.Kind == "" {
-		c.Kind = "comment"
+		c.Kind = defaultCommentKind
 	}
 	if c.Author == "" {
 		c.Author = "human"

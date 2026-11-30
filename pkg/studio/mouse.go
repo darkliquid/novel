@@ -320,8 +320,8 @@ func (m *Model) toggleQuickReviewMode() {
 	}
 	m.state.QuickReview = !m.state.QuickReview
 	if m.state.QuickReview {
-		m.state.Layers = EnsureLayer(m.state.Layers, LayerTags)
-		m.state.StatusBanner = "quick review ON (s:SLOW  u:CONFUSING  y:CLUNKY  X:clear)"
+		m.state.Layers = EnsureLayer(EnsureLayer(m.state.Layers, LayerTags), LayerComments)
+		m.state.StatusBanner = "quick review ON (s:SLOW  u:CONFUSING  y:CLUNKY  c:comment  R:resolve  X:clear)"
 	} else {
 		m.state.StatusBanner = "quick review OFF"
 	}

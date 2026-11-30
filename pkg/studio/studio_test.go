@@ -1465,12 +1465,22 @@ func TestSideMarginLayersAndZenMode(t *testing.T) {
 		t.Fatalf("expected ExecuteJump('zen') to toggle ZenMode ON, got %v", m.State().ZenMode)
 	}
 
-	// Zen mode + Quick Review ('v'): tags display in side margin (or inline on narrow terminals) while chrome/other layers stay hidden.
+	// Zen mode + Quick Review ('v'): tags and comments display in side margin (or inline on narrow terminals) while chrome/other layers stay hidden.
 	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
 	if !m.State().QuickReview {
 		t.Fatal("expected QuickReview=true inside Zen mode after pressing 'v'")
 	}
 	m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	// Pressing 'c' in Quick Review mode opens the comment prompt and adds an anchored comment.
+	m.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
+	if m.State().PromptMode != studio.PromptAddComment {
+		t.Fatalf("expected PromptAddComment on 'c' in QuickReview, got %v", m.State().PromptMode)
+	}
+	for _, r := range "Check rhythm here" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+
 	reloadedZen, err := storage.OpenProject(proj.Root)
 	if err != nil {
 		t.Fatal(err)
@@ -1481,40 +1491,54 @@ func TestSideMarginLayersAndZenMode(t *testing.T) {
 	}
 	zenReviewWide := ansi.Strip(studio.RenderFrame(zenSnap, m.State()))
 	hasSideZenTags := false
+	hasSideZenComment := false
 	for rawLine := range strings.SplitSeq(zenReviewWide, "\n") {
 		line := ansi.Strip(rawLine)
 		if strings.Contains(line, "brass bell tolled") &&
 			strings.Contains(line, "SLOW") &&
 			strings.Contains(line, "CLUNKY") {
 			hasSideZenTags = true
-			break
+		}
+		if strings.Contains(line, "Check rhythm") {
+			hasSideZenComment = true
 		}
 	}
-	if !hasSideZenTags {
-		t.Fatalf("expected SLOW & CLUNKY tags in side margin during Zen+QuickReview:\n%s", zenReviewWide)
+	if !hasSideZenTags || !hasSideZenComment {
+		t.Fatalf(
+			"expected SLOW, CLUNKY, and comment in side margin during Zen+QuickReview (tags=%v comment=%v):\n%s",
+			hasSideZenTags, hasSideZenComment, zenReviewWide,
+		)
+	}
+	if !strings.Contains(zenReviewWide, "SYNC_CONFLICT") {
+		t.Fatalf("expected comments always visible in Zen+QuickReview mode:\n%s", zenReviewWide)
 	}
 	for _, forbidden := range []string{
 		"✦ STUDIO", "Layers:", "Chapter 1", "────", "QUICK REVIEW",
-		"[H:Clara]", "[AI:Clara]", "SYNC_CONFLICT", "Entities in active paragraph",
+		"[H:Clara]", "[AI:Clara]", "Entities in active paragraph",
 	} {
 		if strings.Contains(zenReviewWide, forbidden) {
 			t.Fatalf("expected %q stripped in Zen+QuickReview mode:\n%s", forbidden, zenReviewWide)
 		}
 	}
 
-	// Narrow terminal in Zen+QuickReview mode falls back to inline review tags.
+	// Narrow terminal in Zen+QuickReview mode falls back to inline review tags and comments.
 	narrowZenSt := m.State()
 	narrowZenSt.Width = 84
 	narrowZenReview := ansi.Strip(studio.RenderFrame(zenSnap, narrowZenSt))
-	if !strings.Contains(narrowZenReview, "SLOW") || !strings.Contains(narrowZenReview, "CLUNKY") {
-		t.Fatalf("expected inline review tags on narrow terminal in Zen+QuickReview:\n%s", narrowZenReview)
+	if !strings.Contains(narrowZenReview, "SLOW") ||
+		!strings.Contains(narrowZenReview, "CLUNKY") ||
+		!strings.Contains(narrowZenReview, "Check rhythm here") {
+		t.Fatalf("expected inline review tags and comments on narrow terminal in Zen+QuickReview:\n%s", narrowZenReview)
 	}
 
-	// Toggling 't' inside Zen+QuickReview hides/shows the review tag layer.
+	// Toggling 't' inside Zen+QuickReview hides/shows the review tag layer, while comments remain visible.
 	m.Update(tea.KeyPressMsg{Code: 't', Text: "t"})
 	zenTagsOff := ansi.Strip(studio.RenderFrame(zenSnap, m.State()))
 	if strings.Contains(zenTagsOff, "SLOW") || strings.Contains(zenTagsOff, "CLUNKY") {
 		t.Fatalf("expected 't' to hide tags in Zen+QuickReview:\n%s", zenTagsOff)
+	}
+	if !strings.Contains(zenTagsOff, "Check rhythm") {
+		t.Fatalf("expected comments to stay visible in QuickReview even when tags toggled off:\n%s", zenTagsOff)
 	}
 }
 

@@ -54,8 +54,8 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | **`c`** | `comments` *(default ON)* | [`comments`](../pkg/comments/comments.go) | Displays anchored todos, continuity notes, and `⚠ SYNC_CONFLICT` warnings alongside their paragraph in the right margin (or inline when narrow). |
 | **`t`** | `tags` *(default ON)* | [`comments`](../pkg/comments/review.go) | Toggles paragraph review tags (`SLOW`, `CONFUSING`, `CLUNKY`) in the right margin (or inline when narrow). |
 | **`l`** | `lint` *(default OFF)* | [`AnalyzeNative`](../pkg/lint/native.go) | On-demand fiction diagnostics (filter words/1k, `-ly` adverbs/1k, crutch words, AI-tell pattern hits). |
-| **`v`** | `quick review` | [`comments`](../pkg/comments/review.go) | Enters Quick Review mode to tag paragraphs `SLOW`, `CONFUSING`, or `CLUNKY` with single-key shortcuts. |
-| **`z`** | `zen` | Manuscript View | **Zen Mode** — strips all bars, progress strips, cards, drawers, and overlay layers to show only centered manuscript prose (when paired with Quick Review `v`, the review tag layer remains visible). |
+| **`v`** | `quick review` | [`comments`](../pkg/comments/review.go) | Enters Quick Review mode to tag paragraphs `SLOW`, `CONFUSING`, or `CLUNKY` and enter comments (`c`) with single-key shortcuts; comments stay visible in Review mode. |
+| **`z`** | `zen` | Manuscript View | **Zen Mode** — strips all bars, progress strips, cards, drawers, and overlay layers to show only centered manuscript prose (when paired with Quick Review `v`, review tags and comments remain visible). |
 
 ---
 
@@ -78,7 +78,7 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | `m` / `[` / `]` *(in Stats)* | Switch Stats sub-tabs between **`1·Overview & Pacing`** and **`2·Trends & Snapshots`** |
 | `j`/`k`, `x`, `Enter` *(in Stats)* | Scroll chapters (or select snapshots in Tab 2), expand all chapters (`x`), or open selected chapter (`Enter`) |
 | `m` *(in Outline)* | Toggle between **Split Dramaturgy** list and 3-column **Act Corkboard** |
-| `s`, `u`, `y`, `X` *(in Quick Review)* | Toggle paragraph tag: **`SLOW`** (`s`), **`CONFUSING`** (`u`), **`CLUNKY`** (`y`), or clear tags (`X`/`Bksp`) |
+| `s`, `u`, `y`, `c`, `R`, `X` *(in Quick Review)* | Toggle paragraph tag (**`SLOW`** `s`, **`CONFUSING`** `u`, **`CLUNKY`** `y`), add **comment** (`c`), **resolve** (`R`), or clear tags (`X`/`Bksp`) |
 | `.` / `'`, `,` / `;` | Jump to **next / previous** review-tagged paragraph across the manuscript |
 | `w`, `+` / `=`, `-` | Cycle **column width** (`80 → 120 → full`) or widen/narrow by 10 cols |
 | `e`, `a`, `c`, `t`, `l` | Toggle Entities, Attribution, Comments/Conflicts, Review Tags, or Lint layer |

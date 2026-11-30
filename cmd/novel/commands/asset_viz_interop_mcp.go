@@ -316,6 +316,37 @@ var exportMarkdownCmd = &cobra.Command{
 	},
 }
 
+var (
+	exportEPUBTitle  string
+	exportEPUBAuthor string
+	exportEPUBLang   string
+)
+
+var exportEPUBCmd = &cobra.Command{
+	Use:   "epub <out-file.epub>",
+	Short: "Export the manuscript as a clean EPUB for e-readers (such as KOReader)",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(_ *cobra.Command, args []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		words, err := interop.ExportEPUB(proj, args[0], interop.EPUBExportOptions{
+			Title:    exportEPUBTitle,
+			Author:   exportEPUBAuthor,
+			Language: exportEPUBLang,
+		})
+		if err != nil {
+			return err
+		}
+		if flagJSON {
+			return printJSON(map[string]any{"path": args[0], "words": words})
+		}
+		fmt.Printf("Exported %d words to %s\n", words, args[0])
+		return nil
+	},
+}
+
 var exportBibleCmd = &cobra.Command{
 	Use:   "bible <out-file>",
 	Short: "Export the Story Bible compendium as Markdown",
@@ -415,7 +446,10 @@ func init() {
 	importCmd.PersistentFlags().
 		IntVar(&importBookNum, "book-number", 0, "1-based book number when attaching to a series")
 	importCmd.AddCommand(importMondoCmd, importMarkdownCmd, importEPUBCmd)
-	exportCmd.AddCommand(exportMarkdownCmd, exportBibleCmd)
+	exportEPUBCmd.Flags().StringVar(&exportEPUBTitle, "title", "", "Override EPUB book title")
+	exportEPUBCmd.Flags().StringVar(&exportEPUBAuthor, "author", "", "Override EPUB creator/author")
+	exportEPUBCmd.Flags().StringVar(&exportEPUBLang, "lang", "en", "EPUB language code")
+	exportCmd.AddCommand(exportMarkdownCmd, exportBibleCmd, exportEPUBCmd)
 
 	mcpCmd.Flags().StringVar(&mcpPolicy, "policy", "", "Write policy override: ask|comment-only|autonomous")
 	mcpCmd.Flags().StringVar(&mcpAuthor, "author", "", "Author identity attributed to AI contributions from this agent")
