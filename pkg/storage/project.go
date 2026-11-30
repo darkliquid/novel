@@ -310,6 +310,18 @@ func (p *Project) EffectiveReviewSyncConfig() core.ReviewSyncConfig {
 	return MergeReviewSyncConfig(p.Config.ReviewSync, base)
 }
 
+// EffectiveEPUBConfig merges layered .novel.json / global epub config over book.json defaults.
+func (p *Project) EffectiveEPUBConfig() core.EPUBConfig {
+	var base core.EPUBConfig
+	if p == nil {
+		return base
+	}
+	if p.Manifest.Novel != nil {
+		base = p.Manifest.Novel.EPUB
+	}
+	return MergeEPUBConfig(p.Config.EPUB, base)
+}
+
 // SaveManifest atomically writes book.json (preserving a .bak copy like NEO).
 func (p *Project) SaveManifest() error {
 	p.Manifest.Modified = time.Now().UTC().Format(time.RFC3339Nano)

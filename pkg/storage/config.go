@@ -317,6 +317,36 @@ func MergeLocalConfig(high, low core.LocalConfig) core.LocalConfig {
 	out.Embed = MergeEmbedConfig(high.Embed, low.Embed)
 	out.Studio = MergeStudioConfig(high.Studio, low.Studio)
 	out.ReviewSync = MergeReviewSyncConfig(high.ReviewSync, low.ReviewSync)
+	out.EPUB = MergeEPUBConfig(high.EPUB, low.EPUB)
+	return out
+}
+
+// MergeEPUBConfig overlays high-precedence EPUBConfig fields onto base defaults.
+func MergeEPUBConfig(high, base core.EPUBConfig) core.EPUBConfig {
+	out := base
+	overlayStr := func(dst *string, src string) {
+		if v := strings.TrimSpace(src); v != "" {
+			*dst = v
+		}
+	}
+	overlayBool := func(dst **bool, src *bool) {
+		if src != nil {
+			v := *src
+			*dst = &v
+		}
+	}
+	overlayStr(&out.Language, high.Language)
+	overlayStr(&out.Font, high.Font)
+	overlayStr(&out.FontFile, high.FontFile)
+	overlayStr(&out.Indent, high.Indent)
+	overlayStr(&out.CoverImage, high.CoverImage)
+	overlayBool(&out.DropCaps, high.DropCaps)
+	overlayBool(&out.DialogueIndent, high.DialogueIndent)
+	overlayBool(&out.Justify, high.Justify)
+	overlayBool(&out.Hyphens, high.Hyphens)
+	overlayBool(&out.IncludeCover, high.IncludeCover)
+	overlayBool(&out.IncludeTitlePage, high.IncludeTitlePage)
+	overlayBool(&out.IncludeTOCPage, high.IncludeTOCPage)
 	return out
 }
 

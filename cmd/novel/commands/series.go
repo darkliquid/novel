@@ -2,11 +2,14 @@ package commands
 
 import (
 	"fmt"
+	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/interop"
 	"github.com/darkliquid/novel/pkg/series"
 	"github.com/darkliquid/novel/pkg/stats"
 	"github.com/darkliquid/novel/pkg/storage"
@@ -28,6 +31,8 @@ var (
 	seriesSearchBook   string
 	seriesStatsFormat  string
 	seriesStatsOut     string
+	seriesEPUBFlags    epubCLIFlags
+	seriesExportBooks  []string
 )
 
 var seriesCmd = &cobra.Command{
@@ -171,6 +176,115 @@ var seriesStatsCmd = &cobra.Command{
 	},
 }
 
+var seriesExportCmd = &cobra.Command{
+	Use:   "export",
+	Short: "Export the series as an omnibus edition",
+}
+
+var seriesExportEPUBCmd = &cobra.Command{
+	Use:   "epub <out-file.epub>",
+	Short: "Export all (or selected) series books as a single NEO-styled omnibus EPUB",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		sr, err := series.OpenSeries(flagProject)
+		if err != nil {
+			return err
+		}
+		return runSeriesOmnibusExport(cmd, sr, args[0], &seriesEPUBFlags, seriesExportBooks)
+	},
+}
+
+func runSeriesOmnibusExport(
+	cmd *cobra.Command,
+	sr *series.Series,
+	outPath string,
+	f *epubCLIFlags,
+	bookFilters []string,
+) error {
+	allBooks, err := sr.OpenBooks()
+	if err != nil {
+		return err
+	}
+	books, err := filterSeriesBooks(allBooks, bookFilters)
+	if err != nil {
+		return err
+	}
+	layeredCfg, _, _ := storage.LoadLayeredConfig("", sr.Root)
+	baseEPUB := storage.MergeEPUBConfig(layeredCfg.EPUB, sr.Manifest.EPUB)
+	opts := buildOmnibusOptsFromCLIFlags(cmd, f, baseEPUB)
+	if opts.Title == "" {
+		opts.Title = sr.Manifest.Title
+	}
+	if opts.Series == "" {
+		opts.Series = sr.Manifest.Title
+	}
+	if opts.Author == "" {
+		opts.Author = sr.Manifest.Author
+	}
+	if opts.Description == "" {
+		opts.Description = sr.Manifest.Description
+	}
+	if opts.CoverImage == "" && strings.TrimSpace(sr.Manifest.CoverImage) != "" {
+		cov := strings.TrimSpace(sr.Manifest.CoverImage)
+		if !filepath.IsAbs(cov) {
+			cov = filepath.Join(sr.Root, cov)
+		}
+		opts.CoverImage = cov
+	}
+	words, err := interop.ExportOmnibusEPUB(books, outPath, opts)
+	if err != nil {
+		return err
+	}
+	if flagJSON {
+		return printJSON(map[string]any{
+			jsonKeyPath: outPath,
+			"series":    sr.Manifest.Title,
+			"books":     len(books),
+			"words":     words,
+		})
+	}
+	fmt.Printf("Exported %s omnibus (%d books, %d words) to %s\n", sr.Manifest.Title, len(books), words, outPath)
+	return nil
+}
+
+func filterSeriesBooks(all []*storage.Project, filters []string) ([]*storage.Project, error) {
+	if len(filters) == 0 {
+		return all, nil
+	}
+	var out []*storage.Project
+	seen := make(map[string]bool, len(all))
+	for _, raw := range filters {
+		tok := strings.TrimSpace(raw)
+		if tok == "" {
+			continue
+		}
+		matched := false
+		num, isNum := parseBookFilterNum(tok)
+		for i, b := range all {
+			bNum := i + 1
+			if b.Manifest.Novel != nil && b.Manifest.Novel.BookNumber > 0 {
+				bNum = b.Manifest.Novel.BookNumber
+			}
+			if (isNum && bNum == num) || b.Manifest.ID == tok || strings.EqualFold(b.Manifest.Title, tok) {
+				if !seen[b.Root] {
+					seen[b.Root] = true
+					out = append(out, b)
+				}
+				matched = true
+			}
+		}
+		if !matched {
+			return nil, fmt.Errorf("series: book %q not found in series", tok)
+		}
+	}
+	return out, nil
+}
+
+func parseBookFilterNum(raw string) (int, bool) {
+	n, err := strconv.Atoi(raw)
+	return n, err == nil && n > 0
+}
+
 func emitSeriesStats(rep series.StatsReport) error {
 	fmtName := strings.ToLower(strings.TrimSpace(seriesStatsFormat))
 	if fmtName == "" && flagJSON {
@@ -227,6 +341,11 @@ func init() {
 		StringVar(&seriesStatsFormat, "format", "", "Output format: text | json | csv | tsv | ndjson")
 	seriesStatsCmd.Flags().StringVar(&seriesStatsOut, "out", "", "Write output to file path")
 
+	registerEPUBExportFlags(seriesExportEPUBCmd, &seriesEPUBFlags, false, true)
+	seriesExportEPUBCmd.Flags().
+		StringSliceVar(&seriesExportBooks, "books", nil, "Optional book numbers, IDs, or titles to include")
+	seriesExportCmd.AddCommand(seriesExportEPUBCmd)
+
 	seriesCmd.AddCommand(
 		seriesInitCmd,
 		seriesOverviewCmd,
@@ -234,6 +353,7 @@ func init() {
 		seriesAddBookCmd,
 		seriesSearchCmd,
 		seriesStatsCmd,
+		seriesExportCmd,
 	)
 	rootCmd.AddCommand(seriesCmd)
 }

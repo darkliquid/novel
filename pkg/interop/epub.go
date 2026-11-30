@@ -30,12 +30,14 @@ type epubPackage struct {
 		Creator string `xml:"creator"`
 	} `xml:"metadata"`
 	Manifest []struct {
-		ID        string `xml:"id,attr"`
-		Href      string `xml:"href,attr"`
-		MediaType string `xml:"media-type,attr"`
+		ID         string `xml:"id,attr"`
+		Href       string `xml:"href,attr"`
+		MediaType  string `xml:"media-type,attr"`
+		Properties string `xml:"properties,attr"`
 	} `xml:"manifest>item"`
 	Spine []struct {
-		IDRef string `xml:"idref,attr"`
+		IDRef  string `xml:"idref,attr"`
+		Linear string `xml:"linear,attr"`
 	} `xml:"spine>itemref"`
 }
 
@@ -147,9 +149,11 @@ func extractEPUBSpineSections(
 ) ([]parsedChapterSection, error) {
 	manifestHref := make(map[string]string, len(pkg.Manifest))
 	manifestType := make(map[string]string, len(pkg.Manifest))
+	manifestProps := make(map[string]string, len(pkg.Manifest))
 	for _, item := range pkg.Manifest {
 		manifestHref[item.ID] = item.Href
 		manifestType[item.ID] = item.MediaType
+		manifestProps[item.ID] = item.Properties
 	}
 	opfDir := path.Dir(opfPath)
 	if opfDir == "." {
@@ -158,12 +162,18 @@ func extractEPUBSpineSections(
 
 	var sections []parsedChapterSection
 	for _, itemRef := range pkg.Spine {
+		if strings.EqualFold(itemRef.Linear, "no") {
+			continue
+		}
+		if strings.Contains(manifestProps[itemRef.IDRef], "nav") {
+			continue
+		}
 		mt := manifestType[itemRef.IDRef]
 		if mt != "" && !strings.Contains(mt, "html") {
 			continue
 		}
 		href := manifestHref[itemRef.IDRef]
-		if href == "" {
+		if href == "" || isFrontmatterEPUBItem(itemRef.IDRef, href) {
 			continue
 		}
 		entryPath := path.Clean(path.Join(opfDir, href))
@@ -175,6 +185,9 @@ func extractEPUBSpineSections(
 		if err != nil {
 			return nil, fmt.Errorf("interop: read spine item %q: %w", entryPath, err)
 		}
+		if isFrontmatterXHTML(raw) {
+			continue
+		}
 		chTitle, md, hasProse := extractXHTMLChapter(raw)
 		if !hasProse {
 			continue
@@ -185,6 +198,29 @@ func extractEPUBSpineSections(
 		})
 	}
 	return sections, nil
+}
+
+func isFrontmatterEPUBItem(idRef, href string) bool {
+	idLow := strings.ToLower(strings.TrimSpace(idRef))
+	base := strings.ToLower(path.Base(href))
+	switch idLow {
+	case "cover", "titlepage", "nav", "toc":
+		return true
+	}
+	switch base {
+	case "cover.xhtml", "cover.html", "title.xhtml", "titlepage.xhtml", "nav.xhtml", "toc.xhtml":
+		return true
+	}
+	return false
+}
+
+func isFrontmatterXHTML(raw []byte) bool {
+	lower := strings.ToLower(string(raw))
+	return strings.Contains(lower, `epub:type="titlepage"`) ||
+		strings.Contains(lower, `epub:type="cover"`) ||
+		strings.Contains(lower, `epub:type="part"`) ||
+		strings.Contains(lower, `class="titlepage"`) ||
+		strings.Contains(lower, `class="coverimg"`)
 }
 
 func extractXHTMLChapter(raw []byte) (string, string, bool) {
@@ -212,7 +248,7 @@ func extractXHTMLChapter(raw []byte) (string, string, bool) {
 		case "hr":
 			blocks = append(blocks, "***")
 			return
-		case "p", "blockquote":
+		case "p", epubTagBlockquote:
 			txt := cleanNodeText(n)
 			if txt == "" {
 				return

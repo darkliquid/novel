@@ -14,6 +14,7 @@ import (
 	"github.com/darkliquid/novel/pkg/linker"
 	novelmcp "github.com/darkliquid/novel/pkg/mcp"
 	"github.com/darkliquid/novel/pkg/series"
+	"github.com/darkliquid/novel/pkg/storage"
 	"github.com/darkliquid/novel/pkg/viz"
 )
 
@@ -316,31 +317,167 @@ var exportMarkdownCmd = &cobra.Command{
 	},
 }
 
-var (
-	exportEPUBTitle  string
-	exportEPUBAuthor string
-	exportEPUBLang   string
-)
+type epubCLIFlags struct {
+	title          string
+	subtitle       string
+	author         string
+	series         string
+	bookNum        int
+	lang           string
+	font           string
+	fontFile       string
+	indent         string
+	coverImage     string
+	dropCaps       bool
+	dialogueIndent bool
+	justify        bool
+	hyphens        bool
+	includeCover   bool
+	titlePage      bool
+	tocPage        bool
+	compositeCover bool
+	bookCovers     bool
+	omnibus        bool
+	books          []string
+}
+
+var exportEPUBFlags epubCLIFlags
+
+func registerEPUBExportFlags(cmd *cobra.Command, f *epubCLIFlags, includeSingleBookFlags, includeOmnibusFlags bool) {
+	cmd.Flags().StringVar(&f.title, "title", "", "Override EPUB book title")
+	cmd.Flags().StringVar(&f.subtitle, "subtitle", "", "Override EPUB subtitle")
+	cmd.Flags().StringVar(&f.author, "author", "", "Override EPUB creator/author")
+	if includeSingleBookFlags {
+		cmd.Flags().StringVar(&f.series, "series", "", "Override EPUB series name")
+		cmd.Flags().IntVar(&f.bookNum, "book-number", 0, "Override series book number")
+	}
+	cmd.Flags().StringVar(&f.lang, "lang", "en", "EPUB language code")
+	cmd.Flags().
+		StringVar(&f.font, "font", "", "Font preset or CSS stack (serif|georgia|palatino|garamond|literata|sans)")
+	cmd.Flags().StringVar(&f.fontFile, "font-file", "", "Optional .ttf/.otf/.woff2 font file to embed")
+	cmd.Flags().StringVar(&f.indent, "indent", "", "Paragraph first-line indent (default 1.2em)")
+	cmd.Flags().StringVar(&f.coverImage, "cover", "", "Override cover image path")
+	cmd.Flags().BoolVar(&f.dropCaps, "drop-caps", true, "Render drop caps on chapter openers")
+	cmd.Flags().
+		BoolVar(&f.dialogueIndent, "dialogue-indent", true, "Indent opening paragraphs that begin with dialogue")
+	cmd.Flags().BoolVar(&f.justify, "justify", true, "Justify body prose")
+	cmd.Flags().BoolVar(&f.hyphens, "hyphens", true, "Enable automatic hyphenation")
+	cmd.Flags().BoolVar(&f.includeCover, "include-cover", true, "Include cover image and page")
+	cmd.Flags().BoolVar(&f.titlePage, "title-page", true, "Include title page")
+	cmd.Flags().BoolVar(&f.tocPage, "toc-page", true, "Include table of contents in reading spine")
+	if includeOmnibusFlags {
+		cmd.Flags().
+			BoolVar(&f.compositeCover, "composite-cover", true, "Auto-build composite cover when --cover is omitted")
+		cmd.Flags().BoolVar(&f.bookCovers, "book-covers", true, "Include each book's cover on its omnibus opener page")
+	}
+}
+
+func buildEPUBConfigFromCLIFlags(cmd *cobra.Command, f *epubCLIFlags) (core.EPUBConfig, string) {
+	cfg := core.EPUBConfig{
+		Font:       f.font,
+		FontFile:   f.fontFile,
+		Indent:     f.indent,
+		CoverImage: f.coverImage,
+	}
+	setOptBool := func(flagName string, val bool, dst **bool) {
+		if cmd.Flags().Changed(flagName) {
+			v := val
+			*dst = &v
+		}
+	}
+	setOptBool("drop-caps", f.dropCaps, &cfg.DropCaps)
+	setOptBool("dialogue-indent", f.dialogueIndent, &cfg.DialogueIndent)
+	setOptBool("justify", f.justify, &cfg.Justify)
+	setOptBool("hyphens", f.hyphens, &cfg.Hyphens)
+	setOptBool("include-cover", f.includeCover, &cfg.IncludeCover)
+	setOptBool("title-page", f.titlePage, &cfg.IncludeTitlePage)
+	setOptBool("toc-page", f.tocPage, &cfg.IncludeTOCPage)
+	lang := ""
+	if cmd.Flags().Changed("lang") {
+		lang = f.lang
+	}
+	return cfg, lang
+}
+
+func buildOmnibusOptsFromCLIFlags(
+	cmd *cobra.Command,
+	f *epubCLIFlags,
+	baseCfg core.EPUBConfig,
+) interop.OmnibusExportOptions {
+	cliCfg, lang := buildEPUBConfigFromCLIFlags(cmd, f)
+	merged := storage.MergeEPUBConfig(cliCfg, baseCfg)
+	opts := interop.OmnibusExportOptions{
+		Title:      f.title,
+		Subtitle:   f.subtitle,
+		Author:     f.author,
+		Series:     f.series,
+		Language:   lang,
+		CoverImage: f.coverImage,
+		Config:     merged,
+	}
+	if cmd.Flags().Changed("composite-cover") {
+		v := f.compositeCover
+		opts.CompositeCover = &v
+	}
+	if cmd.Flags().Changed("book-covers") {
+		v := f.bookCovers
+		opts.IncludeBookCovers = &v
+	}
+	return opts
+}
 
 var exportEPUBCmd = &cobra.Command{
 	Use:   "epub <out-file.epub>",
-	Short: "Export the manuscript as a clean EPUB for e-readers (such as KOReader)",
+	Short: "Export a book (or --books / --omnibus series) as a NEO-styled EPUB",
 	Args:  cobra.ExactArgs(1),
-	RunE: func(_ *cobra.Command, args []string) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if exportEPUBFlags.omnibus {
+			sr, err := series.OpenSeries(flagProject)
+			if err != nil {
+				return err
+			}
+			return runSeriesOmnibusExport(cmd, sr, args[0], &exportEPUBFlags, nil)
+		}
+		if len(exportEPUBFlags.books) > 0 {
+			books := make([]*storage.Project, 0, len(exportEPUBFlags.books))
+			for _, dir := range exportEPUBFlags.books {
+				p, err := storage.OpenProject(strings.TrimSpace(dir))
+				if err != nil {
+					return err
+				}
+				books = append(books, p)
+			}
+			opts := buildOmnibusOptsFromCLIFlags(cmd, &exportEPUBFlags, core.EPUBConfig{})
+			words, err := interop.ExportOmnibusEPUB(books, args[0], opts)
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(map[string]any{jsonKeyPath: args[0], "books": len(books), "words": words})
+			}
+			fmt.Printf("Exported %d-book omnibus (%d words) to %s\n", len(books), words, args[0])
+			return nil
+		}
+
 		proj, err := openProj()
 		if err != nil {
 			return err
 		}
+		cfg, lang := buildEPUBConfigFromCLIFlags(cmd, &exportEPUBFlags)
 		words, err := interop.ExportEPUB(proj, args[0], interop.EPUBExportOptions{
-			Title:    exportEPUBTitle,
-			Author:   exportEPUBAuthor,
-			Language: exportEPUBLang,
+			Title:      exportEPUBFlags.title,
+			Subtitle:   exportEPUBFlags.subtitle,
+			Author:     exportEPUBFlags.author,
+			Series:     exportEPUBFlags.series,
+			BookNumber: exportEPUBFlags.bookNum,
+			Language:   lang,
+			Config:     cfg,
 		})
 		if err != nil {
 			return err
 		}
 		if flagJSON {
-			return printJSON(map[string]any{"path": args[0], "words": words})
+			return printJSON(map[string]any{jsonKeyPath: args[0], "words": words})
 		}
 		fmt.Printf("Exported %d words to %s\n", words, args[0])
 		return nil
@@ -446,9 +583,11 @@ func init() {
 	importCmd.PersistentFlags().
 		IntVar(&importBookNum, "book-number", 0, "1-based book number when attaching to a series")
 	importCmd.AddCommand(importMondoCmd, importMarkdownCmd, importEPUBCmd)
-	exportEPUBCmd.Flags().StringVar(&exportEPUBTitle, "title", "", "Override EPUB book title")
-	exportEPUBCmd.Flags().StringVar(&exportEPUBAuthor, "author", "", "Override EPUB creator/author")
-	exportEPUBCmd.Flags().StringVar(&exportEPUBLang, "lang", "en", "EPUB language code")
+	registerEPUBExportFlags(exportEPUBCmd, &exportEPUBFlags, true, true)
+	exportEPUBCmd.Flags().
+		BoolVar(&exportEPUBFlags.omnibus, "omnibus", false, "Export the linked series as a multi-book omnibus EPUB")
+	exportEPUBCmd.Flags().
+		StringSliceVar(&exportEPUBFlags.books, "books", nil, "Export specific book directories as an omnibus EPUB")
 	exportCmd.AddCommand(exportMarkdownCmd, exportBibleCmd, exportEPUBCmd)
 
 	mcpCmd.Flags().StringVar(&mcpPolicy, "policy", "", "Write policy override: ask|comment-only|autonomous")

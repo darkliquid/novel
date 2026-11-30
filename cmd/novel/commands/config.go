@@ -45,7 +45,7 @@ var configShowCmd = &cobra.Command{
 }
 
 var configPathCmd = &cobra.Command{
-	Use:   "path",
+	Use:   jsonKeyPath,
 	Short: "Print candidate configuration file paths in precedence order",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		absProj, _ := filepath.Abs(flagProject)
@@ -116,6 +116,7 @@ func runConfigShow(_ *cobra.Command, _ []string) error {
 				"sync":          effSync,
 				"embed":         proj.EffectiveEmbedConfig(),
 				"reviewSync":    proj.EffectiveReviewSyncConfig(),
+				"epub":          proj.EffectiveEPUBConfig(),
 				"configSources": proj.ConfigSources,
 			})
 		}

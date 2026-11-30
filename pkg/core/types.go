@@ -197,6 +197,22 @@ type ReviewSyncConfig struct {
 	PrefixMap   map[string]ReaderRule `json:"prefixMap,omitempty"`
 }
 
+// EPUBConfig configures typography, cover, drop caps, and metadata in EPUB exports.
+type EPUBConfig struct {
+	Language         string `json:"language,omitempty"`
+	Font             string `json:"font,omitempty"`     // serif | georgia | palatino | garamond | literata | sans | custom CSS font-family
+	FontFile         string `json:"fontFile,omitempty"` // Optional .ttf/.otf/.woff2 path to embed in the EPUB
+	Indent           string `json:"indent,omitempty"`   // Paragraph indent (default "1.2em")
+	DropCaps         *bool  `json:"dropCaps,omitempty"`
+	DialogueIndent   *bool  `json:"dialogueIndent,omitempty"`
+	Justify          *bool  `json:"justify,omitempty"`
+	Hyphens          *bool  `json:"hyphens,omitempty"`
+	IncludeCover     *bool  `json:"includeCover,omitempty"`
+	CoverImage       string `json:"coverImage,omitempty"`
+	IncludeTitlePage *bool  `json:"includeTitlePage,omitempty"`
+	IncludeTOCPage   *bool  `json:"includeTocPage,omitempty"`
+}
+
 // StudioConfig stores terminal UI defaults and customizable action-to-key bindings.
 type StudioConfig struct {
 	ColumnWidth string              `json:"columnWidth,omitempty"`
@@ -217,6 +233,7 @@ type LocalConfig struct {
 	Embed       EmbedConfig      `json:"embed,omitzero"`
 	Studio      StudioConfig     `json:"studio,omitzero"`
 	ReviewSync  ReviewSyncConfig `json:"reviewSync,omitzero"`
+	EPUB        EPUBConfig       `json:"epub,omitzero"`
 }
 
 // EffectiveAuthor returns Author if set, falling back to AuthorInfo.Name.
@@ -239,6 +256,7 @@ type NovelMeta struct {
 	Embed         EmbedConfig      `json:"embed,omitzero"`
 	Sync          SyncConfig       `json:"sync,omitzero"`
 	ReviewSync    ReviewSyncConfig `json:"reviewSync,omitzero"`
+	EPUB          EPUBConfig       `json:"epub,omitzero"`
 }
 
 // SeriesBookEntry records one novel linked into a shared-world series.
@@ -255,11 +273,13 @@ type SeriesManifest struct {
 	Title       string            `json:"title"`
 	Author      string            `json:"author"`
 	Description string            `json:"description,omitempty"`
+	CoverImage  string            `json:"coverImage,omitempty"`
 	Created     string            `json:"created"`
 	Modified    string            `json:"modified"`
 	Books       []SeriesBookEntry `json:"books"`
 	WritePolicy WritePolicy       `json:"writePolicy,omitempty"`
 	Embed       EmbedConfig       `json:"embed,omitzero"`
+	EPUB        EPUBConfig        `json:"epub,omitzero"`
 }
 
 // BookManifest represents book.json in full NEO Editor compatibility.
