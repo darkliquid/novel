@@ -72,8 +72,8 @@ description = "Scan dependencies for known vulnerabilities with govulncheck"
 run = "mkdir -p .tmp && go run golang.org/x/vuln/cmd/govulncheck@latest ./..."
 
 [tasks.check]
-description = "Run lint, unit tests, and pure-Go race detection"
-depends = ["lint", "test", "race"]
+description = "Run lint, vulnerability scan, unit tests, and pure-Go race detection"
+depends = ["lint", "vuln", "test", "race"]
 
 [tasks.ci]
 description = "Run full local CI pipeline"

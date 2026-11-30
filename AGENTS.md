@@ -29,7 +29,7 @@ Operational conventions and design boundaries for developing `novel`. Follow the
 ## Code Standards & Verification
 
 - **Match `.golangci.yml` on the first pass:** Write short, shallow functions (`funlen <= 120 lines / 65 statements`, `gocognit <= 25`, `golines <= 120`), extract named constants instead of magic numbers (`mnd`), avoid mutable package globals/inits under `pkg/`, keep return values unnamed, and handle switches exhaustively.
-- **Test before reporting done:** Run `mise run check` (lint + unit tests + pure-Go `racedetector test ./...` with `CGO_ENABLED=0`) and verify the build after edits; for TUI changes, also verify a `--once` render at wide and standard terminal sizes.
+- **Test before reporting done:** Run `mise run check` (lint + `govulncheck` + unit tests + pure-Go `racedetector test ./...` with `CGO_ENABLED=0`) and verify the build after edits; for TUI changes, also verify a `--once` render at wide and standard terminal sizes.
 - **Stage cleanly:** Leave untracked user scratch scripts or local sample novels untouched when committing.
 
 ## Reference Pointers
