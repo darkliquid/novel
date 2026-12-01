@@ -31,18 +31,69 @@ const (
 	keyNamePgDown    = "pgdown"
 	keyNameHome      = "home"
 	keyNameEnd       = "end"
+	keyNameCtrlP     = "ctrl+p"
+	cmdNameComment   = "comment"
 
-	actionLeader         = "leader"
-	actionCommandPalette = "command_palette"
-	actionInsert         = "insert"
-	actionCommand        = "command"
-	actionEnterReview    = "enter_review"
-	actionNewScene       = "new_scene"
-	actionNewNote        = "new_note"
-	actionSearch         = "search"
-	actionHelp           = "help"
-	actionQuit           = "quit"
-	actionReload         = "reload"
+	actionLeader          = "leader"
+	actionCommandPalette  = "command_palette"
+	actionInsert          = "insert"
+	actionInsertBelow     = "insert_below"
+	actionInsertAbove     = "insert_above"
+	actionCommand         = "command"
+	actionEnterReview     = "enter_review"
+	actionNewScene        = "new_scene"
+	actionNewNote         = "new_note"
+	actionSearch          = "search"
+	actionHelp            = "help"
+	actionQuit            = "quit"
+	actionReload          = "reload"
+	actionViewManuscript  = "view_manuscript"
+	actionViewBible       = "view_bible"
+	actionViewOutline     = "view_outline"
+	actionViewStats       = "view_stats"
+	actionViewSearch      = "view_search"
+	actionNextView        = "next_view"
+	actionPrevView        = "prev_view"
+	actionToggleEntities  = "toggle_entities"
+	actionToggleAttr      = "toggle_attribution"
+	actionToggleComments  = "toggle_comments"
+	actionToggleTags      = "toggle_tags"
+	actionToggleLint      = "toggle_lint"
+	actionToggleZen       = "toggle_zen"
+	actionToggleSpine     = "toggle_spine"
+	actionCycleWidth      = "cycle_width"
+	actionWidenCol        = "widen_col"
+	actionNarrowCol       = "narrow_col"
+	actionToggleFollow    = "toggle_follow"
+	actionAddComment      = "add_comment"
+	actionResolveComment  = "resolve_comment"
+	actionNextTag         = "next_tag"
+	actionPrevTag         = "prev_tag"
+	actionTagSlow         = "tag_slow"
+	actionTagConfusing    = "tag_confusing"
+	actionTagClunky       = "tag_clunky"
+	actionClearTag        = "clear_tag"
+	actionInspect         = "inspect"
+	actionNextLink        = "next_link"
+	actionPrevLink        = "prev_link"
+	actionToggleLinks     = "toggle_links"
+	actionToggleCorkboard = "toggle_corkboard"
+	actionFilterBible     = "filter_bible"
+	actionBackNote        = "back_note"
+	actionLineDown        = "line_down"
+	actionLineUp          = "line_up"
+	actionPageDown        = "page_down"
+	actionPageUp          = "page_up"
+	actionSceneStart      = "scene_start"
+	actionSceneEnd        = "scene_end"
+	actionNovelStart      = "novel_start"
+	actionNovelEnd        = "novel_end"
+	actionNextScene       = "next_scene"
+	actionPrevScene       = "prev_scene"
+	actionNextChapter     = "next_chapter"
+	actionPrevChapter     = "prev_chapter"
+	actionNextAct         = "next_act"
+	actionPrevAct         = "prev_act"
 
 	catCore       = "Core"
 	catPalette    = "Palette"
@@ -229,7 +280,7 @@ func coreAndNavActions() []ActionSpec {
 		{
 			ID: actionCommandPalette, Category: catPalette, Title: "Command Palette",
 			Keywords: actionKeywords("commands actions search fuzzy menu"), Command: ":palette",
-			ModalDefault: []string{"ctrl+p", "<leader> <leader>"}, ClassicDef: []string{"ctrl+p"},
+			ModalDefault: []string{keyNameCtrlP, "<leader> <leader>"}, ClassicDef: []string{keyNameCtrlP},
 		},
 		{
 			ID: keyNameDown, Category: catNavigation, Title: "Next Paragraph / Item",
@@ -600,9 +651,9 @@ func DefaultKeybindingsForPreset(preset string) map[string][]string {
 	return out
 }
 
-// NewKeyMap builds a studioKeyMap applying overrides onto the classic preset for Task 2 compatibility.
+// NewKeyMap builds a studioKeyMap applying overrides onto the default modal preset.
 func NewKeyMap(overrides map[string][]string) studioKeyMap {
-	return NewKeyMapWithPreset(KeymapPresetClassic, overrides)
+	return NewKeyMapWithPreset(KeymapPresetModal, overrides)
 }
 
 // NewKeyMapWithPreset resolves all canonical actions for the selected preset, expands <leader>,
@@ -870,7 +921,7 @@ func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 		{"insert_above", &k.InsertAbove, "O", "O", "insert above"},
 		{actionNewScene, &k.NewItem, "S", "S", "new scene"},
 		{actionNewNote, &k.NewNote, "", "", "new note"},
-		{"add_comment", &k.AddComment, "C", "C", "comment"},
+		{"add_comment", &k.AddComment, "C", "C", cmdNameComment},
 		{"resolve_comment", &k.ResolveComment, "R", "R", "resolve"},
 		{"editor_save", &k.EditorSave, "C-s", "C-s", "save"},
 		{"editor_cancel", &k.EditorCancel, "Esc", "Esc", "cancel"},

@@ -221,6 +221,9 @@ func subBarLayerPillBounds(pal studioPalette, st ViewState) []xHitSpan {
 }
 
 func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
+	if m.state.PaletteOpen {
+		return m.handlePaletteMouseClick(msg)
+	}
 	if msg.Button != tea.MouseLeft || m.hasActiveModalInput() {
 		return m, nil
 	}
@@ -243,6 +246,39 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 			m.keepManuscriptCursorVisible()
 			m.broadcastFocus()
 		}
+	}
+	return m, nil
+}
+
+func (m *Model) handlePaletteMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
+	if msg.Button != tea.MouseLeft {
+		return m, nil
+	}
+	_, width, _, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
+	bodyY := countLines(topChrome)
+	if isZenManuscript(m.state) {
+		bodyY = 0
+	}
+	leftPad, cardW, topPad, firstRowY, visibleStart, visibleEnd := paletteLayoutBounds(
+		m.state.PaletteEntries,
+		m.state.PaletteIdx,
+		width,
+		innerHeight,
+	)
+	chrome := paletteChromeRows
+	if innerHeight < paletteChromeRows+1 {
+		chrome = paletteInteriorChrome
+	}
+	cardH := max(1, visibleEnd-visibleStart) + chrome
+	relY := msg.Y - bodyY
+	insideCard := msg.X >= leftPad && msg.X < leftPad+cardW && relY >= topPad && relY < topPad+cardH
+	if !insideCard {
+		return m, m.closeCommandPalette(true)
+	}
+	rowOffset := relY - firstRowY
+	if len(m.state.PaletteEntries) > 0 && rowOffset >= 0 && rowOffset < visibleEnd-visibleStart {
+		m.state.PaletteIdx = visibleStart + rowOffset
+		return m, m.runSelectedPaletteEntry()
 	}
 	return m, nil
 }
@@ -325,6 +361,7 @@ func (m *Model) toggleQuickReviewMode() {
 	} else {
 		m.state.StatusBanner = "quick review OFF"
 	}
+	m.syncMode()
 }
 
 func centeredSpanLeftPad(termWidth, spanW int) int {
@@ -746,6 +783,16 @@ func collectDistinctChapterNums(scenes []SceneViewData) []int {
 }
 
 func (m *Model) handleMouseWheelMsg(msg tea.MouseWheelMsg) *Model {
+	if m.state.PaletteOpen {
+		if len(m.state.PaletteEntries) > 0 {
+			delta := 1
+			if msg.Button == tea.MouseWheelUp {
+				delta = -1
+			}
+			m.state.PaletteIdx = clampIndex(m.state.PaletteIdx+delta, len(m.state.PaletteEntries))
+		}
+		return m
+	}
 	if m.hasActiveModalInput() {
 		return m
 	}

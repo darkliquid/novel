@@ -20,12 +20,15 @@ import (
 )
 
 const (
-	pollInterval   = 500 * time.Millisecond
-	pageJumpCount  = 5
-	searchInputPad = 32
-	jumpInputPad   = 44
-	minSearchWidth = 20
-	dotSpecParts   = 2
+	pollInterval            = 500 * time.Millisecond
+	pageJumpCount           = 5
+	searchInputPad          = 32
+	jumpInputPad            = 44
+	paletteInputPad         = 18
+	minSearchWidth          = 20
+	dotSpecParts            = 2
+	legacyKeybindingsBanner = "Legacy keybindings detected — run 'novel studio keys migrate' or press ?"
+	unboundSequenceBanner   = "unbound sequence"
 )
 
 // Options configures how novel studio initializes and synchronizes focus.
@@ -38,7 +41,9 @@ type Options struct {
 	Follow       bool
 	ColumnWidth  int
 	Theme        core.StudioThemeConfig
+	KeymapPreset string
 	KeyOverrides map[string][]string
+	Interactive  bool
 	Width        int
 	Height       int
 }
@@ -56,6 +61,8 @@ type Model struct {
 	jumpInput           textinput.Model
 	promptInput         textinput.Model
 	bibleFilterInput    textinput.Model
+	paletteInput        textinput.Model
+	palettePrevMode     StudioMode
 	editor              textarea.Model
 	bibleForm           *bibleFormState
 	sceneSheetForm      *sceneSheetFormState
@@ -65,6 +72,60 @@ type Model struct {
 	activeLeaseResource string
 	activeLeaseToken    string
 	sessionSnapTaken    bool
+}
+
+func resolveModelPreset(snap *DataSnapshot, opts Options) string {
+	raw := strings.TrimSpace(opts.KeymapPreset)
+	if raw == "" && snap != nil && snap.Project != nil {
+		raw = strings.TrimSpace(snap.Project.Config.Studio.KeymapPreset)
+	}
+	preset, err := ParseKeymapPreset(raw)
+	if err != nil {
+		return KeymapPresetModal
+	}
+	return preset
+}
+
+func resolveModelColumnWidth(snap *DataSnapshot, opts Options) (int, bool) {
+	colW := opts.ColumnWidth
+	customWidthSet := opts.ColumnWidth != 0 && opts.ColumnWidth != ColWidth80
+	if colW == 0 && snap != nil && snap.Project != nil && snap.Project.Config.Studio.ColumnWidth != "" {
+		if parsed, err := ParseColumnWidth(snap.Project.Config.Studio.ColumnWidth); err == nil {
+			colW = parsed
+		}
+	}
+	if colW == 0 {
+		colW = ColWidth80
+	}
+	return colW, customWidthSet
+}
+
+func paletteInputWidth(termWidth int) int {
+	return max(minSearchWidth, min(maxPaletteCardWidth, termWidth)-paletteInputPad)
+}
+
+func initStudioTextInputs(w int) (textinput.Model, textinput.Model, textinput.Model, textinput.Model) {
+	ti := textinput.New()
+	ti.Prompt = "Search: "
+	ti.Placeholder = "title, name, or phrase"
+	ti.SetWidth(max(minSearchWidth, w-searchInputPad))
+
+	ji := textinput.New()
+	ji.Prompt = ":"
+	ji.Placeholder = "start, end, ch2, 2.1, #5, p8, entities, theme:nord"
+	ji.SetWidth(max(minSearchWidth, w-jumpInputPad))
+
+	bf := textinput.New()
+	bf.Prompt = "Filter Bible: "
+	bf.Placeholder = "name, alias, or type (char/location/faction/object)"
+	bf.SetWidth(max(minSearchWidth, w-searchInputPad))
+
+	pi := textinput.New()
+	pi.Prompt = "Palette: "
+	pi.Placeholder = "type to filter actions or themes..."
+	pi.SetWidth(paletteInputWidth(w))
+
+	return ti, ji, bf, pi
 }
 
 // NewModel builds an initialized Model for the given project snapshot and options.
@@ -89,35 +150,14 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 	if keyOverrides == nil && snap != nil && snap.Project != nil {
 		keyOverrides = snap.Project.Config.Studio.Keybindings
 	}
-	colW := opts.ColumnWidth
-	customWidthSet := opts.ColumnWidth != 0 && opts.ColumnWidth != ColWidth80
-	if colW == 0 && snap != nil && snap.Project != nil && snap.Project.Config.Studio.ColumnWidth != "" {
-		if parsed, err := ParseColumnWidth(snap.Project.Config.Studio.ColumnWidth); err == nil {
-			colW = parsed
-		}
-	}
-	if colW == 0 {
-		colW = ColWidth80
-	}
+	preset := resolveModelPreset(snap, opts)
+	km := NewKeyMapWithPreset(preset, keyOverrides)
+	colW, customWidthSet := resolveModelColumnWidth(snap, opts)
 	themeCfg := opts.Theme
 	if themeCfg == (core.StudioThemeConfig{}) && snap != nil && snap.Project != nil {
 		themeCfg = snap.Project.Config.Studio.Theme
 	}
-	ti := textinput.New()
-	ti.Prompt = "Search: "
-	ti.Placeholder = "title, name, or phrase"
-	ti.SetWidth(max(minSearchWidth, w-searchInputPad))
-
-	ji := textinput.New()
-	ji.Prompt = "Jump: "
-	ji.Placeholder = "start, end, ch2, 2.1, #5, act2, p8, theme:nord"
-	ji.SetWidth(max(minSearchWidth, w-jumpInputPad))
-
-	bf := textinput.New()
-	bf.Prompt = "Filter Bible: "
-	bf.Placeholder = "name, alias, or type (char/location/faction/object)"
-	bf.SetWidth(max(minSearchWidth, w-searchInputPad))
-
+	ti, ji, bf, pi := initStudioTextInputs(w)
 	vpHeight := max(minProseViewportLines, h-outerBottomLines-minListRows)
 	m := &Model{
 		projectRoot:      snap.Project.Root,
@@ -126,21 +166,34 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 		searchInput:      ti,
 		jumpInput:        ji,
 		bibleFilterInput: bf,
-		keys:             NewKeyMap(keyOverrides),
+		paletteInput:     pi,
+		keys:             km,
 		state: ViewState{
-			View:           view,
-			ParaIdx:        opts.ParaIdx,
-			Layers:         layers,
-			Follow:         opts.Follow,
-			ColumnWidth:    colW,
-			CustomWidthSet: customWidthSet,
-			Theme:          themeCfg,
-			KeyOverrides:   keyOverrides,
-			Width:          w,
-			Height:         h,
+			View:              view,
+			Mode:              ModeNormal,
+			KeymapPreset:      preset,
+			ShowOnboardingTip: opts.Interactive && preset == KeymapPresetModal,
+			ParaIdx:           opts.ParaIdx,
+			Layers:            layers,
+			Follow:            opts.Follow,
+			ColumnWidth:       colW,
+			CustomWidthSet:    customWidthSet,
+			Theme:             themeCfg,
+			KeyOverrides:      keyOverrides,
+			Width:             w,
+			Height:            h,
 		},
 	}
+	if len(km.LegacyWarnings) > 0 && m.state.StatusBanner == "" {
+		m.state.StatusBanner = legacyKeybindingsBanner
+	}
 	m.initEditorAndPrompt(w, h, colW)
+	m.applyInitialFocus(snap, opts)
+	m.keepManuscriptCursorVisible()
+	return m
+}
+
+func (m *Model) applyInitialFocus(snap *DataSnapshot, opts Options) {
 	if opts.Scene != "" {
 		if idx := snap.FindSceneIndex(opts.Scene); idx >= 0 {
 			m.state.SceneIdx = idx
@@ -159,8 +212,6 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 			m.lastStateMtime = stateFileModTime(m.projectRoot)
 		}
 	}
-	m.keepManuscriptCursorVisible()
-	return m
 }
 
 // State returns a snapshot of the model's current ViewState for rendering or testing.
@@ -189,6 +240,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.jumpInput.SetWidth(max(minSearchWidth, ev.Width-jumpInputPad))
 		m.promptInput.SetWidth(max(minSearchWidth, ev.Width-promptInputPad))
 		m.bibleFilterInput.SetWidth(max(minSearchWidth, ev.Width-searchInputPad))
+		m.paletteInput.SetWidth(paletteInputWidth(ev.Width))
 		m.configureEditorSize(ev.Width, ev.Height, m.state.ColumnWidth)
 		m.keepManuscriptCursorVisible()
 		return m, nil
@@ -253,67 +305,583 @@ func (m *Model) buildCurrentBibleViewport() (viewport.Model, int, int, bool) {
 	return vp, totalLines, availLines, true
 }
 
-func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if m.state.EditMode != EditNone {
-		return m.handleEditorKey(msg)
+func (m *Model) isReviewMode() bool {
+	return m.state.QuickReview && m.state.View == ViewManuscript
+}
+
+func (m *Model) hasActiveSingleLineInput() bool {
+	return m.state.PromptMode != PromptNone ||
+		m.bibleFilterInput.Focused() ||
+		m.searchInput.Focused() ||
+		m.jumpInput.Focused()
+}
+
+func (m *Model) syncMode() {
+	switch {
+	case m.state.PaletteOpen:
+		m.state.Mode = ModeCommand
+	case m.state.EditMode != EditNone:
+		m.state.Mode = ModeInsert
+	case m.hasActiveSingleLineInput():
+		m.state.Mode = ModeCommand
+	case m.isReviewMode():
+		m.state.Mode = ModeReview
+	default:
+		m.state.Mode = ModeNormal
 	}
-	if m.state.PromptMode != PromptNone {
-		return m.handlePromptKey(msg)
+}
+
+func (m *Model) openCommandPalette() tea.Cmd {
+	m.palettePrevMode = effectiveStudioMode(m.state)
+	if isManuscriptEditMode(m.state.EditMode) && m.editor.Focused() {
+		m.editor.Blur()
+		m.state.EditorView = m.editor.View()
 	}
-	if m.bibleFilterInput.Focused() {
-		return m.handleBibleFilterKey(msg)
+	m.state.LeaderPrefix = nil
+	m.state.ShowOnboardingTip = false
+	m.state.ShowFullHelp = false
+	m.state.PaletteOpen = true
+	m.state.PaletteIdx = 0
+	m.state.Mode = ModeCommand
+	m.paletteInput.SetValue("")
+	cmd := m.paletteInput.Focus()
+	m.refreshPaletteEntries()
+	return cmd
+}
+
+func (m *Model) closeCommandPalette(restoreFocus bool) tea.Cmd {
+	m.paletteInput.Blur()
+	m.paletteInput.SetValue("")
+	m.state.PaletteOpen = false
+	m.state.PaletteQuery = ""
+	m.state.PaletteIdx = 0
+	m.state.PaletteView = ""
+	m.state.PaletteEntries = nil
+	m.state.Mode = m.palettePrevMode
+	if restoreFocus && m.palettePrevMode == ModeInsert && isManuscriptEditMode(m.state.EditMode) {
+		cmd := m.editor.Focus()
+		m.state.EditorView = m.editor.View()
+		return cmd
 	}
-	if m.searchInput.Focused() {
-		return m.handleSearchKey(msg)
+	return nil
+}
+
+func (m *Model) refreshPaletteEntries() {
+	m.state.PaletteQuery = m.paletteInput.Value()
+	m.state.PaletteView = m.paletteInput.View()
+	m.state.PaletteEntries = FuzzyMatchPalette(BuildPaletteEntries(m.keys, nil), m.state.PaletteQuery)
+	m.state.PaletteIdx = clampIndex(m.state.PaletteIdx, len(m.state.PaletteEntries))
+}
+
+func (m *Model) runSelectedPaletteEntry() tea.Cmd {
+	if len(m.state.PaletteEntries) == 0 {
+		return m.closeCommandPalette(true)
 	}
-	if m.jumpInput.Focused() {
-		return m.handleJumpKey(msg)
+	idx := clampIndex(m.state.PaletteIdx, len(m.state.PaletteEntries))
+	entry := m.state.PaletteEntries[idx]
+	m.closeCommandPalette(false)
+	actionCmd := m.executeActionID(entry.ActionID)
+	m.syncMode()
+	if m.state.Mode == ModeInsert && isManuscriptEditMode(m.state.EditMode) && !m.editor.Focused() {
+		focusCmd := m.editor.Focus()
+		m.state.EditorView = m.editor.View()
+		return tea.Batch(actionCmd, focusCmd)
 	}
-	if cmd, handled := m.handleOverlayOrActionKey(msg); handled {
+	return actionCmd
+}
+
+func (m *Model) handlePaletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch normalizeKeyToken(msg.String()) {
+	case keyNameEsc:
+		return m, m.closeCommandPalette(true)
+	case keyNameEnter:
+		return m, m.runSelectedPaletteEntry()
+	case keyNameDown, "ctrl+j", "ctrl+n":
+		if len(m.state.PaletteEntries) > 0 {
+			m.state.PaletteIdx = clampIndex(m.state.PaletteIdx+1, len(m.state.PaletteEntries))
+		}
+		return m, nil
+	case keyNameUp, "ctrl+k", keyNameCtrlP:
+		if len(m.state.PaletteEntries) > 0 {
+			m.state.PaletteIdx = clampIndex(m.state.PaletteIdx-1, len(m.state.PaletteEntries))
+		}
+		return m, nil
+	default:
+		var cmd tea.Cmd
+		m.paletteInput, cmd = m.paletteInput.Update(msg)
+		m.refreshPaletteEntries()
 		return m, cmd
+	}
+}
+
+func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.state.PaletteOpen {
+		return m.handlePaletteKey(msg)
+	}
+	if !m.hasActiveSingleLineInput() && m.keys.MatchesDirect(actionCommandPalette, msg.String()) {
+		return m, m.openCommandPalette()
+	}
+	if m.state.EditMode != EditNone {
+		mdl, cmd := m.handleEditorKey(msg)
+		m.syncMode()
+		return mdl, cmd
+	}
+	if mdl, cmd, handled := m.handleSingleLineInputKey(msg); handled {
+		m.syncMode()
+		return mdl, cmd
+	}
+	if len(m.state.LeaderPrefix) > 0 {
+		cmd := m.handleLeaderContinuationKey(msg)
+		m.syncMode()
+		return m, cmd
+	}
+	if m.shouldStartLeader(msg) {
+		m.state.LeaderPrefix = []string{m.keys.LeaderKey}
+		m.state.ShowOnboardingTip = false
+		m.state.StatusBanner = ""
+		return m, nil
+	}
+	if m.isReviewMode() {
+		cmd := m.handleReviewModeKey(msg)
+		m.syncMode()
+		return m, cmd
+	}
+	cmd, handled := m.handleNormalKey(msg)
+	if !handled {
+		if hint, ok := m.keys.RetiredClassicHint(msg.String()); ok {
+			m.state.StatusBanner = hint
+		}
+	}
+	m.syncMode()
+	return m, cmd
+}
+
+func (m *Model) handleSingleLineInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
+	switch {
+	case m.state.PromptMode != PromptNone:
+		mdl, cmd := m.handlePromptKey(msg)
+		return mdl, cmd, true
+	case m.bibleFilterInput.Focused():
+		mdl, cmd := m.handleBibleFilterKey(msg)
+		return mdl, cmd, true
+	case m.searchInput.Focused():
+		mdl, cmd := m.handleSearchKey(msg)
+		return mdl, cmd, true
+	case m.jumpInput.Focused():
+		mdl, cmd := m.handleJumpKey(msg)
+		return mdl, cmd, true
+	default:
+		return m, nil, false
+	}
+}
+
+func (m *Model) shouldStartLeader(msg tea.KeyPressMsg) bool {
+	return m.keys.LeaderKey != "" &&
+		!m.isReviewMode() &&
+		normalizeKeyToken(msg.String()) == m.keys.LeaderKey &&
+		m.keys.HasLeaderPrefix([]string{m.keys.LeaderKey})
+}
+
+func (m *Model) handleLeaderContinuationKey(msg tea.KeyPressMsg) tea.Cmd {
+	tok := normalizeKeyToken(msg.String())
+	if tok == keyNameEsc {
+		m.state.LeaderPrefix = nil
+		return nil
+	}
+	if tok == "" {
+		m.state.LeaderPrefix = nil
+		m.state.StatusBanner = unboundSequenceBanner
+		return nil
+	}
+	nextSeq := append(slices.Clone(m.state.LeaderPrefix), tok)
+	if actionID, ok := m.keys.MatchLeaderSequence(nextSeq); ok {
+		m.state.LeaderPrefix = nil
+		m.state.ShowOnboardingTip = false
+		m.state.StatusBanner = ""
+		return m.executeActionID(actionID)
+	}
+	if m.keys.HasLeaderPrefix(nextSeq) {
+		m.state.LeaderPrefix = nextSeq
+		return nil
+	}
+	m.state.LeaderPrefix = nil
+	m.state.StatusBanner = unboundSequenceBanner
+	return nil
+}
+
+func (m *Model) handleReviewModeKey(msg tea.KeyPressMsg) tea.Cmd {
+	keyStr := normalizeKeyToken(msg.String())
+	if cmd, handled := m.handleReviewTagOrCommentKey(keyStr); handled {
+		return cmd
+	}
+	switch {
+	case key.Matches(msg, m.keys.Quit):
+		return tea.Quit
+	case key.Matches(msg, m.keys.Help):
+		return m.executeActionID(actionHelp)
+	case key.Matches(msg, m.keys.Jump):
+		return m.executeActionID(actionCommand)
+	case key.Matches(msg, m.keys.LineDown, m.keys.LineUp):
+		return m.handleLineScrollKey(msg)
+	case m.isMovementKey(msg):
+		m.state.StatusBanner = ""
+		m.moveCursorKey(msg)
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+	}
+	return nil
+}
+
+func (m *Model) handleReviewTagOrCommentKey(keyStr string) (tea.Cmd, bool) {
+	switch {
+	case keyStr == keyNameEsc || m.keys.MatchesDirect(actionEnterReview, keyStr):
+		m.state.QuickReview = false
+		m.state.Mode = ModeNormal
+		m.state.StatusBanner = "quick review OFF"
+		m.broadcastFocus()
+		return nil, true
+	case m.keys.MatchesDirect(actionTagSlow, keyStr):
+		m.toggleParagraphReviewTag(core.ReviewTagSlow)
+	case m.keys.MatchesDirect(actionTagConfusing, keyStr):
+		m.toggleParagraphReviewTag(core.ReviewTagConfusing)
+	case m.keys.MatchesDirect(actionTagClunky, keyStr):
+		m.toggleParagraphReviewTag(core.ReviewTagClunky)
+	case keyStr == "c" || m.keys.MatchesDirect(actionAddComment, keyStr):
+		return m.beginPrompt(PromptAddComment), true
+	case keyStr == "r" || keyStr == "R" || m.keys.MatchesDirect(actionResolveComment, keyStr):
+		m.resolveActiveComment()
+	case keyStr == "x" || keyStr == "X" || keyStr == keyNameBackspace || m.keys.MatchesDirect(actionClearTag, keyStr):
+		m.clearParagraphReviewTags()
+	case keyStr == "n" || keyStr == "." || m.keys.MatchesDirect(actionNextTag, keyStr):
+		m.stepTaggedParagraph(1, "")
+		return nil, true
+	case keyStr == "p" || keyStr == "," || m.keys.MatchesDirect(actionPrevTag, keyStr):
+		m.stepTaggedParagraph(-1, "")
+		return nil, true
+	default:
+		return nil, false
+	}
+	m.keepManuscriptCursorVisible()
+	m.broadcastFocus()
+	return nil, true
+}
+
+func (m *Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if cmd, handled := m.handleOverlayOrActionKey(msg); handled {
+		return cmd, true
 	}
 	m.state.StatusBanner = ""
 	if m.handleNavOrToggleKey(msg) {
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
+		return nil, true
 	}
-	return m, nil
+	return nil, false
+}
+
+func (m *Model) executeActionID(actionID string) tea.Cmd {
+	if preset, ok := strings.CutPrefix(actionID, "theme:"); ok {
+		preset = strings.TrimSpace(preset)
+		if preset != "" {
+			m.state.Theme = core.StudioThemeConfig{Preset: preset}
+			m.state.StatusBanner = "theme:" + DeriveThemeColors(m.state.Theme).Preset
+		}
+		return nil
+	}
+	id := resolveCanonicalActionID(actionID)
+	if m.executeViewAction(id) || m.executeLayerOrToggleAction(id) {
+		return nil
+	}
+	if cmd, handled := m.executePromptOrEditAction(id); handled {
+		return cmd
+	}
+	m.executeNavOrReviewAction(id)
+	return nil
+}
+
+func (m *Model) executeViewAction(id string) bool {
+	switch id {
+	case actionViewManuscript:
+		m.switchView(ViewManuscript)
+	case actionViewBible:
+		m.switchView(ViewBible)
+	case actionViewOutline:
+		m.switchView(ViewOutline)
+	case actionViewStats:
+		m.switchView(ViewStats)
+	case actionViewSearch:
+		m.switchView(ViewSearch)
+	case actionNextView:
+		m.cycleView(1)
+		m.afterViewChange()
+	case actionPrevView:
+		m.cycleView(-1)
+		m.afterViewChange()
+	default:
+		return false
+	}
+	return true
+}
+
+func (m *Model) executeLayerOrToggleAction(id string) bool {
+	switch id {
+	case actionToggleEntities:
+		m.toggleDisplayLayer(LayerEntities)
+	case actionToggleAttr:
+		m.toggleDisplayLayer(LayerAttribution)
+	case actionToggleComments:
+		m.toggleDisplayLayer(LayerComments)
+	case actionToggleTags:
+		m.toggleDisplayLayer(LayerTags)
+	case actionToggleLint:
+		m.toggleDisplayLayer(LayerLint)
+	case actionToggleZen:
+		m.toggleZenMode()
+	case actionToggleSpine:
+		m.state.SpineOpen = !m.state.SpineOpen
+		m.state.View = ViewManuscript
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+	case actionCycleWidth:
+		m.cycleColumnWidth()
+		m.applyWidthChange()
+	case actionWidenCol:
+		m.adjustColumnWidth(ColWidthStep)
+		m.applyWidthChange()
+	case actionNarrowCol:
+		m.adjustColumnWidth(-ColWidthStep)
+		m.applyWidthChange()
+	case actionToggleFollow:
+		m.state.Follow = !m.state.Follow
+		m.state.StatusBanner = ""
+	case actionToggleLinks:
+		if m.state.View == ViewStats {
+			m.state.StatsExpandChaps = !m.state.StatsExpandChaps
+		} else {
+			m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
+		}
+	case actionToggleCorkboard:
+		if m.state.View == ViewStats {
+			m.toggleStatsTab(1)
+		} else {
+			m.state.OutlineCorkboard = !m.state.OutlineCorkboard
+		}
+	case actionReload:
+		m.reloadSnapshot()
+		m.state.StatusBanner = "reloaded"
+	case actionHelp:
+		m.state.ShowOnboardingTip = false
+		m.state.ShowFullHelp = !m.state.ShowFullHelp
+	case actionEnterReview:
+		m.toggleQuickReviewMode()
+		m.broadcastFocus()
+	case actionResolveComment:
+		m.resolveActiveComment()
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+	case actionNextTag:
+		m.stepTaggedParagraph(1, "")
+	case actionPrevTag:
+		m.stepTaggedParagraph(-1, "")
+	case actionBackNote:
+		m.popNoteHistory()
+	default:
+		return false
+	}
+	return true
+}
+
+func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
+	switch id {
+	case actionQuit:
+		return tea.Quit, true
+	case actionCommandPalette:
+		return m.openCommandPalette(), true
+	case actionAddComment:
+		return m.beginPrompt(PromptAddComment), true
+	case actionNewScene:
+		return m.beginPrompt(PromptNewScene), true
+	case actionNewNote:
+		return m.beginPrompt(PromptNewNote), true
+	case actionInsert:
+		return m.beginEditAction(EditParagraph), true
+	case actionInsertBelow:
+		if m.state.View != ViewManuscript {
+			m.state.View = ViewManuscript
+		}
+		return m.beginManuscriptEdit(EditInsertBelow), true
+	case actionInsertAbove:
+		if m.state.View != ViewManuscript {
+			m.state.View = ViewManuscript
+		}
+		return m.beginManuscriptEdit(EditInsertAbove), true
+	case actionCommand:
+		return m.beginJumpPrompt(), true
+	case actionSearch:
+		return m.beginSearchPrompt(), true
+	case actionFilterBible:
+		return m.beginBibleFilterPrompt(), true
+	default:
+		return nil, false
+	}
+}
+
+func (m *Model) executeNavOrReviewAction(id string) {
+	switch id {
+	case actionInspect:
+		m.activateCurrentItem(true)
+	case actionNextLink:
+		m.stepBibleLink(1)
+	case actionPrevLink:
+		m.stepBibleLink(-1)
+	case actionTagSlow:
+		m.toggleParagraphReviewTag(core.ReviewTagSlow)
+	case actionTagConfusing:
+		m.toggleParagraphReviewTag(core.ReviewTagConfusing)
+	case actionTagClunky:
+		m.toggleParagraphReviewTag(core.ReviewTagClunky)
+	case actionClearTag:
+		m.clearParagraphReviewTags()
+	case actionLineDown:
+		m.scrollLine(1)
+		return
+	case actionLineUp:
+		m.scrollLine(-1)
+		return
+	default:
+		if delta, scope, ok := movementForActionID(id); ok {
+			m.moveCursor(delta, scope)
+		} else {
+			return
+		}
+	}
+	m.keepManuscriptCursorVisible()
+	m.broadcastFocus()
+}
+
+func movementForActionID(id string) (int, moveScope, bool) {
+	switch id {
+	case keyNameDown:
+		return 1, scopePara, true
+	case keyNameUp:
+		return -1, scopePara, true
+	case actionPageDown:
+		return pageJumpCount, scopePage, true
+	case actionPageUp:
+		return -pageJumpCount, scopePage, true
+	case actionSceneStart:
+		return -1, scopeSceneEdge, true
+	case actionSceneEnd:
+		return 1, scopeSceneEdge, true
+	case actionNovelStart:
+		return -1, scopeNovelEdge, true
+	case actionNovelEnd:
+		return 1, scopeNovelEdge, true
+	case actionNextScene:
+		return 1, scopeScene, true
+	case actionPrevScene:
+		return -1, scopeScene, true
+	case actionNextChapter:
+		return 1, scopeChapter, true
+	case actionPrevChapter:
+		return -1, scopeChapter, true
+	case actionNextAct:
+		return 1, scopeAct, true
+	case actionPrevAct:
+		return -1, scopeAct, true
+	default:
+		return 0, scopePara, false
+	}
+}
+
+func (m *Model) switchView(v ViewMode) {
+	m.state.View = v
+	m.afterViewChange()
+}
+
+func (m *Model) afterViewChange() {
+	if m.state.View == ViewStats && m.snap != nil {
+		m.snap.EnsureStats()
+	}
+	m.keepManuscriptCursorVisible()
+	m.broadcastFocus()
+}
+
+func (m *Model) toggleDisplayLayer(layer DisplayLayer) {
+	m.state.Layers = ToggleLayer(m.state.Layers, layer)
+	if layer == LayerLint && HasLayer(m.state.Layers, LayerLint) && m.snap != nil {
+		m.snap.EnsureLint(m.state.SceneIdx)
+	}
+	m.keepManuscriptCursorVisible()
+	m.broadcastFocus()
+}
+
+func (m *Model) applyWidthChange() {
+	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+	m.keepManuscriptCursorVisible()
+	m.broadcastFocus()
+}
+
+func (m *Model) beginJumpPrompt() tea.Cmd {
+	m.jumpInput.SetValue("")
+	cmd := m.jumpInput.Focus()
+	m.syncJumpState()
+	return cmd
+}
+
+func (m *Model) beginSearchPrompt() tea.Cmd {
+	m.state.View = ViewSearch
+	m.searchInput.SetValue(m.state.SearchQuery)
+	cmd := m.searchInput.Focus()
+	m.syncSearchState()
+	return cmd
+}
+
+func (m *Model) beginBibleFilterPrompt() tea.Cmd {
+	m.state.View = ViewBible
+	m.bibleFilterInput.SetValue(m.state.BibleFilter)
+	cmd := m.bibleFilterInput.Focus()
+	m.syncBibleFilterState()
+	return cmd
+}
+
+func (m *Model) handleLineScrollKey(msg tea.KeyPressMsg) tea.Cmd {
+	m.state.StatusBanner = ""
+	delta := 1
+	if key.Matches(msg, m.keys.LineUp) {
+		delta = -1
+	}
+	m.scrollLine(delta)
+	return nil
+}
+
+func (m *Model) isMovementKey(msg tea.KeyPressMsg) bool {
+	return key.Matches(msg,
+		m.keys.Down, m.keys.Up, m.keys.PageDown, m.keys.PageUp,
+		m.keys.SceneStart, m.keys.SceneEnd, m.keys.NovelStart, m.keys.NovelEnd,
+		m.keys.NextScene, m.keys.PrevScene, m.keys.NextChapter, m.keys.PrevChapter,
+		m.keys.NextAct, m.keys.PrevAct,
+	)
 }
 
 func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
 	case key.Matches(msg, m.keys.Quit):
-		return tea.Quit, true
+		return m.executeActionID(actionQuit), true
 	case key.Matches(msg, m.keys.Help):
-		m.state.ShowFullHelp = !m.state.ShowFullHelp
-		return nil, true
+		return m.executeActionID(actionHelp), true
 	case key.Matches(msg, m.keys.ToggleFollow):
-		m.state.Follow = !m.state.Follow
-		m.state.StatusBanner = ""
-		return nil, true
-	case m.state.View == ViewManuscript && key.Matches(msg, m.keys.ToggleReview):
-		m.state.QuickReview = !m.state.QuickReview
-		if m.state.QuickReview {
-			m.state.Layers = EnsureLayer(EnsureLayer(m.state.Layers, LayerTags), LayerComments)
-			m.state.StatusBanner = "quick review ON (s:SLOW  u:CONFUSING  y:CLUNKY  c:comment  R:resolve  X:clear)"
-		} else {
-			m.state.StatusBanner = "quick review OFF"
-		}
-		m.broadcastFocus()
-		return nil, true
-	case m.state.View == ViewManuscript && m.state.QuickReview && key.Matches(msg, m.keys.ToggleComment):
-		return m.beginPrompt(PromptAddComment), true
-	case m.handleQuickReviewKey(msg):
-		return nil, true
+		return m.executeActionID(actionToggleFollow), true
+	case key.Matches(msg, m.keys.ToggleReview):
+		return m.executeActionID(actionEnterReview), true
+	case m.state.View == ViewManuscript && key.Matches(msg, m.keys.NextTag):
+		return m.executeActionID(actionNextTag), true
+	case m.state.View == ViewManuscript && key.Matches(msg, m.keys.PrevTag):
+		return m.executeActionID(actionPrevTag), true
 	case key.Matches(msg, m.keys.Reload):
-		m.reloadSnapshot()
-		m.state.StatusBanner = "reloaded"
-		return nil, true
+		return m.executeActionID(actionReload), true
 	case m.state.View == ViewBible && key.Matches(msg, m.keys.FilterBible, m.keys.Search):
-		m.bibleFilterInput.SetValue(m.state.BibleFilter)
-		cmd := m.bibleFilterInput.Focus()
-		m.syncBibleFilterState()
-		return cmd, true
+		return m.beginBibleFilterPrompt(), true
 	case m.state.View == ViewBible && key.Matches(msg, m.keys.ToggleLinks):
 		m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
 		return nil, true
@@ -321,62 +889,28 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.state.StatsExpandChaps = !m.state.StatsExpandChaps
 		return nil, true
 	case key.Matches(msg, m.keys.Search):
-		m.state.View = ViewSearch
-		m.searchInput.SetValue(m.state.SearchQuery)
-		cmd := m.searchInput.Focus()
-		m.syncSearchState()
-		return cmd, true
+		return m.beginSearchPrompt(), true
 	case key.Matches(msg, m.keys.Jump):
-		m.jumpInput.SetValue("")
-		cmd := m.jumpInput.Focus()
-		m.syncJumpState()
-		return cmd, true
+		return m.beginJumpPrompt(), true
 	case key.Matches(msg, m.keys.Edit):
-		return m.beginEditAction(EditParagraph), true
+		return m.executeActionID(actionInsert), true
 	case key.Matches(msg, m.keys.InsertBelow) && m.state.View == ViewManuscript:
 		return m.beginManuscriptEdit(EditInsertBelow), true
 	case key.Matches(msg, m.keys.InsertAbove) && m.state.View == ViewManuscript:
 		return m.beginManuscriptEdit(EditInsertAbove), true
+	case key.Matches(msg, m.keys.NewNote):
+		return m.executeActionID(actionNewNote), true
 	case key.Matches(msg, m.keys.NewItem):
-		return m.beginNewItemPrompt(), true
+		if m.keys.Preset == KeymapPresetClassic {
+			return m.beginNewItemPrompt(), true
+		}
+		return m.executeActionID(actionNewScene), true
 	case key.Matches(msg, m.keys.AddComment) && m.state.View == ViewManuscript:
-		return m.beginPrompt(PromptAddComment), true
+		return m.executeActionID(actionAddComment), true
 	case key.Matches(msg, m.keys.ResolveComment) && m.state.View == ViewManuscript:
-		m.resolveActiveComment()
-		m.keepManuscriptCursorVisible()
-		m.broadcastFocus()
-		return nil, true
+		return m.executeActionID(actionResolveComment), true
 	}
 	return m.handleLayoutAndScrollKey(msg)
-}
-
-func (m *Model) handleQuickReviewKey(msg tea.KeyPressMsg) bool {
-	if m.state.View != ViewManuscript {
-		return false
-	}
-	switch {
-	case key.Matches(msg, m.keys.NextTag):
-		m.stepTaggedParagraph(1, "")
-		return true
-	case key.Matches(msg, m.keys.PrevTag):
-		m.stepTaggedParagraph(-1, "")
-		return true
-	case !m.state.QuickReview:
-		return false
-	case key.Matches(msg, m.keys.TagSlow):
-		m.toggleParagraphReviewTag(core.ReviewTagSlow)
-	case key.Matches(msg, m.keys.TagConfusing):
-		m.toggleParagraphReviewTag(core.ReviewTagConfusing)
-	case key.Matches(msg, m.keys.TagClunky):
-		m.toggleParagraphReviewTag(core.ReviewTagClunky)
-	case key.Matches(msg, m.keys.ClearTag) || msg.String() == "backspace":
-		m.clearParagraphReviewTags()
-	default:
-		return false
-	}
-	m.keepManuscriptCursorVisible()
-	m.broadcastFocus()
-	return true
 }
 
 func (m *Model) stepTaggedParagraph(dir int, filterTag core.ReviewTag) {
@@ -401,7 +935,8 @@ func (m *Model) toggleZenMode() {
 	m.state.ZenMode = !m.state.ZenMode
 	if m.state.ZenMode {
 		m.state.View = ViewManuscript
-		m.state.StatusBanner = "zen mode ON (press z to restore chrome)"
+		zenKey := nonEmpty(m.keys.DisplayShortcut(actionToggleZen), ":zen")
+		m.state.StatusBanner = fmt.Sprintf("zen mode ON (press %s to restore chrome)", zenKey)
 	} else {
 		m.state.StatusBanner = "zen mode OFF"
 	}
@@ -412,12 +947,9 @@ func (m *Model) toggleZenMode() {
 func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
 	case key.Matches(msg, m.keys.ToggleZen):
-		m.toggleZenMode()
-		return nil, true
+		return m.executeActionID(actionToggleZen), true
 	case key.Matches(msg, m.keys.ToggleSpine) && m.state.View == ViewManuscript:
-		m.state.SpineOpen = !m.state.SpineOpen
-		m.keepManuscriptCursorVisible()
-		return nil, true
+		return m.executeActionID(actionToggleSpine), true
 	case key.Matches(msg, m.keys.ToggleCorkboard) && m.state.View == ViewOutline:
 		m.state.OutlineCorkboard = !m.state.OutlineCorkboard
 		return nil, true
@@ -425,31 +957,13 @@ func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.toggleStatsTab(1)
 		return nil, true
 	case key.Matches(msg, m.keys.CycleWidth):
-		m.cycleColumnWidth()
-		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
-		m.keepManuscriptCursorVisible()
-		m.broadcastFocus()
-		return nil, true
+		return m.executeActionID(actionCycleWidth), true
 	case key.Matches(msg, m.keys.WidenCol):
-		m.adjustColumnWidth(ColWidthStep)
-		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
-		m.keepManuscriptCursorVisible()
-		m.broadcastFocus()
-		return nil, true
+		return m.executeActionID(actionWidenCol), true
 	case key.Matches(msg, m.keys.NarrowCol):
-		m.adjustColumnWidth(-ColWidthStep)
-		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
-		m.keepManuscriptCursorVisible()
-		m.broadcastFocus()
-		return nil, true
+		return m.executeActionID(actionNarrowCol), true
 	case key.Matches(msg, m.keys.LineDown, m.keys.LineUp):
-		m.state.StatusBanner = ""
-		delta := 1
-		if key.Matches(msg, m.keys.LineUp) {
-			delta = -1
-		}
-		m.scrollLine(delta)
-		return nil, true
+		return m.handleLineScrollKey(msg), true
 	}
 	return nil, false
 }
@@ -478,8 +992,14 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 		m.activateCurrentItem(true)
 	case key.Matches(msg, m.keys.NextView):
 		m.cycleView(1)
+		if m.state.View == ViewStats && m.snap != nil {
+			m.snap.EnsureStats()
+		}
 	case key.Matches(msg, m.keys.PrevView):
 		m.cycleView(-1)
+		if m.state.View == ViewStats && m.snap != nil {
+			m.snap.EnsureStats()
+		}
 	case key.Matches(msg, m.keys.View1):
 		m.state.View = ViewManuscript
 	case key.Matches(msg, m.keys.View2):
@@ -488,14 +1008,14 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 		m.state.View = ViewOutline
 	case key.Matches(msg, m.keys.View4):
 		m.state.View = ViewStats
+		if m.snap != nil {
+			m.snap.EnsureStats()
+		}
 	case key.Matches(msg, m.keys.View5):
 		m.state.View = ViewSearch
 	case key.Matches(msg, m.keys.ToggleEntity, m.keys.ToggleAttr, m.keys.ToggleComment, m.keys.ToggleTags, m.keys.ToggleLint):
 		m.toggleLayerKey(msg)
-	case key.Matches(msg, m.keys.Down, m.keys.Up, m.keys.PageDown, m.keys.PageUp,
-		m.keys.SceneStart, m.keys.SceneEnd, m.keys.NovelStart, m.keys.NovelEnd,
-		m.keys.NextScene, m.keys.PrevScene, m.keys.NextChapter, m.keys.PrevChapter,
-		m.keys.NextAct, m.keys.PrevAct):
+	case m.isMovementKey(msg):
 		m.moveCursorKey(msg)
 	default:
 		return false
@@ -540,11 +1060,13 @@ func (m *Model) handleJumpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		target := m.jumpInput.Value()
 		m.jumpInput.Blur()
 		m.syncJumpState()
-		if m.ExecuteJump(target) {
+		m.syncMode()
+		cmd, ok := m.applyJumpQuery(target)
+		if ok {
 			m.keepManuscriptCursorVisible()
 			m.broadcastFocus()
 		}
-		return m, nil
+		return m, cmd
 	default:
 		var cmd tea.Cmd
 		m.jumpInput, cmd = m.jumpInput.Update(msg)
@@ -630,7 +1152,10 @@ const (
 
 func (m *Model) moveCursorKey(msg tea.KeyPressMsg) {
 	delta, scope := m.parseMovementKey(msg)
+	m.moveCursor(delta, scope)
+}
 
+func (m *Model) moveCursor(delta int, scope moveScope) {
 	switch m.state.View {
 	case ViewManuscript:
 		m.moveManuscriptCursor(delta, scope)
@@ -909,24 +1434,97 @@ func (m *Model) adjustColumnWidth(delta int) {
 	m.state.StatusBanner = "col:" + FormatColumnWidthLabel(m.state.ColumnWidth, m.state.Width)
 }
 
-// ExecuteJump parses a quick-jump specification (start, end, chN, actN, C.S, #N, pN) and navigates there.
+// ExecuteJump parses a quick-jump or colon command specification and executes it.
 func (m *Model) ExecuteJump(raw string) bool {
+	_, ok := m.applyJumpQuery(raw)
+	m.syncMode()
+	return ok
+}
+
+func colonCommandActionID(q string) (string, bool) {
+	switch q {
+	case "entities":
+		return actionToggleEntities, true
+	case "attribution":
+		return actionToggleAttr, true
+	case "comments":
+		return actionToggleComments, true
+	case "tags":
+		return actionToggleTags, true
+	case "lint":
+		return actionToggleLint, true
+	case "zen":
+		return actionToggleZen, true
+	case "spine", "toc":
+		return actionToggleSpine, true
+	case "width":
+		return actionCycleWidth, true
+	case "follow":
+		return actionToggleFollow, true
+	case "manuscript":
+		return actionViewManuscript, true
+	case "bible":
+		return actionViewBible, true
+	case "outline":
+		return actionViewOutline, true
+	case "stats":
+		return actionViewStats, true
+	case "search":
+		return actionViewSearch, true
+	case cmdNameComment:
+		return actionAddComment, true
+	case "resolve":
+		return actionResolveComment, true
+	case "new-scene":
+		return actionNewScene, true
+	case "new-note":
+		return actionNewNote, true
+	case "reload":
+		return actionReload, true
+	case "palette":
+		return actionCommandPalette, true
+	case "help":
+		return actionHelp, true
+	case "q", "quit":
+		return actionQuit, true
+	default:
+		return "", false
+	}
+}
+
+func (m *Model) applyJumpQuery(raw string) (tea.Cmd, bool) {
 	q := strings.ToLower(strings.TrimSpace(raw))
 	if q == "" {
-		return false
+		return nil, false
+	}
+	if rest, hasColon := strings.CutPrefix(q, ":"); hasColon {
+		trimmedRest := strings.TrimSpace(rest)
+		if n, err := strconv.Atoi(trimmedRest); err != nil || n <= 0 {
+			q = trimmedRest
+		}
+	}
+	if q == "" {
+		return nil, false
 	}
 	if rest, ok := strings.CutPrefix(q, "theme:"); ok {
 		preset := strings.TrimSpace(rest)
 		if preset == "" {
-			return false
+			return nil, false
 		}
 		m.state.Theme = core.StudioThemeConfig{Preset: preset}
 		m.state.StatusBanner = "theme:" + DeriveThemeColors(m.state.Theme).Preset
-		return true
+		return nil, true
+	}
+	if actionID, ok := colonCommandActionID(q); ok {
+		return m.executeActionID(actionID), true
 	}
 	if m.snap == nil || len(m.snap.Scenes) == 0 {
-		return false
+		return nil, false
 	}
+	return nil, m.applySceneJumpQuery(q)
+}
+
+func (m *Model) applySceneJumpQuery(q string) bool {
 	switch q {
 	case "start", "top", "begin", "0":
 		m.jumpNovelStart()
@@ -950,13 +1548,6 @@ func (m *Model) ExecuteJump(raw string) bool {
 		return true
 	case "clunky":
 		m.stepTaggedParagraph(1, core.ReviewTagClunky)
-		return true
-	case "zen":
-		m.toggleZenMode()
-		return true
-	case "spine", "toc":
-		m.state.SpineOpen = !m.state.SpineOpen
-		m.state.View = ViewManuscript
 		return true
 	case "corkboard":
 		m.state.OutlineCorkboard = !m.state.OutlineCorkboard

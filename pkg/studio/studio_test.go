@@ -256,6 +256,13 @@ func TestRenderViewsAndDisplayLayersCleanProse(t *testing.T) {
 	}
 }
 
+func sendLeader(m *studio.Model, keys ...rune) {
+	m.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	for _, r := range keys {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+}
+
 func TestModelKeyNavigationAndSiblingPaneFollow(t *testing.T) {
 	t.Parallel()
 	proj := setupStudioProject(t)
@@ -270,11 +277,11 @@ func TestModelKeyNavigationAndSiblingPaneFollow(t *testing.T) {
 		Follow: true,
 		Layers: studio.DefaultLayers(),
 	})
-	// Toggle Attribution layer via 'a' -> broadcasts HoveredEntity for active paragraph 0.
-	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	// Toggle Attribution layer via Space l a -> broadcasts HoveredEntity for active paragraph 0.
+	sendLeader(m, 'l', 'a')
 	st := m.State()
 	if !studio.HasLayer(st.Layers, studio.LayerAttribution) {
-		t.Fatalf("expected 'a' key to toggle attribution layer on, got %v", st.Layers)
+		t.Fatalf("expected Space l a to toggle attribution layer on, got %v", st.Layers)
 	}
 
 	// Verify focus file records HoveredEntity so a sibling Bible pane can auto-track.
@@ -298,10 +305,10 @@ func TestModelKeyNavigationAndSiblingPaneFollow(t *testing.T) {
 		t.Fatalf("expected Bible pane to follow HoveredEntity %q, got %q", focus.HoveredEntity, focusedNote.ID)
 	}
 
-	// Toggle Follow off via 'f'.
-	biblePane.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	// Toggle Follow off via Space l f.
+	sendLeader(biblePane, 'l', 'f')
 	if biblePane.State().Follow {
-		t.Fatal("expected Follow=false after pressing 'f'")
+		t.Fatal("expected Follow=false after pressing Space l f")
 	}
 }
 
@@ -694,36 +701,36 @@ func TestWideTerminalCenteringColumnWidthsMultiProgressAndNavigation(t *testing.
 		t.Fatalf("expected centered 80-col prose inside 160-col terminal (leadSpaces=%d): %q", leadSpaces, proseLine)
 	}
 
-	// Cycle column widths: 80 -> 120 -> full -> 80, plus +/- manual adjustment.
-	m.Update(tea.KeyPressMsg{Code: 'w', Text: "w"})
+	// Cycle column widths: 80 -> 120 -> full -> 80, plus +/- manual adjustment via Space l.
+	sendLeader(m, 'l', 'w')
 	if m.State().ColumnWidth != studio.ColWidth120 {
-		t.Fatalf("expected ColWidth120 after 'w', got %d", m.State().ColumnWidth)
+		t.Fatalf("expected ColWidth120 after Space l w, got %d", m.State().ColumnWidth)
 	}
-	m.Update(tea.KeyPressMsg{Code: 'w', Text: "w"})
+	sendLeader(m, 'l', 'w')
 	if m.State().ColumnWidth != studio.ColWidthFull {
-		t.Fatalf("expected ColWidthFull after second 'w', got %d", m.State().ColumnWidth)
+		t.Fatalf("expected ColWidthFull after second Space l w, got %d", m.State().ColumnWidth)
 	}
-	m.Update(tea.KeyPressMsg{Code: 'w', Text: "w"})
+	sendLeader(m, 'l', 'w')
 	if m.State().ColumnWidth != studio.ColWidth80 {
-		t.Fatalf("expected ColWidth80 after third 'w', got %d", m.State().ColumnWidth)
+		t.Fatalf("expected ColWidth80 after third Space l w, got %d", m.State().ColumnWidth)
 	}
-	m.Update(tea.KeyPressMsg{Code: '+', Text: "+"})
+	sendLeader(m, 'l', '+')
 	if m.State().ColumnWidth != 90 {
-		t.Fatalf("expected ColWidth=90 after '+', got %d", m.State().ColumnWidth)
+		t.Fatalf("expected ColWidth=90 after Space l +, got %d", m.State().ColumnWidth)
 	}
-	m.Update(tea.KeyPressMsg{Code: '-', Text: "-"})
+	sendLeader(m, 'l', '-')
 	if m.State().ColumnWidth != 80 {
-		t.Fatalf("expected ColWidth=80 after '-', got %d", m.State().ColumnWidth)
+		t.Fatalf("expected ColWidth=80 after Space l -, got %d", m.State().ColumnWidth)
 	}
 
 	// Chapter, Act, Novel Start/End, and Line scroll shortcuts.
-	m.Update(tea.KeyPressMsg{Code: 'N', Text: "N"})
+	m.Update(tea.KeyPressMsg{Code: '}', Text: "}"})
 	if m.State().SceneIdx != 2 {
-		t.Fatalf("expected 'N' to jump to chapter 2 first scene (idx 2), got %d", m.State().SceneIdx)
+		t.Fatalf("expected '}' to jump to chapter 2 first scene (idx 2), got %d", m.State().SceneIdx)
 	}
-	m.Update(tea.KeyPressMsg{Code: 'P', Text: "P"})
+	m.Update(tea.KeyPressMsg{Code: '{', Text: "{"})
 	if m.State().SceneIdx != 0 {
-		t.Fatalf("expected 'P' to jump back to chapter 1 first scene (idx 0), got %d", m.State().SceneIdx)
+		t.Fatalf("expected '{' to jump back to chapter 1 first scene (idx 0), got %d", m.State().SceneIdx)
 	}
 	m.Update(tea.KeyPressMsg{Code: ')', Text: ")"})
 	if m.State().SceneIdx != 1 {
@@ -751,11 +758,11 @@ func TestWideTerminalCenteringColumnWidthsMultiProgressAndNavigation(t *testing.
 		t.Fatalf("expected Ctrl+J to scroll viewport down 1 line, got ScrollOffset=%d", m.State().ScrollOffset)
 	}
 
-	// Quick-Jump ('J') bar: jump to 2.2, then p3, then ch1, then start.
+	// Command / Quick-Jump (':') bar: jump to 2.2, then p3, then ch1, then start.
 	sendJump := func(spec string) {
-		m.Update(tea.KeyPressMsg{Code: 'J', Text: "J"})
+		m.Update(tea.KeyPressMsg{Code: ':', Text: ":"})
 		if !m.State().JumpInputActive {
-			t.Fatal("expected JumpInputActive after 'J'")
+			t.Fatal("expected JumpInputActive after ':'")
 		}
 		for _, r := range spec {
 			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
@@ -871,16 +878,16 @@ func TestStudioProseEditingFormattingAndHumanAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Paragraph 1 in Scene 0 starts as AI-attributed; edit it via 'E' + formatting + Ctrl+S.
+	// Paragraph 1 in Scene 0 starts as AI-attributed; edit it via 'i' + formatting + Ctrl+S.
 	m := studio.NewModel(snap, studio.Options{
 		View:    studio.ViewManuscript,
 		ParaIdx: 1,
 		Width:   110,
 		Height:  30,
 	})
-	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
 	if m.State().EditMode != studio.EditParagraph {
-		t.Fatalf("expected EditParagraph after pressing 'E', got %v", m.State().EditMode)
+		t.Fatalf("expected EditParagraph after pressing 'i', got %v", m.State().EditMode)
 	}
 	// Revise the existing AI sentence in-place (replace trailing period so shingle match triggers human_edited_ai).
 	m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
@@ -959,16 +966,16 @@ func TestStudioCommentsAndBibleOutlineEditing(t *testing.T) {
 		Width:   110,
 		Height:  30,
 	})
-	// Add paragraph comment via 'C'.
-	m.Update(tea.KeyPressMsg{Code: 'C', Text: "C"})
+	// Add paragraph comment via Space c a.
+	sendLeader(m, 'c', 'a')
 	for _, r := range "todo:Tighten opening image" {
 		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 
-	// Move to paragraph 1 (has Bob's sync_conflict) and resolve it via 'R'.
+	// Move to paragraph 1 (has Bob's sync_conflict) and resolve it via Space c r.
 	m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
-	m.Update(tea.KeyPressMsg{Code: 'R', Text: "R"})
+	sendLeader(m, 'c', 'r')
 
 	reopened, err := storage.OpenProject(proj.Root)
 	if err != nil {
@@ -987,9 +994,9 @@ func TestStudioCommentsAndBibleOutlineEditing(t *testing.T) {
 		t.Fatalf("expected sync_conflict to be resolved, got %+v", openConflicts)
 	}
 
-	// Switch to Bible view -> create new note via 'S' -> save body via Ctrl+S.
-	m.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
-	m.Update(tea.KeyPressMsg{Code: 'S', Text: "S"})
+	// Switch to Bible view -> create new note via Space n n -> save body via Ctrl+S.
+	sendLeader(m, 'v', 'b')
+	sendLeader(m, 'n', 'n')
 	for _, r := range "location:Clocktower Vault" {
 		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
@@ -1010,9 +1017,9 @@ func TestStudioCommentsAndBibleOutlineEditing(t *testing.T) {
 		t.Fatalf("expected created/edited note in Bible graph, ok=%v note=%+v", ok, n)
 	}
 
-	// Switch to Outline view -> edit scene sheet via 'E' -> save.
-	m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
-	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	// Switch to Outline view -> edit scene sheet via 'i' -> save.
+	sendLeader(m, 'v', 'o')
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
 	if m.State().EditMode != studio.EditSceneSheet {
 		t.Fatalf("expected EditSceneSheet in Outline view, got %v", m.State().EditMode)
 	}
@@ -1127,8 +1134,8 @@ func TestBibleAndSceneSheetHuhFormEditing(t *testing.T) {
 		Height: 28,
 	})
 
-	// Press 'E' -> opens interactive huh form with entity fields & widgets.
-	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	// Press 'i' -> opens interactive huh form with entity fields & widgets.
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
 	if m.State().EditMode != studio.EditBibleNote {
 		t.Fatalf("expected EditBibleNote, got %v", m.State().EditMode)
 	}
@@ -1185,9 +1192,9 @@ func TestBibleAndSceneSheetHuhFormEditing(t *testing.T) {
 		)
 	}
 
-	// Switch to Outline view -> press 'E' -> edit POV field -> Ctrl+S.
-	m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
-	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	// Switch to Outline view -> press 'i' -> edit POV field -> Ctrl+S.
+	sendLeader(m, 'v', 'o')
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
 	if m.State().EditMode != studio.EditSceneSheet {
 		t.Fatalf("expected EditSceneSheet in Outline view, got %v", m.State().EditMode)
 	}
@@ -1231,7 +1238,7 @@ func TestBibleAndSceneSheetHuhFormEditing(t *testing.T) {
 			Width:  120,
 			Height: height,
 		})
-		tallModel.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+		tallModel.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
 		formFrame := studio.RenderFrame(snap, tallModel.State())
 		lines := strings.Split(formFrame, "\n")
 		if len(lines) != height {
@@ -1365,8 +1372,8 @@ func TestSideMarginLayersAndZenMode(t *testing.T) {
 		Width:       148,
 		Height:      28,
 	})
-	// Enable attribution layer via 'a' alongside default comments ('c') + tags ('t').
-	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	// Enable attribution layer via Space l a alongside default comments + tags.
+	sendLeader(m, 'l', 'a')
 	st := m.State()
 	if !studio.HasLayer(st.Layers, studio.LayerAttribution) ||
 		!studio.HasLayer(st.Layers, studio.LayerComments) ||
@@ -1401,27 +1408,27 @@ func TestSideMarginLayersAndZenMode(t *testing.T) {
 		)
 	}
 
-	// Toggle 't', 'c', 'a' independently and confirm each layer turns off cleanly.
-	m.Update(tea.KeyPressMsg{Code: 't', Text: "t"})
+	// Toggle tags, comments, and attribution independently via Space l and confirm each turns off cleanly.
+	sendLeader(m, 'l', 't')
 	noTagsFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	if strings.Contains(noTagsFrame, "SLOW") {
-		t.Fatalf("expected 't' to hide SLOW tag:\n%s", noTagsFrame)
+		t.Fatalf("expected Space l t to hide SLOW tag:\n%s", noTagsFrame)
 	}
-	m.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
+	sendLeader(m, 'l', 'c')
 	noCommentsFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	if strings.Contains(noCommentsFrame, "SYNC_CONFLICT") {
-		t.Fatalf("expected 'c' to hide comments:\n%s", noCommentsFrame)
+		t.Fatalf("expected Space l c to hide comments:\n%s", noCommentsFrame)
 	}
-	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	sendLeader(m, 'l', 'a')
 	noAttrFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	if strings.Contains(noAttrFrame, "[H:Clara]") || strings.Contains(noAttrFrame, "[AI:Clara]") {
-		t.Fatalf("expected 'a' to hide attribution badges:\n%s", noAttrFrame)
+		t.Fatalf("expected Space l a to hide attribution badges:\n%s", noAttrFrame)
 	}
 
 	// Re-enable all three and verify narrow terminal renders them inline below paragraphs.
-	m.Update(tea.KeyPressMsg{Code: 't', Text: "t"})
-	m.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
-	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	sendLeader(m, 'l', 't')
+	sendLeader(m, 'l', 'c')
+	sendLeader(m, 'l', 'a')
 	narrowSt := m.State()
 	narrowSt.Width = 84
 	narrowFrame := ansi.Strip(studio.RenderFrame(snap, narrowSt))
@@ -1431,10 +1438,10 @@ func TestSideMarginLayersAndZenMode(t *testing.T) {
 		}
 	}
 
-	// Toggle Zen mode via 'z': removes all chrome, dividers, progress bars, drawers, and layers.
-	m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	// Toggle Zen mode via Space l z: removes all chrome, dividers, progress bars, drawers, and layers.
+	sendLeader(m, 'l', 'z')
 	if !m.State().ZenMode {
-		t.Fatal("expected ZenMode=true after pressing 'z'")
+		t.Fatal("expected ZenMode=true after pressing Space l z")
 	}
 	zenFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	if !strings.Contains(zenFrame, "Clara walked into Blackwood Station") ||
@@ -1450,10 +1457,10 @@ func TestSideMarginLayersAndZenMode(t *testing.T) {
 		}
 	}
 
-	// Toggle Zen mode off via 'z' (and verify Quick-Jump "zen" as well): chrome and layers return.
-	m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	// Toggle Zen mode off via Space l z (and verify Quick-Jump "zen" as well): chrome and layers return.
+	sendLeader(m, 'l', 'z')
 	if m.State().ZenMode {
-		t.Fatal("expected ZenMode=false after second 'z'")
+		t.Fatal("expected ZenMode=false after second Space l z")
 	}
 	restoredFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	for _, want := range []string{"✦ STUDIO", "Layers:", "Chapter 1", "SYNC_CONFLICT", "Entities in active paragraph"} {
@@ -1531,11 +1538,15 @@ func TestSideMarginLayersAndZenMode(t *testing.T) {
 		t.Fatalf("expected inline review tags and comments on narrow terminal in Zen+QuickReview:\n%s", narrowZenReview)
 	}
 
-	// Toggling 't' inside Zen+QuickReview hides/shows the review tag layer, while comments remain visible.
-	m.Update(tea.KeyPressMsg{Code: 't', Text: "t"})
+	// Toggling ':tags' inside Zen+QuickReview hides/shows the review tag layer, while comments remain visible.
+	m.Update(tea.KeyPressMsg{Code: ':', Text: ":"})
+	for _, r := range "tags" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	zenTagsOff := ansi.Strip(studio.RenderFrame(zenSnap, m.State()))
 	if strings.Contains(zenTagsOff, "SLOW") || strings.Contains(zenTagsOff, "CLUNKY") {
-		t.Fatalf("expected 't' to hide tags in Zen+QuickReview:\n%s", zenTagsOff)
+		t.Fatalf("expected ':tags' to hide tags in Zen+QuickReview:\n%s", zenTagsOff)
 	}
 	if !strings.Contains(zenTagsOff, "Check rhythm") {
 		t.Fatalf("expected comments to stay visible in QuickReview even when tags toggled off:\n%s", zenTagsOff)
@@ -1566,10 +1577,10 @@ func TestSurfaceBlockedUISpineCorkboardContextualEditorAndSplitViews(t *testing.
 		Height:      28,
 	})
 
-	// 1. Toggle collapsible Spine ('T') in Manuscript view.
-	m.Update(tea.KeyPressMsg{Code: 'T', Text: "T"})
+	// 1. Toggle collapsible Spine (Space l s) in Manuscript view.
+	sendLeader(m, 'l', 's')
 	if !m.State().SpineOpen {
-		t.Fatal("expected SpineOpen=true after pressing 'T'")
+		t.Fatal("expected SpineOpen=true after pressing Space l s")
 	}
 	spineFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	for _, want := range []string{"SPINE", "Clockwork Dawn", "ACTIVE ENTITIES", "Clara"} {
@@ -1581,10 +1592,10 @@ func TestSurfaceBlockedUISpineCorkboardContextualEditorAndSplitViews(t *testing.
 		t.Fatalf("expected borderless surface blocks without wireframe box borders:\n%s", spineFrame)
 	}
 
-	// 2. Contextual in-place prose editor ('E'): keeps neighboring paragraph and revision reference visible.
-	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	// 2. Contextual in-place prose editor ('i'): keeps neighboring paragraph and revision reference visible.
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
 	if m.State().EditMode != studio.EditParagraph {
-		t.Fatalf("expected EditParagraph after 'E', got %v", m.State().EditMode)
+		t.Fatalf("expected EditParagraph after 'i', got %v", m.State().EditMode)
 	}
 	edFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	for _, want := range []string{"REVISION REFERENCE", "REVIEW TAGS", "SLOW", "quiet patience"} {
@@ -1595,7 +1606,7 @@ func TestSurfaceBlockedUISpineCorkboardContextualEditorAndSplitViews(t *testing.
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 
 	// 3. Bible 2-pane split + presence bar + h-m-m relationship tree.
-	m.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
+	sendLeader(m, 'v', 'b')
 	m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
 	bibleFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	for _, want := range []string{"STORY BIBLE", "Presence:", "──┬──"} {
@@ -1618,7 +1629,7 @@ func TestSurfaceBlockedUISpineCorkboardContextualEditorAndSplitViews(t *testing.
 	}
 
 	// 4. Outline Split Dramaturgy Dossier & Corkboard ('m').
-	m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
+	sendLeader(m, 'v', 'o')
 	outlineSplit := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	for _, want := range []string{"DRAMATURGY", "Selected Scene Sheet:"} {
 		if !strings.Contains(outlineSplit, want) {
@@ -1637,7 +1648,7 @@ func TestSurfaceBlockedUISpineCorkboardContextualEditorAndSplitViews(t *testing.
 	}
 
 	// 5. Search Split Preview shows surrounding paragraph context.
-	m.Update(tea.KeyPressMsg{Code: '5', Text: "5"})
+	sendLeader(m, 'v', 'f')
 	searchFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	if !strings.Contains(searchFrame, "PASSAGE PREVIEW") || !strings.Contains(searchFrame, "brass bell tolled") {
 		t.Fatalf("expected split passage preview in Search frame:\n%s", searchFrame)
@@ -1726,14 +1737,14 @@ func TestDynamicWidthScalingAcrossAllViews(t *testing.T) {
 			t.Fatalf("expected view %s at Width=172 to scale past old 136 cap (160..172), got %d", view, maxWide)
 		}
 
-		// Explicit 'w' and '+' / '-' adjustments resize surface views smoothly.
-		mWide.Update(tea.KeyPressMsg{Code: 'w', Text: "w"})
+		// Explicit Space l w and Space l - adjustments resize surface views smoothly.
+		sendLeader(mWide, 'l', 'w')
 		if mWide.State().ColumnWidth != studio.ColWidth120 {
-			t.Fatalf("view %s expected ColumnWidth=120 after 'w', got %d", view, mWide.State().ColumnWidth)
+			t.Fatalf("view %s expected ColumnWidth=120 after Space l w, got %d", view, mWide.State().ColumnWidth)
 		}
-		mWide.Update(tea.KeyPressMsg{Code: '-', Text: "-"})
+		sendLeader(mWide, 'l', '-')
 		if mWide.State().ColumnWidth != 110 {
-			t.Fatalf("view %s expected ColumnWidth=110 after '-', got %d", view, mWide.State().ColumnWidth)
+			t.Fatalf("view %s expected ColumnWidth=110 after Space l -, got %d", view, mWide.State().ColumnWidth)
 		}
 	}
 }
@@ -1853,8 +1864,8 @@ func TestStatsChapterPacingScrollExpandAndTrendsTab(t *testing.T) {
 		t.Fatalf("expected Enter to jump to Chapter %d, landed on Chapter %d", chapCount, gotCh)
 	}
 
-	// Return to Stats ('4') and switch to Tab 1 ('m') Trends & Snapshots.
-	m.Update(tea.KeyPressMsg{Code: '4', Text: "4"})
+	// Return to Stats (Space v s) and switch to Tab 1 ('m') Trends & Snapshots.
+	sendLeader(m, 'v', 's')
 	m.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
 	if m.State().StatsTab != 1 {
 		t.Fatalf("expected StatsTab=1 after 'm', got %d", m.State().StatsTab)
@@ -2028,5 +2039,349 @@ func TestMouseClickTabsTogglesAndWheelScrollingWithScrollbars(t *testing.T) {
 	zenOut := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	if strings.Contains(zenOut, "┃") || strings.Contains(zenOut, "│") {
 		t.Fatalf("expected no scrollbars in Zen mode:\n%s", zenOut)
+	}
+}
+
+func TestModalLeaderActionDispatch(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:        studio.ViewManuscript,
+		Interactive: true,
+		Width:       120,
+		Height:      28,
+	})
+	if m.State().Mode != studio.ModeNormal || !m.State().ShowOnboardingTip {
+		t.Fatalf("expected ModeNormal with ShowOnboardingTip=true on interactive modal startup, got mode=%v tip=%v",
+			m.State().Mode, m.State().ShowOnboardingTip)
+	}
+
+	// Space l e toggles Entities layer (starts enabled in DefaultLayers).
+	if !studio.HasLayer(m.State().Layers, studio.LayerEntities) {
+		t.Fatal("expected LayerEntities enabled initially")
+	}
+	sendLeader(m, 'l', 'e')
+	if studio.HasLayer(m.State().Layers, studio.LayerEntities) {
+		t.Fatalf("expected Space l e to toggle LayerEntities off, got %v", m.State().Layers)
+	}
+	if m.State().ShowOnboardingTip {
+		t.Fatal("expected ShowOnboardingTip dismissed after leader sequence")
+	}
+	if len(m.State().LeaderPrefix) != 0 {
+		t.Fatalf("expected LeaderPrefix cleared after action dispatch, got %v", m.State().LeaderPrefix)
+	}
+
+	// Space v b switches to Story Bible view.
+	sendLeader(m, 'v', 'b')
+	if m.State().View != studio.ViewBible {
+		t.Fatalf("expected Space v b to switch to ViewBible, got %s", m.State().View)
+	}
+
+	// Space then Esc cancels leader cleanly without changing view or setting error banner.
+	m.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	if len(m.State().LeaderPrefix) != 1 || m.State().LeaderPrefix[0] != "space" {
+		t.Fatalf("expected LeaderPrefix=[space], got %v", m.State().LeaderPrefix)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if len(m.State().LeaderPrefix) != 0 || m.State().View != studio.ViewBible {
+		t.Fatalf("expected Esc to cancel leader cleanly, got prefix=%v view=%s",
+			m.State().LeaderPrefix, m.State().View)
+	}
+
+	// Unbound leader sequence clears prefix and sets status banner.
+	sendLeader(m, 'l', 'q')
+	if len(m.State().LeaderPrefix) != 0 || m.State().StatusBanner != "unbound sequence" {
+		t.Fatalf("expected unbound sequence banner, got prefix=%v banner=%q",
+			m.State().LeaderPrefix, m.State().StatusBanner)
+	}
+}
+
+func TestCommandPaletteFromAllModesPreservesInsertBuffer(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  120,
+		Height: 28,
+	})
+
+	// 1. Ctrl+P from NORMAL opens palette, fuzzy query "nord" + Enter switches theme.
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	if !m.State().PaletteOpen || m.State().Mode != studio.ModeCommand {
+		t.Fatalf("expected PaletteOpen=true and ModeCommand after Ctrl+P, got open=%v mode=%v",
+			m.State().PaletteOpen, m.State().Mode)
+	}
+	for _, r := range "nord" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if len(m.State().PaletteEntries) == 0 || m.State().PaletteEntries[0].ActionID != "theme:nord" {
+		t.Fatalf("expected fuzzy match 'nord' -> theme:nord first, got %+v", m.State().PaletteEntries)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().PaletteOpen || m.State().Mode != studio.ModeNormal {
+		t.Fatalf("expected palette closed and ModeNormal after Enter, got open=%v mode=%v",
+			m.State().PaletteOpen, m.State().Mode)
+	}
+	if got := studio.DeriveThemeColors(m.State().Theme).Preset; got != "nord" {
+		t.Fatalf("expected theme switched to nord, got %q", got)
+	}
+
+	// 2. Ctrl+P from INSERT preserves unsaved typed prose across Esc and refocuses editor.
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	if m.State().Mode != studio.ModeInsert || m.State().EditMode != studio.EditParagraph {
+		t.Fatalf("expected ModeInsert/EditParagraph after 'i', got mode=%v edit=%v",
+			m.State().Mode, m.State().EditMode)
+	}
+	for _, r := range " UNSAVED_TOKEN" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	if !m.State().PaletteOpen || m.State().Mode != studio.ModeCommand {
+		t.Fatalf("expected Ctrl+P to open palette from ModeInsert, got open=%v mode=%v",
+			m.State().PaletteOpen, m.State().Mode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().PaletteOpen || m.State().Mode != studio.ModeInsert || m.State().EditMode != studio.EditParagraph {
+		t.Fatalf("expected Esc to restore ModeInsert/EditParagraph, got open=%v mode=%v edit=%v",
+			m.State().PaletteOpen, m.State().Mode, m.State().EditMode)
+	}
+	for _, r := range "_CONT" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if !strings.Contains(ansi.Strip(m.State().EditorView), "UNSAVED_TOKEN_CONT") {
+		t.Fatalf("expected unsaved insert buffer preserved and refocused after palette Esc, got:\n%s",
+			ansi.Strip(m.State().EditorView))
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().Mode != studio.ModeNormal || m.State().EditMode != studio.EditNone {
+		t.Fatalf("expected Esc to exit editor back to ModeNormal, got mode=%v edit=%v",
+			m.State().Mode, m.State().EditMode)
+	}
+
+	// 3. Ctrl+P from REVIEW restores ModeReview cleanly on Esc.
+	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	if m.State().Mode != studio.ModeReview || !m.State().QuickReview {
+		t.Fatalf("expected ModeReview after 'v', got mode=%v quickReview=%v",
+			m.State().Mode, m.State().QuickReview)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	if !m.State().PaletteOpen || m.State().Mode != studio.ModeCommand {
+		t.Fatalf("expected Ctrl+P to open palette from ModeReview, got open=%v mode=%v",
+			m.State().PaletteOpen, m.State().Mode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().PaletteOpen || m.State().Mode != studio.ModeReview || !m.State().QuickReview {
+		t.Fatalf("expected Esc to restore ModeReview, got open=%v mode=%v quickReview=%v",
+			m.State().PaletteOpen, m.State().Mode, m.State().QuickReview)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().Mode != studio.ModeNormal || m.State().QuickReview {
+		t.Fatalf("expected Esc in ModeReview to exit back to ModeNormal, got mode=%v quickReview=%v",
+			m.State().Mode, m.State().QuickReview)
+	}
+
+	// 4. Colon command bar supports :entities, :bible, :new-scene, :new-note, :palette.
+	if !m.ExecuteJump(":entities") || studio.HasLayer(m.State().Layers, studio.LayerEntities) {
+		t.Fatalf("expected :entities to toggle entities off, got layers=%v", m.State().Layers)
+	}
+	if !m.ExecuteJump(":bible") || m.State().View != studio.ViewBible {
+		t.Fatalf("expected :bible to switch to ViewBible, got %s", m.State().View)
+	}
+	if !m.ExecuteJump(":new-scene") || m.State().PromptMode != studio.PromptNewScene {
+		t.Fatalf("expected :new-scene from Bible to open PromptNewScene, got %v", m.State().PromptMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.ExecuteJump(":manuscript") || m.State().View != studio.ViewManuscript {
+		t.Fatalf("expected :manuscript to switch to ViewManuscript, got %s", m.State().View)
+	}
+	if !m.ExecuteJump(":new-note") || m.State().PromptMode != studio.PromptNewNote {
+		t.Fatalf("expected :new-note from Manuscript to open PromptNewNote, got %v", m.State().PromptMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.ExecuteJump(":palette") || !m.State().PaletteOpen {
+		t.Fatalf("expected :palette to open Command Palette, got open=%v", m.State().PaletteOpen)
+	}
+}
+
+func TestRetiredClassicKeyHintBanner(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default modal NORMAL mode shows retired classic hint on 'e' without toggling entities.
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  120,
+		Height: 28,
+	})
+	m.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
+	if !studio.HasLayer(m.State().Layers, studio.LayerEntities) {
+		t.Fatal("expected retired key 'e' NOT to toggle entities in modal mode")
+	}
+	if !strings.Contains(m.State().StatusBanner, "Space l e") ||
+		!strings.Contains(m.State().StatusBanner, ":entities") {
+		t.Fatalf("expected retired classic hint banner for 'e', got %q", m.State().StatusBanner)
+	}
+
+	// Explicitly binding toggle_entities -> ["e"] suppresses the retired hint and runs the action.
+	mBound := studio.NewModel(snap, studio.Options{
+		View:         studio.ViewManuscript,
+		KeyOverrides: map[string][]string{"toggle_entities": {"e"}},
+		Width:        120,
+		Height:       28,
+	})
+	mBound.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
+	if studio.HasLayer(mBound.State().Layers, studio.LayerEntities) {
+		t.Fatal("expected rebound 'e' to toggle entities off")
+	}
+	if strings.Contains(mBound.State().StatusBanner, "moved to") {
+		t.Fatalf("expected no retired hint banner when 'e' is rebound, got %q", mBound.State().StatusBanner)
+	}
+}
+
+func TestClassicPresetRetainsFlatKeys(t *testing.T) {
+	t.Parallel()
+	proj := setupMultiChapterStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:         studio.ViewManuscript,
+		KeymapPreset: studio.KeymapPresetClassic,
+		Width:        120,
+		Height:       28,
+	})
+	if m.State().KeymapPreset != studio.KeymapPresetClassic {
+		t.Fatalf("expected KeymapPresetClassic, got %q", m.State().KeymapPreset)
+	}
+
+	// Flat 'e' toggles entities immediately in classic preset.
+	m.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
+	if studio.HasLayer(m.State().Layers, studio.LayerEntities) {
+		t.Fatal("expected classic 'e' to toggle LayerEntities off")
+	}
+
+	// Space performs page-down (NOT leader prefix) in classic preset.
+	m.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	if len(m.State().LeaderPrefix) != 0 {
+		t.Fatalf("expected classic Space not to start leader prefix, got %v", m.State().LeaderPrefix)
+	}
+	if m.State().ParaIdx == 0 {
+		t.Fatal("expected classic Space to page down past paragraph 0")
+	}
+
+	// Number keys 1-5 switch views directly in classic preset.
+	viewKeys := []struct {
+		key  rune
+		want studio.ViewMode
+	}{
+		{'2', studio.ViewBible},
+		{'3', studio.ViewOutline},
+		{'4', studio.ViewStats},
+		{'5', studio.ViewSearch},
+		{'1', studio.ViewManuscript},
+	}
+	for _, tc := range viewKeys {
+		m.Update(tea.KeyPressMsg{Code: tc.key, Text: string(tc.key)})
+		if m.State().View != tc.want {
+			t.Fatalf("classic key %q -> view %s, want %s", tc.key, m.State().View, tc.want)
+		}
+	}
+
+	// Classic 'E' enters edit mode.
+	m.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if m.State().EditMode != studio.EditParagraph {
+		t.Fatalf("expected classic 'E' to enter EditParagraph, got %v", m.State().EditMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// Ctrl+P still opens Command Palette in classic preset!
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	if !m.State().PaletteOpen {
+		t.Fatal("expected Ctrl+P to open Command Palette in classic preset")
+	}
+}
+
+func TestCommandPaletteMouseClickAndWheel(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  120,
+		Height: 28,
+	})
+
+	// Open palette via Ctrl+P and filter to themes so visible rows are predictable.
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	for _, r := range "theme:" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if len(m.State().PaletteEntries) < 2 {
+		t.Fatalf("expected multiple theme entries in palette, got %+v", m.State().PaletteEntries)
+	}
+
+	// Mouse wheel down advances PaletteIdx; wheel up moves it back.
+	m.Update(tea.MouseWheelMsg{X: 60, Y: 12, Button: tea.MouseWheelDown})
+	if m.State().PaletteIdx != 1 {
+		t.Fatalf("expected wheel down to set PaletteIdx=1, got %d", m.State().PaletteIdx)
+	}
+	m.Update(tea.MouseWheelMsg{X: 60, Y: 12, Button: tea.MouseWheelUp})
+	if m.State().PaletteIdx != 0 {
+		t.Fatalf("expected wheel up to set PaletteIdx=0, got %d", m.State().PaletteIdx)
+	}
+
+	// Render frame and locate the exact screen coordinates of the "Theme: Nord" row.
+	frame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	nordY, nordX := -1, -1
+	for y, line := range strings.Split(frame, "\n") {
+		if x, ok := findSubstringCol(line, "Theme: Nord"); ok {
+			nordY = y
+			nordX = x
+			break
+		}
+	}
+	if nordY < 0 {
+		t.Fatalf("expected 'Theme: Nord' row in rendered Command Palette:\n%s", frame)
+	}
+
+	// Left-click directly on the "Theme: Nord" row -> executes theme:nord and closes palette!
+	m.Update(tea.MouseClickMsg{X: nordX, Y: nordY, Button: tea.MouseLeft})
+	if m.State().PaletteOpen {
+		t.Fatal("expected clicking palette row to close palette")
+	}
+	if got := studio.DeriveThemeColors(m.State().Theme).Preset; got != "nord" {
+		t.Fatalf("expected clicking Theme: Nord row to switch theme to nord, got %q", got)
+	}
+
+	// Open palette from Review mode, then click outside the palette card (0, 0) -> closes & restores ModeReview!
+	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	if !m.State().PaletteOpen || m.State().Mode != studio.ModeCommand {
+		t.Fatalf("expected palette open from ModeReview, got open=%v mode=%v", m.State().PaletteOpen, m.State().Mode)
+	}
+	m.Update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+	if m.State().PaletteOpen || m.State().Mode != studio.ModeReview {
+		t.Fatalf("expected clicking outside palette card to close and restore ModeReview, got open=%v mode=%v",
+			m.State().PaletteOpen, m.State().Mode)
 	}
 }
