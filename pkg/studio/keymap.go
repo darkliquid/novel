@@ -15,20 +15,22 @@ const (
 	// KeymapPresetClassic selects the legacy flat single-key keymap.
 	KeymapPresetClassic = "classic"
 
-	leaderPlaceholder = "<leader>"
-	defaultLeaderKey  = "space"
-	keyNameEnter      = "enter"
-	keyNameEsc        = "esc"
-	keyNameBackspace  = "backspace"
-	keyNameDelete     = "delete"
-	keyNameUp         = "up"
-	keyNameDown       = "down"
-	keyNameLeft       = "left"
-	keyNameRight      = "right"
-	keyNamePgUp       = "pgup"
-	keyNamePgDown     = "pgdown"
-	keyNameHome       = "home"
-	keyNameEnd        = "end"
+	leaderPlaceholder      = "<leader>"
+	defaultLeaderKey       = "space"
+	defaultPaletteKeyLabel = "Ctrl+P"
+
+	keyNameEnter     = "enter"
+	keyNameEsc       = "esc"
+	keyNameBackspace = "backspace"
+	keyNameDelete    = "delete"
+	keyNameUp        = "up"
+	keyNameDown      = "down"
+	keyNameLeft      = "left"
+	keyNameRight     = "right"
+	keyNamePgUp      = "pgup"
+	keyNamePgDown    = "pgdown"
+	keyNameHome      = "home"
+	keyNameEnd       = "end"
 
 	actionLeader         = "leader"
 	actionCommandPalette = "command_palette"
@@ -1015,7 +1017,7 @@ func (k studioKeyMap) RetiredClassicHint(keyStr string) (string, bool) {
 	shortcut := k.DisplayShortcut(retired.actionID)
 	paletteKey := k.DisplayShortcut(actionCommandPalette)
 	if paletteKey == "" {
-		paletteKey = "Ctrl+P"
+		paletteKey = defaultPaletteKeyLabel
 	}
 
 	alt := paletteKey

@@ -79,8 +79,8 @@ const (
 	cheatsheetMinRightColWidth = 26
 	cheatsheetSubKeysMinWidth  = 54
 	cheatsheetMaxSubKeys       = 9
-	cheatsheetChromeLines      = 2
 	cheatsheetLeaderRowCap     = 4
+	onboardingTipPartsCap      = 4
 )
 
 // ViewState captures the interactive viewport and overlay configuration of one studio pane.
@@ -302,14 +302,16 @@ func isZenManuscript(st ViewState) bool {
 func hasActiveModalFooter(st ViewState) bool {
 	return st.EditMode != EditNone || st.PromptMode != PromptNone ||
 		st.JumpInputActive || st.SearchInputActive || st.BibleFilterActive ||
-		len(st.LeaderPrefix) > 0 || st.PaletteOpen
+		len(st.LeaderPrefix) > 0 || st.PaletteOpen || st.ShowFullHelp
 }
 
 func effectiveStudioMode(st ViewState) StudioMode {
 	switch {
+	case st.PaletteOpen:
+		return ModeCommand
 	case st.EditMode != EditNone:
 		return ModeInsert
-	case st.PaletteOpen || st.PromptMode != PromptNone ||
+	case st.PromptMode != PromptNone ||
 		st.JumpInputActive || st.SearchInputActive || st.BibleFilterActive:
 		return ModeCommand
 	case st.QuickReview && st.View == ViewManuscript:
@@ -375,7 +377,11 @@ func computeInnerHeight(snap *DataSnapshot, st ViewState) (studioPalette, int, i
 	topChrome := buildTopChrome(pal, title, snap, st, width)
 	footer := renderFooterBar(pal, snap, st, width)
 	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
-	innerHeight := max(minInnerHeight, height-chromeLines)
+	innerMin := minInnerHeight
+	if st.PaletteOpen {
+		innerMin = 1
+	}
+	innerHeight := max(innerMin, height-chromeLines)
 	return pal, width, colWidth, innerHeight, topChrome, footer
 }
 
@@ -385,8 +391,8 @@ func RenderFrame(snap *DataSnapshot, st ViewState) string {
 
 	var body string
 	if st.PaletteOpen {
-		card := renderCommandPalette(pal, st.PaletteEntries, st.PaletteIdx, st.PaletteView, width, innerHeight)
-		body = lipgloss.Place(width, innerHeight, lipgloss.Center, lipgloss.Center, card)
+		paletteInputView := nonEmpty(st.PaletteView, pal.sectionHdr.Render("Palette: "+st.PaletteQuery+"█"))
+		body = renderCommandPalette(pal, st.PaletteEntries, st.PaletteIdx, paletteInputView, width, innerHeight)
 	} else {
 		body = renderViewBody(pal, snap, st, width, colWidth, innerHeight)
 	}
@@ -667,9 +673,9 @@ func formatCompactWords(words int) string {
 }
 
 func shouldShowOnboardingTip(st ViewState) bool {
-	return st.ShowOnboardingTip && !st.ShowFullHelp && !st.PaletteOpen &&
-		len(st.LeaderPrefix) == 0 && st.EditMode == EditNone &&
-		st.PromptMode == PromptNone && !st.QuickReview &&
+	return st.ShowOnboardingTip && effectiveKeymapPreset(st) == KeymapPresetModal &&
+		!st.ShowFullHelp && !st.PaletteOpen && len(st.LeaderPrefix) == 0 &&
+		st.EditMode == EditNone && st.PromptMode == PromptNone && !st.QuickReview &&
 		!st.JumpInputActive && !st.SearchInputActive && !st.BibleFilterActive
 }
 
@@ -683,7 +689,7 @@ func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width 
 	mainRow := paintSurfaceRow(renderFooterContent(pal, snap, st, km, width), pal.colors.BgBar, width)
 
 	switch {
-	case len(st.LeaderPrefix) > 0 && !st.PaletteOpen:
+	case len(st.LeaderPrefix) > 0 && !isInteractivePromptFooter(st):
 		wk := renderWhichKeyBar(pal, km, st.LeaderPrefix, width)
 		return wk + "\n" + mainRow
 	case st.ShowFullHelp && !isInteractivePromptFooter(st):
@@ -706,14 +712,6 @@ func renderFooterContent(
 	width int,
 ) string {
 	modePill := renderModePill(pal, effectiveStudioMode(st))
-	if st.EditMode != EditNone {
-		left := modePill + " " + pal.sectionHdr.Render("EDIT MODE: "+nonEmpty(st.EditorTitle, "Draft"))
-		rightText := "Ctrl+S/Alt+Enter: Save  •  Esc: Cancel  •  Ctrl+B: **bold**  •  Alt+I/Ctrl+T: *italic*"
-		if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
-			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
-		}
-		return fullWidthRow(left, pal.muted.Render(rightText), width)
-	}
 	if st.PaletteOpen {
 		left := modePill + " " + pal.muted.Render("↑/↓ or Ctrl+J/K: select  •  Enter: run  •  Esc: close")
 		right := ""
@@ -721,6 +719,14 @@ func renderFooterContent(
 			right = pal.followOn.Render("● " + st.StatusBanner)
 		}
 		return fullWidthRow(left, right, width)
+	}
+	if st.EditMode != EditNone {
+		left := modePill + " " + pal.sectionHdr.Render("EDIT MODE: "+nonEmpty(st.EditorTitle, "Draft"))
+		rightText := "Ctrl+S/Alt+Enter: Save  •  Esc: Cancel  •  Ctrl+B: **bold**  •  Alt+I/Ctrl+T: *italic*"
+		if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
+			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
+		}
+		return fullWidthRow(left, pal.muted.Render(rightText), width)
 	}
 	if row, ok := renderFooterInputPrompt(pal, st, modePill, width); ok {
 		return row
@@ -788,14 +794,20 @@ func renderFooterRight(pal studioPalette, snap *DataSnapshot, st ViewState) stri
 }
 
 func renderOnboardingTipBar(pal studioPalette, km studioKeyMap, width int) string {
-	leaderKey := nonEmpty(formatKeyToken(km.LeaderKey), formatKeyToken(defaultLeaderKey))
-	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), "Ctrl+P")
+	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), defaultPaletteKeyLabel)
 	insertKey := nonEmpty(km.DisplayShortcut(actionInsert), "i")
 	helpKey := nonEmpty(km.DisplayShortcut(actionHelp), "?")
-	tip := fmt.Sprintf(
-		"Tip: %s = menus  •  %s = command palette  •  %s = edit  •  %s = cheatsheet",
-		leaderKey, paletteKey, insertKey, helpKey,
+	parts := make([]string, 0, onboardingTipPartsCap)
+	if leaderKey := formatKeyToken(km.LeaderKey); leaderKey != "" {
+		parts = append(parts, leaderKey+" = menus")
+	}
+	parts = append(
+		parts,
+		paletteKey+" = command palette",
+		insertKey+" = edit",
+		helpKey+" = cheatsheet",
 	)
+	tip := "Tip: " + strings.Join(parts, "  •  ")
 	return paintSurfaceRow(" "+pal.muted.Render(tip), pal.colors.BgSubBar, width)
 }
 
@@ -815,7 +827,7 @@ func renderModalCheatsheet(pal studioPalette, km studioKeyMap, width int) string
 	leaderTok := nonEmpty(km.LeaderKey, defaultLeaderKey)
 	leaderLabel := formatKeyToken(leaderTok)
 	helpKey := nonEmpty(km.DisplayShortcut(actionHelp), "?")
-	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), "Ctrl+P")
+	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), defaultPaletteKeyLabel)
 	insertKey := nonEmpty(km.DisplayShortcut(actionInsert), "i")
 	cmdKey := nonEmpty(km.DisplayShortcut(actionCommand), ":")
 
@@ -840,16 +852,31 @@ func renderModalCheatsheet(pal studioPalette, km studioKeyMap, width int) string
 		bodyLines = append(bodyLines, leaderLines...)
 	}
 
-	movedLine := pal.sectionHdr.Render("Moved from Classic:") + " " + pal.muted.Render(fmt.Sprintf(
-		"e/a/c/t/l → %s l ...  •  1-5 → %s v ...  •  E → %s  •  J → %s  •  S → %s n s",
-		leaderLabel, leaderLabel, insertKey, cmdKey, leaderLabel,
-	))
+	movedLines := buildModalCheatsheetMovedLines(pal, leaderLabel, insertKey, cmdKey, innerW)
 
-	lines := make([]string, 0, len(bodyLines)+cheatsheetChromeLines)
+	lines := make([]string, 0, len(bodyLines)+len(movedLines)+1)
 	lines = append(lines, header)
 	lines = append(lines, bodyLines...)
-	lines = append(lines, movedLine)
+	lines = append(lines, movedLines...)
 	return paintSurfaceBox(strings.Join(lines, "\n"), pal.colors.BgSubBar, width, 0, 0, 1)
+}
+
+func buildModalCheatsheetMovedLines(
+	pal studioPalette,
+	leaderLabel, insertKey, cmdKey string,
+	innerW int,
+) []string {
+	prefix := pal.sectionHdr.Render("Moved from Classic:")
+	part1 := fmt.Sprintf("e/a/c/t/l → %s l ...  •  1-5 → %s v ...", leaderLabel, leaderLabel)
+	part2 := fmt.Sprintf("E → %s  •  J → %s  •  S → %s n s", insertKey, cmdKey, leaderLabel)
+	single := prefix + " " + pal.muted.Render(part1+"  •  "+part2)
+	if lipgloss.Width(single) <= innerW {
+		return []string{single}
+	}
+	return []string{
+		prefix + " " + pal.muted.Render(part1),
+		strings.Repeat(" ", proseGutterWidth) + pal.muted.Render(part2),
+	}
 }
 
 func buildModalCheatsheetModes(pal studioPalette, km studioKeyMap) []string {
@@ -857,7 +884,7 @@ func buildModalCheatsheetModes(pal studioPalette, km studioKeyMap) []string {
 	reviewKey := nonEmpty(km.DisplayShortcut(actionEnterReview), "v")
 	cmdKey := nonEmpty(km.DisplayShortcut(actionCommand), ":")
 	searchKey := nonEmpty(km.DisplayShortcut(actionSearch), "/")
-	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), "Ctrl+P")
+	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), defaultPaletteKeyLabel)
 	return []string{
 		pal.sectionHdr.Render("Modes"),
 		formatCheatsheetModeLine(pal, ModeNormal, "j/k ¶ · ]/[ sc · }/{ ch · g/G · 0/$"),

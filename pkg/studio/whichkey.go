@@ -40,6 +40,7 @@ const (
 	minPaletteCardWidth    = 44
 	maxPaletteCardWidth    = 88
 	paletteHorizMargin     = 6
+	paletteHeaderRows      = 3
 	paletteInteriorChrome  = 5
 	paletteBoxVertPad      = 2
 	paletteChromeRows      = paletteInteriorChrome + paletteBoxVertPad
@@ -372,6 +373,40 @@ func packWhichKeyRows(crumb, cancel string, items []string, width int) []string 
 	return rows
 }
 
+func paletteLayoutBounds(entries []PaletteEntry, selectedIdx, width, height int) (int, int, int, int, int, int) {
+	if width <= 0 {
+		width = defaultWidth
+	}
+	if height <= 0 {
+		height = defaultHeight
+	}
+	cardW := min(max(minPaletteCardWidth, width-paletteHorizMargin), min(maxPaletteCardWidth, width))
+	leftPad := max(0, (width-cardW)/bibleColSplitDivisor)
+	padY := 1
+	chrome := paletteChromeRows
+	if height < paletteChromeRows+1 {
+		padY = 0
+		chrome = paletteInteriorChrome
+	}
+	maxRows := min(maxPaletteVisibleRows, max(1, height-chrome))
+
+	visibleStart, visibleEnd := 0, 0
+	bodyRows := 1
+	if len(entries) > 0 {
+		sel := clampIndex(selectedIdx, len(entries))
+		if sel >= maxRows {
+			visibleStart = sel - maxRows + 1
+		}
+		visibleEnd = min(len(entries), visibleStart+maxRows)
+		bodyRows = visibleEnd - visibleStart
+	}
+
+	cardH := bodyRows + chrome
+	topPad := max(0, (height-cardH)/bibleColSplitDivisor)
+	firstRowY := topPad + padY + paletteHeaderRows
+	return leftPad, cardW, topPad, firstRowY, visibleStart, visibleEnd
+}
+
 func renderCommandPalette(
 	pal studioPalette,
 	entries []PaletteEntry,
@@ -385,9 +420,12 @@ func renderCommandPalette(
 	if height <= 0 {
 		height = defaultHeight
 	}
-	cardW := min(max(minPaletteCardWidth, width-paletteHorizMargin), min(maxPaletteCardWidth, width))
+	leftPad, cardW, topPad, _, visibleStart, visibleEnd := paletteLayoutBounds(entries, selectedIdx, width, height)
 	innerW := max(1, cardW-proseGutterWidth*bibleColSplitDivisor)
-	maxRows := min(maxPaletteVisibleRows, max(1, height-paletteChromeRows))
+	padY := 1
+	if height < paletteChromeRows+1 {
+		padY = 0
+	}
 
 	header := fullWidthRow(
 		pal.sectionHdr.Render("Command Palette"),
@@ -396,7 +434,7 @@ func renderCommandPalette(
 	)
 	inputLine := nonEmpty(inputView, pal.sectionHdr.Render("Palette: █"))
 	divider := pal.muted.Render(strings.Repeat("─", innerW))
-	bodyLines := buildPaletteListLines(pal, entries, selectedIdx, innerW, maxRows)
+	bodyLines := buildPaletteListLines(pal, entries, selectedIdx, innerW, visibleStart, visibleEnd)
 	footer := pal.muted.Render("↑/↓ move  •  Enter run  •  Esc close")
 
 	lines := make([]string, 0, len(bodyLines)+paletteInteriorChrome)
@@ -404,27 +442,22 @@ func renderCommandPalette(
 	lines = append(lines, bodyLines...)
 	lines = append(lines, divider, footer)
 
-	cardH := len(lines) + paletteBoxVertPad
-	card := paintSurfaceBox(strings.Join(lines, "\n"), pal.colors.BgCard, cardW, cardH, 1, proseGutterWidth)
-	return centerPaletteCard(pal, card, width, height)
+	cardH := len(lines) + padY*bibleColSplitDivisor
+	card := paintSurfaceBox(strings.Join(lines, "\n"), pal.colors.BgCard, cardW, cardH, padY, proseGutterWidth)
+	return centerPaletteCard(pal, card, width, height, leftPad, topPad)
 }
 
 func buildPaletteListLines(
 	pal studioPalette,
 	entries []PaletteEntry,
-	selectedIdx, innerW, maxRows int,
+	selectedIdx, innerW, visibleStart, visibleEnd int,
 ) []string {
-	if len(entries) == 0 {
+	if len(entries) == 0 || visibleStart >= visibleEnd {
 		return []string{pal.muted.Render("  No matching commands")}
 	}
 	sel := clampIndex(selectedIdx, len(entries))
-	start := 0
-	if sel >= maxRows {
-		start = sel - maxRows + 1
-	}
-	end := min(len(entries), start+maxRows)
-	lines := make([]string, 0, end-start)
-	for i := start; i < end; i++ {
+	lines := make([]string, 0, visibleEnd-visibleStart)
+	for i := visibleStart; i < visibleEnd; i++ {
 		lines = append(lines, formatPaletteRow(pal, entries[i], i == sel, innerW))
 	}
 	return lines
@@ -458,18 +491,23 @@ func formatPaletteRow(pal studioPalette, e PaletteEntry, selected bool, innerW i
 	return ansi.Truncate(row, innerW, "…")
 }
 
-func centerPaletteCard(pal studioPalette, card string, width, height int) string {
+func centerPaletteCard(pal studioPalette, card string, width, height, leftPad, topPad int) string {
 	cardLines := strings.Split(card, "\n")
-	topPad := max(0, (height-len(cardLines))/bibleColSplitDivisor)
-	rows := make([]string, 0, max(height, len(cardLines)))
+	rows := make([]string, 0, height)
 	blank := paintSurfaceRow("", pal.colors.BgCanvas, width)
+	padPrefix := strings.Repeat(" ", max(0, leftPad))
 
 	for range topPad {
+		if len(rows) >= height {
+			break
+		}
 		rows = append(rows, blank)
 	}
 	for _, line := range cardLines {
-		centered := lipgloss.PlaceHorizontal(width, lipgloss.Center, line)
-		rows = append(rows, paintSurfaceRow(centered, pal.colors.BgCanvas, width))
+		if len(rows) >= height {
+			break
+		}
+		rows = append(rows, paintSurfaceRow(padPrefix+line, pal.colors.BgCanvas, width))
 	}
 	for len(rows) < height {
 		rows = append(rows, blank)

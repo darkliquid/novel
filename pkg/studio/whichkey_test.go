@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/darkliquid/novel/pkg/core"
@@ -688,5 +689,140 @@ func TestRenderModePillWhichKeyAndCommandPalette(t *testing.T) {
 	}
 	if gotLines := countLines(zenWkFrame); gotLines > 24 {
 		t.Fatalf("Zen Which-Key height = %d lines, want <= 24", gotLines)
+	}
+}
+
+func TestRenderReviewRegressionsPalettePrecedenceZenHelp80ColAndShortHeight(t *testing.T) {
+	t.Parallel()
+	snap := makeMinimalRenderSnapshot()
+	km := NewKeyMapWithPreset(KeymapPresetModal, nil)
+	entries := BuildPaletteEntries(km, nil)
+
+	// 1. PaletteOpen takes precedence over EditMode != EditNone (COMMAND pill + palette footer, not EDIT MODE)
+	// and falls back to PaletteQuery when PaletteView is empty.
+	palOverEdit := ansi.Strip(RenderFrame(snap, ViewState{
+		View:           ViewManuscript,
+		KeymapPreset:   KeymapPresetModal,
+		EditMode:       EditParagraph,
+		EditorTitle:    "Paragraph 1",
+		EditorView:     "Drafting...",
+		PaletteOpen:    true,
+		PaletteQuery:   "zen",
+		PaletteEntries: FuzzyMatchPalette(entries, "zen"),
+		Width:          110,
+		Height:         28,
+	}))
+	for _, want := range []string{"COMMAND", "Command Palette", "Palette: zen█", "Ctrl+J/K"} {
+		if !strings.Contains(palOverEdit, want) {
+			t.Fatalf("expected %q when PaletteOpen over EditMode:\n%s", want, palOverEdit)
+		}
+	}
+	if strings.Contains(palOverEdit, "EDIT MODE") || strings.Contains(palOverEdit, "INSERT") {
+		t.Fatalf("expected PaletteOpen to suppress EDIT MODE / INSERT pill:\n%s", palOverEdit)
+	}
+
+	// 2. ZenMode + ShowFullHelp renders modal cheatsheet cleanly.
+	zenHelp := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		ZenMode:      true,
+		KeymapPreset: KeymapPresetModal,
+		ShowFullHelp: true,
+		Width:        100,
+		Height:       24,
+	}))
+	for _, want := range []string{"MODAL CHEATSHEET", "Space Leader Groups", "Moved from Classic"} {
+		if !strings.Contains(zenHelp, want) {
+			t.Fatalf("expected %q in Zen ShowFullHelp frame:\n%s", want, zenHelp)
+		}
+	}
+
+	// 3. 80-col ShowFullHelp wraps Moved from Classic so J -> : and S -> Space n s never clip,
+	// and every rendered line respects lipgloss.Width(line) <= 80.
+	const col80 = 80
+	help80 := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		ShowFullHelp: true,
+		Width:        col80,
+		Height:       28,
+	}))
+	for _, want := range []string{"Moved from Classic:", "J → :", "S → Space n s"} {
+		if !strings.Contains(help80, want) {
+			t.Fatalf("expected %q unclipped in 80-col cheatsheet:\n%s", want, help80)
+		}
+	}
+	for i, line := range strings.Split(help80, "\n") {
+		if lw := lipgloss.Width(line); lw > col80 {
+			t.Fatalf("80-col cheatsheet line %d exceeded width %d: got %d (%q)", i, col80, lw, line)
+		}
+	}
+
+	// 4. Short terminal (Height=12) with PaletteOpen never exceeds Height lines,
+	// and paletteLayoutBounds matches the actual rendered first entry row.
+	for _, w := range []int{100, 120} {
+		shortPal := ansi.Strip(RenderFrame(snap, ViewState{
+			View:           ViewManuscript,
+			KeymapPreset:   KeymapPresetModal,
+			PaletteOpen:    true,
+			PaletteEntries: entries,
+			PaletteIdx:     0,
+			Width:          w,
+			Height:         12,
+		}))
+		if got := countLines(shortPal); got > 12 {
+			t.Fatalf("width=%d height=12 PaletteOpen overflowed: got %d lines, want <= 12", w, got)
+		}
+	}
+
+	pal := newPalette(110, core.StudioThemeConfig{})
+	renderedCard := ansi.Strip(renderCommandPalette(pal, entries, 0, "Palette: █", 110, 22))
+	_, _, _, firstRowY, visStart, visEnd := paletteLayoutBounds(entries, 0, 110, 22)
+	cardLines := strings.Split(renderedCard, "\n")
+	if visStart >= visEnd || firstRowY >= len(cardLines) {
+		t.Fatalf(
+			"invalid paletteLayoutBounds: firstRowY=%d vis=[%d,%d) lines=%d",
+			firstRowY, visStart, visEnd, len(cardLines),
+		)
+	}
+	if !strings.Contains(cardLines[firstRowY], entries[visStart].Title) {
+		t.Fatalf(
+			"expected firstRowY=%d to contain %q, got %q",
+			firstRowY, entries[visStart].Title, cardLines[firstRowY],
+		)
+	}
+
+	// 5. Onboarding tip hidden in classic preset, omits menus when leader unbound;
+	// Which-Key bar suppressed during EditMode.
+	classicTip := ansi.Strip(RenderFrame(snap, ViewState{
+		View:              ViewManuscript,
+		KeymapPreset:      KeymapPresetClassic,
+		ShowOnboardingTip: true,
+		Width:             100,
+		Height:            24,
+	}))
+	if strings.Contains(classicTip, "Tip:") {
+		t.Fatalf("expected onboarding tip hidden in classic preset:\n%s", classicTip)
+	}
+	noLeaderTip := ansi.Strip(RenderFrame(snap, ViewState{
+		View:              ViewManuscript,
+		KeymapPreset:      KeymapPresetModal,
+		ShowOnboardingTip: true,
+		KeyOverrides:      map[string][]string{"leader": {}},
+		Width:             100,
+		Height:            24,
+	}))
+	if !strings.Contains(noLeaderTip, "Tip: Ctrl+P = command palette") || strings.Contains(noLeaderTip, "= menus") {
+		t.Fatalf("expected unbound leader tip to omit menus segment:\n%s", noLeaderTip)
+	}
+	wkInEdit := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		EditMode:     EditParagraph,
+		LeaderPrefix: []string{"space"},
+		Width:        100,
+		Height:       24,
+	}))
+	if strings.Contains(wkInEdit, "Esc cancel") {
+		t.Fatalf("expected Which-Key bar suppressed during EditMode:\n%s", wkInEdit)
 	}
 }
