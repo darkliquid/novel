@@ -298,6 +298,52 @@ func TestResolveBaselineAutoPreEditSnapshotAndBridgeContext(t *testing.T) {
 	if !ch2Bridge.IsBridge || ch2Bridge.Bridge.PrevLabel != "Ch 1.3" || ch2Bridge.Bridge.NextLabel != "" {
 		t.Fatalf("unexpected ch2 bridge context: %+v", ch2Bridge)
 	}
+
+	// 9. Exact, unambiguous prefix, unambiguous substring, and ambiguous pinned-snapshot matching.
+	snap1Name := "20251201T100000Z-draft1-1-10-aaaa"
+	if err := os.Rename(draft1Info.Path, filepath.Join(proj.Root, "snapshots", snap1Name)); err != nil {
+		t.Fatal(err)
+	}
+	draft2Raw, err := snapshot.CreateSnapshot(proj, "draft2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap2Name := "20251201T110000Z-draft2-2-20-bbbb"
+	if err := os.Rename(draft2Raw.Path, filepath.Join(proj.Root, "snapshots", snap2Name)); err != nil {
+		t.Fatal(err)
+	}
+	freshCache := make(map[string][]core.Scene)
+
+	exactRes := ResolveBaselineScene(
+		proj, dataSnap, BaselineRef{Mode: BaselineSnapshot, SnapshotName: snap1Name}, 0, preEditCache, freshCache,
+	)
+	if !exactRes.HasScene || exactRes.SnapshotName != snap1Name || exactRes.Warning != "" {
+		t.Fatalf("exact snapshot match = %+v, want %q with no warning", exactRes, snap1Name)
+	}
+
+	prefixRes := ResolveBaselineScene(
+		proj, dataSnap, BaselineRef{Mode: BaselineSnapshot, SnapshotName: "20251201t10"}, 0, preEditCache, freshCache,
+	)
+	if !prefixRes.HasScene || prefixRes.SnapshotName != snap1Name || prefixRes.Warning != "" {
+		t.Fatalf("prefix snapshot match = %+v, want %q with no warning", prefixRes, snap1Name)
+	}
+
+	substrRes := ResolveBaselineScene(
+		proj, dataSnap, BaselineRef{Mode: BaselineSnapshot, SnapshotName: "AAAA"}, 0, preEditCache, freshCache,
+	)
+	if !substrRes.HasScene || substrRes.SnapshotName != snap1Name || substrRes.Warning != "" {
+		t.Fatalf("substring snapshot match = %+v, want %q with no warning", substrRes, snap1Name)
+	}
+
+	ambigRes := ResolveBaselineScene(
+		proj, dataSnap, BaselineRef{Mode: BaselineSnapshot, SnapshotName: "20251201"}, 0, preEditCache, freshCache,
+	)
+	if !ambigRes.HasScene || ambigRes.SnapshotName != snap2Name {
+		t.Fatalf("ambiguous snapshot match = %+v, want fallback to newest %q", ambigRes, snap2Name)
+	}
+	if !strings.Contains(ambigRes.Warning, "20251201") || !strings.Contains(ambigRes.Warning, "fell back") {
+		t.Fatalf("expected ambiguous snapshot fallback warning, got %q", ambigRes.Warning)
+	}
 }
 
 func TestLoadChapterDarlings(t *testing.T) {
@@ -583,10 +629,22 @@ func TestRenderReferencePaneAllTabsAndBridge(t *testing.T) {
 			Focused:   true,
 			SceneIdx:  0,
 			ActiveDarlings: []core.Darling{
-				{ID: "d1", ChapterID: "ch-1", ChapterLabel: "Ch 1", Text: "Frost curled along the brass dial."},
+				{
+					ID:           "d1",
+					ChapterID:    "ch-1",
+					ChapterLabel: "Ch 1",
+					Text:         "Frost curled along the brass dial.",
+					Date:         "2026-12-01T14:35:22.123456Z",
+				},
 			},
 			OtherDarlings: []core.Darling{
-				{ID: "d2", ChapterID: "ch-2", ChapterLabel: "Ch 2", Text: "The harbor bells tolled at noon."},
+				{
+					ID:           "d2",
+					ChapterID:    "ch-2",
+					ChapterLabel: "Ch 2",
+					Text:         "The harbor bells tolled at noon.",
+					Date:         "2026-11-30",
+				},
 			},
 		}
 		out, _, avail, _ := renderReferencePane(pal, snap, opts, paneW, paneH)
@@ -601,8 +659,10 @@ func TestRenderReferencePaneAllTabsAndBridge(t *testing.T) {
 			"Change:", "Clara loses",
 			"Summary:", "curfew trap",
 			"DARLINGS · THIS CHAPTER (1)",
+			"[Ch 1] 2026-12-01 14:35",
 			"Frost curled along the brass dial.",
 			"DARLINGS · OTHER CHAPTERS (1)",
+			"[Ch 2] 2026-11-30",
 			"The harbor bells tolled at noon.",
 		} {
 			if !strings.Contains(plain, want) {

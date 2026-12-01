@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"charm.land/bubbles/v2/viewport"
@@ -25,17 +26,18 @@ const (
 	splitGutterWidth   = 2
 	bridgeContextParas = 3
 
-	refPaneHeaderLines   = 2
-	refPaneMinHeight     = 3
-	refTabCount          = 3
-	refDatePrefixLen     = 8
-	refQuoteIndentWidth  = 2
-	refQuoteMaxRunes     = 120
-	refSheetLabelWidth   = 10
-	refMinPrefixReserve  = 4
-	baselineAutoText     = "auto"
-	baselinePreEditText  = "pre-edit"
-	baselineUnchangedLbl = "pre-edit (unchanged)"
+	refPaneHeaderLines     = 2
+	refPaneMinHeight       = 3
+	refTabCount            = 3
+	refDatePrefixLen       = 8
+	refDarlingDateMaxRunes = 16
+	refQuoteIndentWidth    = 2
+	refQuoteMaxRunes       = 120
+	refSheetLabelWidth     = 10
+	refMinPrefixReserve    = 4
+	baselineAutoText       = "auto"
+	baselinePreEditText    = "pre-edit"
+	baselineUnchangedLbl   = "pre-edit (unchanged)"
 )
 
 // PaneSide selects which side of the split layout holds the reference pane.
@@ -1179,7 +1181,11 @@ func renderDarlingGroupLines(
 			lines = append(lines, "")
 		}
 		chapLabel := nonEmpty(d.ChapterLabel, nonEmpty(d.ChapterID, "chapter"))
-		hdr := pal.cursorBar.Render("• ") + pal.muted.Render("["+chapLabel+"]")
+		meta := "[" + chapLabel + "]"
+		if ts := formatDarlingTimestamp(d.Date); ts != "" {
+			meta += " " + ts
+		}
+		hdr := pal.cursorBar.Render("• ") + pal.muted.Render(meta)
 		lines = append(lines, ansi.Truncate(hdr, contentW, "…"))
 		text := strings.TrimSpace(d.Text)
 		if text == "" {
@@ -1189,4 +1195,17 @@ func renderDarlingGroupLines(
 		lines = append(lines, wrapPlainTextLines(text, proseStyle, indent, contentW)...)
 	}
 	return lines
+}
+
+func formatDarlingTimestamp(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if ts, err := time.Parse(layout, trimmed); err == nil {
+			return ts.UTC().Format("2006-01-02 15:04")
+		}
+	}
+	return truncateRunes(trimmed, refDarlingDateMaxRunes)
 }
