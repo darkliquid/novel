@@ -29,6 +29,8 @@ const (
 	EditParagraph
 	EditInsertBelow
 	EditInsertAbove
+	EditScene
+	EditSceneClean
 	EditBibleNote
 	EditSceneSheet
 )
@@ -44,16 +46,24 @@ const (
 )
 
 const (
-	editorLeaseTTL      = 5 * time.Minute
-	editorLockTimeout   = 2 * time.Second
-	editorMinHeight     = 6
-	editorHeightReserve = 14
-	editorCardChrome    = 6
-	promptInputPad      = 38
+	editorLeaseTTL       = 5 * time.Minute
+	editorLockTimeout    = 2 * time.Second
+	editorMinHeight      = 6
+	editorHeightReserve  = 14
+	editorCardChrome     = 6
+	promptInputPad       = 38
+	cleanSheetHolder     = "Clean-sheet rewrite — Draft 1 is on the left. Esc to browse left pane, Ctrl+S to save."
+	rewritePausedBanner  = "rewrite paused — i:resume  Space b w / :w:save  Space b x / :q!:discard"
+	dirtySingleEscBanner = "Unsaved changes — press Esc again to discard, Ctrl+S to save"
+	emptyCleanSaveBanner = "Clean-sheet buffer is empty — write prose first or :q! to cancel"
 )
 
+func isSceneRewriteMode(k EditKind) bool {
+	return k == EditScene || k == EditSceneClean
+}
+
 func isManuscriptEditMode(k EditKind) bool {
-	return k == EditParagraph || k == EditInsertBelow || k == EditInsertAbove
+	return k == EditParagraph || k == EditInsertBelow || k == EditInsertAbove || isSceneRewriteMode(k)
 }
 
 func (m *Model) initEditorAndPrompt(w, h, colW int) {
@@ -70,11 +80,20 @@ func (m *Model) initEditorAndPrompt(w, h, colW int) {
 }
 
 func (m *Model) configureEditorSize(w, h, colW int) {
-	cw := resolveColumnWidth(w, colW)
+	availW := w
+	if isSplitLayoutActive(m.state, w) {
+		if _, rightW, ok := SplitRewriteWidths(w); ok {
+			availW = rightW
+		}
+	}
+	cw := resolveColumnWidth(availW, colW)
 	innerW := max(minProseWidth-editorCardChrome, cw-editorCardChrome)
 	edH := max(editorMinHeight, h-editorHeightReserve)
 	m.editor.SetWidth(innerW)
 	m.editor.SetHeight(edH)
+	if isManuscriptEditMode(m.state.EditMode) || (m.state.DraftPaused && m.state.EditorView != "") {
+		m.state.EditorView = m.editor.View()
+	}
 
 	fw, fh := formDimensionsForState(m.snap, m.state)
 	if m.bibleForm != nil && m.bibleForm.form != nil {
@@ -94,6 +113,9 @@ func (m *Model) configureEditorSize(w, h, colW int) {
 func (m *Model) acquireEditLease(resource string) bool {
 	if m.projectRoot == "" || m.snap == nil || m.snap.Project == nil {
 		return true
+	}
+	if m.activeLeaseResource != "" && m.activeLeaseResource != resource {
+		m.releaseEditLease()
 	}
 	mgr := lock.NewManager(m.projectRoot)
 	if _, err := mgr.CheckExternalLocks(); err != nil {
@@ -152,11 +174,15 @@ func (m *Model) beginManuscriptEdit(kind EditKind) tea.Cmd {
 	if m.snap == nil || len(m.snap.Scenes) == 0 {
 		return nil
 	}
+	if m.state.DraftPaused && isSceneRewriteMode(m.state.EditMode) && kind == EditParagraph {
+		return m.resumeSceneRewrite()
+	}
 	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	sv := m.snap.Scenes[sIdx]
 	if !m.acquireEditLease(sv.ChapterID) {
 		return nil
 	}
+	m.capturePreEditChapter(sv.ChapterID)
 	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
 
 	effectiveKind := kind
@@ -175,13 +201,343 @@ func (m *Model) beginManuscriptEdit(kind EditKind) tea.Cmd {
 		title = fmt.Sprintf("Editing ¶ %d/%d in Scene %d.%d",
 			pIdx+1, len(sv.Scene.Paragraphs), sv.ChapterNum, sv.Scene.SceneInChap)
 	}
+	m.editor.Placeholder = ""
+	m.editorOriginal = initial
+	m.draftSceneID = sv.Scene.ID
+	m.confirmEscSingle = false
 	m.editor.SetValue(initial)
 	m.editor.MoveToEnd()
 	cmd := m.editor.Focus()
 	m.state.EditMode = effectiveKind
+	m.state.DraftPaused = false
+	m.state.EditorDirty = false
 	m.state.EditorTitle = title
 	m.state.EditorView = m.editor.View()
+	m.state.HasEditorLivePlain = true
+	m.state.EditorLivePlain = m.livePlainForEditorValue(initial)
 	return cmd
+}
+
+func (m *Model) beginSceneRewrite(clean bool) tea.Cmd {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
+		return nil
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if m.state.DraftPaused && isSceneRewriteMode(m.state.EditMode) && m.draftSceneID == sv.Scene.ID {
+		if !clean || m.state.EditorDirty {
+			return m.resumeSceneRewrite()
+		}
+	}
+	if !m.acquireEditLease(sv.ChapterID) {
+		return nil
+	}
+	m.capturePreEditChapter(sv.ChapterID)
+	if m.state.Width >= minSplitWidth {
+		m.state.SplitOpen = true
+		m.state.SpineOpen = false
+		m.state.RefAutoSync = true
+	}
+	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+
+	editKind := EditScene
+	initial := ""
+	title := fmt.Sprintf("Rewriting Scene %d.%d (%d ¶)", sv.ChapterNum, sv.Scene.SceneInChap, len(sv.Scene.Paragraphs))
+	if clean {
+		editKind = EditSceneClean
+		m.editor.Placeholder = cleanSheetHolder
+		title = fmt.Sprintf("Clean-Sheet Rewrite: Scene %d.%d", sv.ChapterNum, sv.Scene.SceneInChap)
+	} else {
+		m.editor.Placeholder = ""
+		initial = serializeSceneMarkdown(sv.Scene)
+	}
+
+	m.editorOriginal = initial
+	m.draftSceneID = sv.Scene.ID
+	m.confirmEscSingle = false
+	m.editor.SetValue(initial)
+	if clean {
+		m.editor.MoveToBegin()
+	} else {
+		m.editor.MoveToEnd()
+	}
+	cmd := m.editor.Focus()
+	m.state.EditMode = editKind
+	m.state.DraftPaused = false
+	m.state.EditorDirty = false
+	m.state.FocusPane = PaneRight
+	m.state.Mode = ModeInsert
+	m.state.EditorTitle = title
+	m.state.EditorView = m.editor.View()
+	m.state.HasEditorLivePlain = true
+	m.state.EditorLivePlain = editorPlainPreview(initial)
+	m.state.StatusBanner = ""
+	m.refreshRefBaseline()
+	return cmd
+}
+
+func (m *Model) pauseSceneRewrite() {
+	if !isSceneRewriteMode(m.state.EditMode) {
+		return
+	}
+	m.editor.Blur()
+	m.state.DraftPaused = true
+	m.state.Mode = ModeNormal
+	m.state.EditorView = m.editor.View()
+	m.state.HasEditorLivePlain = true
+	m.state.EditorLivePlain = editorPlainPreview(m.editor.Value())
+	m.state.StatusBanner = rewritePausedBanner
+}
+
+func (m *Model) resumeSceneRewrite() tea.Cmd {
+	if !isSceneRewriteMode(m.state.EditMode) {
+		return nil
+	}
+	cmd := m.editor.Focus()
+	m.state.DraftPaused = false
+	m.state.FocusPane = PaneRight
+	m.state.Mode = ModeInsert
+	m.state.EditorView = m.editor.View()
+	m.state.StatusBanner = ""
+	return cmd
+}
+
+func (m *Model) discardSceneRewrite() {
+	m.editor.Blur()
+	m.editor.Placeholder = ""
+	m.releaseEditLease()
+	m.clearManuscriptEditorState()
+	m.state.Mode = ModeNormal
+	m.state.StatusBanner = "rewrite discarded"
+	if m.state.SplitOpen {
+		m.refreshRefBaseline()
+	}
+}
+
+func (m *Model) commitSceneRewrite() bool {
+	if m.state.EditMode == EditSceneClean && strings.TrimSpace(m.editor.Value()) == "" {
+		m.state.StatusBanner = emptyCleanSaveBanner
+		return false
+	}
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+		return false
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	if m.draftSceneID != "" {
+		if idx := m.snap.FindSceneIndex(m.draftSceneID); idx >= 0 {
+			sIdx = idx
+		}
+	}
+	sv := m.snap.Scenes[sIdx]
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		m.state.StatusBanner = "open failed: " + err.Error()
+		return false
+	}
+	m.ensureSessionSnapshot(proj)
+	_, _ = snapshot.SaveChapterVersion(proj, sv.ChapterID, "studio-rewrite")
+
+	parsedParas, err := storage.ParseMarkdownParagraphs(m.editor.Value())
+	if err != nil {
+		m.state.StatusBanner = "parse failed: " + err.Error()
+		return false
+	}
+	ch, scenes, scenePos, ok := loadChapterAndScenePos(proj, sv.ChapterID, sv.Scene.SceneInChap)
+	if !ok {
+		m.state.StatusBanner = "scene not found on disk"
+		return false
+	}
+	beforePlain := ch.Scenes[scenePos].PlainText
+	ch.Scenes[scenePos].Paragraphs = parsedParas
+	ch.Scenes[scenePos].PlainText = joinParagraphsPlain(parsedParas)
+	ch.Scenes[scenePos].HTML = joinParagraphsHTML(parsedParas)
+	ch.Scenes[scenePos].WordCount = storage.CountWords(ch.Scenes[scenePos].PlainText)
+	scenes[scenePos] = ch.Scenes[scenePos]
+
+	if _, err := proj.SaveChapter(ch.ID, scenes); err != nil {
+		m.state.StatusBanner = "save failed: " + err.Error()
+		return false
+	}
+	_, _ = proj.RecalcWordCount()
+
+	author := attribution.ResolveAuthor(proj, "")
+	_, _ = attribution.RecordDiff(
+		proj,
+		ch.Scenes[scenePos].ID,
+		beforePlain,
+		ch.Scenes[scenePos].PlainText,
+		author,
+		"studio",
+		attribution.ModeHuman,
+	)
+
+	m.editor.Blur()
+	m.editor.Placeholder = ""
+	m.releaseEditLease()
+	m.clearManuscriptEditorState()
+	m.state.Mode = ModeNormal
+	m.clearSnapCacheForChapter(ch.ID)
+	m.forceReloadSnapshot()
+	m.state.SceneIdx = clampIndex(sIdx, len(m.snap.Scenes))
+	m.state.OutlineIdx = m.state.SceneIdx
+	m.clampActiveParaIdx()
+	m.refreshRefBaseline()
+	m.state.StatusBanner = fmt.Sprintf("saved scene rewrite (Sc %d.%d)", sv.ChapterNum, sv.Scene.SceneInChap)
+	m.keepManuscriptCursorVisible()
+	m.broadcastFocus()
+	return true
+}
+
+func (m *Model) clearManuscriptEditorState() {
+	m.editorOriginal = ""
+	m.draftSceneID = ""
+	m.confirmEscSingle = false
+	m.state.EditMode = EditNone
+	m.state.DraftPaused = false
+	m.state.EditorDirty = false
+	m.state.HasEditorLivePlain = false
+	m.state.EditorLivePlain = ""
+	m.state.EditorView = ""
+}
+
+func (m *Model) clampActiveParaIdx() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
+		m.state.ParaIdx = 0
+		return
+	}
+	paras := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))].Scene.Paragraphs
+	if len(paras) == 0 {
+		m.state.ParaIdx = 0
+		return
+	}
+	m.state.ParaIdx = clampIndex(m.state.ParaIdx, len(paras))
+}
+
+func (m *Model) capturePreEditChapter(chapterID string) {
+	if chapterID == "" || m.snap == nil {
+		return
+	}
+	if m.preEditCache == nil {
+		m.preEditCache = make(map[string][]core.Scene)
+	}
+	if _, exists := m.preEditCache[chapterID]; exists {
+		return
+	}
+	var scenes []core.Scene
+	for _, sv := range m.snap.Scenes {
+		if sv.ChapterID != chapterID {
+			continue
+		}
+		sc := sv.Scene
+		sc.Paragraphs = slices.Clone(sv.Scene.Paragraphs)
+		scenes = append(scenes, sc)
+	}
+	if len(scenes) > 0 {
+		m.preEditCache[chapterID] = scenes
+	}
+}
+
+func (m *Model) clearSnapCacheForChapter(chapterID string) {
+	if m.snapCache == nil || chapterID == "" {
+		return
+	}
+	suffix := ":" + chapterID
+	for k := range m.snapCache {
+		if strings.HasSuffix(k, suffix) {
+			delete(m.snapCache, k)
+		}
+	}
+}
+
+func (m *Model) refreshRefBaseline() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
+		m.state.RefResolved = ResolvedBaseline{}
+		return
+	}
+	if m.snapCache == nil {
+		m.snapCache = make(map[string][]core.Scene)
+	}
+	m.state.RefResolved = ResolveBaselineScene(
+		m.snap.Project,
+		m.snap,
+		m.state.RefBaseline,
+		m.state.SceneIdx,
+		m.preEditCache,
+		m.snapCache,
+	)
+}
+
+func serializeSceneMarkdown(sc core.Scene) string {
+	parts := make([]string, 0, len(sc.Paragraphs))
+	for _, p := range sc.Paragraphs {
+		md := storage.HTMLParaToMarkdown(p.HTML)
+		if md == "" {
+			md = p.PlainText
+		}
+		if strings.TrimSpace(md) != "" {
+			parts = append(parts, md)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func editorPlainPreview(md string) string {
+	if strings.TrimSpace(md) == "" {
+		return ""
+	}
+	paras, err := storage.ParseMarkdownParagraphs(md)
+	if err != nil {
+		return strings.TrimSpace(md)
+	}
+	return joinParagraphsPlain(paras)
+}
+
+func (m *Model) livePlainForEditorValue(raw string) string {
+	preview := editorPlainPreview(raw)
+	if isSceneRewriteMode(m.state.EditMode) || m.snap == nil || len(m.snap.Scenes) == 0 {
+		return preview
+	}
+	sv := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
+	var replacement []core.Paragraph
+	if preview != "" {
+		replacement = []core.Paragraph{{PlainText: preview}}
+	}
+	spliced, _ := applyParagraphSplice(sv.Scene.Paragraphs, m.state.ParaIdx, m.state.EditMode, replacement)
+	return joinParagraphsPlain(spliced)
+}
+
+func (m *Model) updateEditorLivePreview() {
+	raw := m.editor.Value()
+	m.state.EditorDirty = raw != m.editorOriginal
+	m.state.HasEditorLivePlain = true
+	m.state.EditorLivePlain = m.livePlainForEditorValue(raw)
+	m.state.EditorView = m.editor.View()
+}
+
+func (m *Model) archiveActiveParagraphDarling() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+		return
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if len(sv.Scene.Paragraphs) == 0 {
+		m.state.StatusBanner = "no paragraph to archive"
+		return
+	}
+	pIdx := clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))
+	p := sv.Scene.Paragraphs[pIdx]
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		m.state.StatusBanner = "open failed: " + err.Error()
+		return
+	}
+	if err := snapshot.RecordDarling(proj, sv.ChapterID, sv.ChapterTitle, p.HTML, p.PlainText); err != nil {
+		m.state.StatusBanner = "archive darling failed: " + err.Error()
+		return
+	}
+	m.state.RefActiveDarlings, m.state.RefOtherDarlings = LoadChapterDarlings(proj, sv.ChapterID)
+	m.state.RefDarlingsLoaded = true
+	m.state.StatusBanner = fmt.Sprintf("Archived ¶%d to darlings.json", pIdx+1)
 }
 
 func (m *Model) beginBibleNoteEdit() tea.Cmd {
@@ -234,33 +590,52 @@ func (m *Model) handleEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch {
 	case key.Matches(msg, m.keys.EditorSave):
+		if isSceneRewriteMode(m.state.EditMode) {
+			m.commitSceneRewrite()
+			return m, nil
+		}
 		m.commitActiveEdit()
 		m.editor.Blur()
+		m.editor.Placeholder = ""
 		m.releaseEditLease()
-		m.state.EditMode = EditNone
-		m.state.EditorView = ""
+		m.clearManuscriptEditorState()
+		if m.state.SplitOpen {
+			m.refreshRefBaseline()
+		}
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
 		return m, nil
 	case key.Matches(msg, m.keys.EditorCancel):
+		if isSceneRewriteMode(m.state.EditMode) {
+			m.pauseSceneRewrite()
+			return m, nil
+		}
+		if m.editor.Value() != m.editorOriginal && !m.confirmEscSingle {
+			m.confirmEscSingle = true
+			m.state.StatusBanner = dirtySingleEscBanner
+			return m, nil
+		}
 		m.editor.Blur()
+		m.editor.Placeholder = ""
 		m.releaseEditLease()
-		m.state.EditMode = EditNone
-		m.state.EditorView = ""
+		m.clearManuscriptEditorState()
 		m.state.StatusBanner = "edit canceled"
 		return m, nil
 	case key.Matches(msg, m.keys.EditorBold):
 		m.editor.InsertString("**")
-		m.state.EditorView = m.editor.View()
+		m.confirmEscSingle = false
+		m.updateEditorLivePreview()
 		return m, nil
 	case key.Matches(msg, m.keys.EditorItalic):
 		m.editor.InsertString("*")
-		m.state.EditorView = m.editor.View()
+		m.confirmEscSingle = false
+		m.updateEditorLivePreview()
 		return m, nil
 	default:
 		var cmd tea.Cmd
 		m.editor, cmd = m.editor.Update(msg)
-		m.state.EditorView = m.editor.View()
+		m.confirmEscSingle = false
+		m.updateEditorLivePreview()
 		return m, cmd
 	}
 }
@@ -269,6 +644,8 @@ func (m *Model) commitActiveEdit() {
 	switch m.state.EditMode {
 	case EditParagraph, EditInsertBelow, EditInsertAbove:
 		m.saveManuscriptEdit()
+	case EditScene, EditSceneClean:
+		m.commitSceneRewrite()
 	case EditBibleNote:
 		m.saveBibleNoteEdit()
 	case EditSceneSheet:
@@ -383,7 +760,7 @@ func applyParagraphSplice(
 		out = append(out, replacement...)
 		out = append(out, existing[pIdx:]...)
 		nextFocus = pIdx
-	case EditNone, EditBibleNote, EditSceneSheet:
+	case EditNone, EditScene, EditSceneClean, EditBibleNote, EditSceneSheet:
 		out = slices.Clone(existing)
 		nextFocus = curParaIdx
 	}

@@ -64,6 +64,11 @@ type Model struct {
 	paletteInput        textinput.Model
 	palettePrevMode     StudioMode
 	editor              textarea.Model
+	editorOriginal      string
+	draftSceneID        string
+	confirmEscSingle    bool
+	preEditCache        map[string][]core.Scene
+	snapCache           map[string][]core.Scene
 	bibleForm           *bibleFormState
 	sceneSheetForm      *sceneSheetFormState
 	keys                studioKeyMap
@@ -326,7 +331,7 @@ func (m *Model) syncMode() {
 	switch {
 	case m.state.PaletteOpen:
 		m.state.Mode = ModeCommand
-	case m.state.EditMode != EditNone:
+	case m.state.EditMode != EditNone && !m.state.DraftPaused:
 		m.state.Mode = ModeInsert
 	case m.hasActiveSingleLineInput():
 		m.state.Mode = ModeCommand
@@ -357,10 +362,18 @@ func (m *Model) openCommandPalette() tea.Cmd {
 
 func (m *Model) cancelActiveEdit() {
 	m.editor.Blur()
+	m.editor.Placeholder = ""
 	m.releaseEditLease()
 	m.bibleForm = nil
 	m.sceneSheetForm = nil
+	m.editorOriginal = ""
+	m.draftSceneID = ""
+	m.confirmEscSingle = false
 	m.state.EditMode = EditNone
+	m.state.DraftPaused = false
+	m.state.EditorDirty = false
+	m.state.HasEditorLivePlain = false
+	m.state.EditorLivePlain = ""
 	m.state.EditorView = ""
 }
 
@@ -461,7 +474,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if !m.hasActiveSingleLineInput() && m.keys.MatchesDirect(actionCommandPalette, msg.String()) {
 		return m, m.openCommandPalette()
 	}
-	if m.state.EditMode != EditNone {
+	if m.state.EditMode != EditNone && !m.state.DraftPaused {
 		mdl, cmd := m.handleEditorKey(msg)
 		m.syncMode()
 		return mdl, cmd

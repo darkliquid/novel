@@ -2163,9 +2163,16 @@ func TestCommandPaletteFromAllModesPreservesInsertBuffer(t *testing.T) {
 		t.Fatalf("expected unsaved insert buffer preserved and refocused after palette Esc, got:\n%s",
 			ansi.Strip(m.State().EditorView))
 	}
+	// Dirty single-paragraph edit requires a second Esc to discard (first Esc warns).
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().Mode != studio.ModeInsert || m.State().EditMode != studio.EditParagraph ||
+		!strings.Contains(m.State().StatusBanner, "Unsaved changes") {
+		t.Fatalf("expected first Esc on dirty EditParagraph to warn and stay in editor, got mode=%v edit=%v banner=%q",
+			m.State().Mode, m.State().EditMode, m.State().StatusBanner)
+	}
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if m.State().Mode != studio.ModeNormal || m.State().EditMode != studio.EditNone {
-		t.Fatalf("expected Esc to exit editor back to ModeNormal, got mode=%v edit=%v",
+		t.Fatalf("expected second Esc to exit editor back to ModeNormal, got mode=%v edit=%v",
 			m.State().Mode, m.State().EditMode)
 	}
 

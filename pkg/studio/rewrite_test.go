@@ -10,8 +10,10 @@ import (
 	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/darkliquid/novel/pkg/attribution"
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/lock"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -1126,6 +1128,255 @@ func TestRenderSplitReviewRegressions(t *testing.T) {
 			t.Fatalf("expected monotonic right margin across 200->224->240, got (%d, %d, %d)", m200, m224, m240)
 		}
 	})
+}
+
+func TestFullSceneRewriteCleanSheetPauseSaveAndDarling(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	draft1Paras := []string{
+		"Clara stepped onto the frosted platform.",
+		"The brass lantern flickered twice in the gale.",
+	}
+	if _, err := proj.SaveChapter(ch1, []core.Scene{
+		makeTestScene(ch1, 1, 1, "Arrival", draft1Paras),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  130,
+		Height: 36,
+	})
+	lockMgr := lock.NewManager(proj.Root)
+	hasChapterLease := func() bool {
+		leases, lErr := lockMgr.ListLeases(t.Context())
+		if lErr != nil {
+			t.Fatalf("ListLeases: %v", lErr)
+		}
+		for _, l := range leases {
+			if l.Resource == ch1 {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. archiveActiveParagraphDarling() records active paragraph in darlings.json and updates ViewState.
+	m.archiveActiveParagraphDarling()
+	if !m.State().RefDarlingsLoaded || len(m.State().RefActiveDarlings) != 1 {
+		t.Fatalf("expected 1 active darling loaded, got loaded=%v active=%+v",
+			m.State().RefDarlingsLoaded, m.State().RefActiveDarlings)
+	}
+	if m.State().RefActiveDarlings[0].Text != draft1Paras[0] {
+		t.Fatalf("archived darling text = %q, want %q", m.State().RefActiveDarlings[0].Text, draft1Paras[0])
+	}
+	if m.State().StatusBanner != "Archived ¶1 to darlings.json" {
+		t.Fatalf("unexpected darling banner: %q", m.State().StatusBanner)
+	}
+	diskActive, _ := LoadChapterDarlings(proj, ch1)
+	if len(diskActive) != 1 || diskActive[0].Text != draft1Paras[0] {
+		t.Fatalf("darlings.json on disk = %+v, want %q", diskActive, draft1Paras[0])
+	}
+
+	// 2. beginSceneRewrite(true) enters EditSceneClean, ModeInsert, opens Split, acquires lease, captures preEditCache.
+	if cmd := m.beginSceneRewrite(true); cmd == nil {
+		t.Fatal("expected beginSceneRewrite(true) to return editor Focus cmd")
+	}
+	st := m.State()
+	if st.EditMode != EditSceneClean || st.Mode != ModeInsert || effectiveStudioMode(st) != ModeInsert {
+		t.Fatalf("expected EditSceneClean/ModeInsert, got edit=%v mode=%v eff=%v",
+			st.EditMode, st.Mode, effectiveStudioMode(st))
+	}
+	if !st.SplitOpen || st.SpineOpen || !st.RefAutoSync || st.FocusPane != PaneRight {
+		t.Fatalf("expected split auto-opened with right focus, got split=%v spine=%v sync=%v focus=%v",
+			st.SplitOpen, st.SpineOpen, st.RefAutoSync, st.FocusPane)
+	}
+	if !st.HasEditorLivePlain || st.EditorLivePlain != "" || st.EditorDirty {
+		t.Fatalf("expected clean-sheet live plain empty & not dirty, got has=%v plain=%q dirty=%v",
+			st.HasEditorLivePlain, st.EditorLivePlain, st.EditorDirty)
+	}
+	if !hasChapterLease() {
+		t.Fatal("expected on-disk chapter lease acquired for EditSceneClean")
+	}
+	if len(m.preEditCache[ch1]) != 1 || !strings.Contains(m.preEditCache[ch1][0].PlainText, "frosted platform") {
+		t.Fatalf("expected preEditCache[%q] captured, got %+v", ch1, m.preEditCache[ch1])
+	}
+	if !st.RefResolved.HasScene || !strings.Contains(st.RefResolved.Scene.PlainText, "frosted platform") {
+		t.Fatalf("expected RefResolved populated immediately, got %+v", st.RefResolved)
+	}
+	_, rightW, okSplit := SplitRewriteWidths(130)
+	if !okSplit || m.editor.Width() >= rightW {
+		t.Fatalf("expected split textarea width (%d) < rightW (%d)", m.editor.Width(), rightW)
+	}
+
+	// 3. Empty clean-sheet commitSceneRewrite() returns false with warning banner and leaves disk untouched.
+	if m.commitSceneRewrite() {
+		t.Fatal("expected empty clean-sheet commitSceneRewrite() to return false")
+	}
+	if !strings.Contains(m.State().StatusBanner, "Clean-sheet buffer is empty") {
+		t.Fatalf("expected empty clean-sheet warning banner, got %q", m.State().StatusBanner)
+	}
+	// Ctrl+S while empty also keeps editor open without clobbering disk.
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.State().EditMode != EditSceneClean {
+		t.Fatalf("expected empty Ctrl+S to stay in EditSceneClean, got %v", m.State().EditMode)
+	}
+	chBefore, err := proj.LoadChapter(ch1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(chBefore.Scenes[0].PlainText, "frosted platform") {
+		t.Fatalf("expected Draft 1 on disk untouched, got %q", chBefore.Scenes[0].PlainText)
+	}
+
+	// 4. Type new multi-paragraph Markdown prose, press Esc to pause, verify lease/state, then resume.
+	typeEditorText(m, "A **cold** wind swept Blackwood.\n\nClara raised the *silver* key.")
+	if !m.State().EditorDirty {
+		t.Fatal("expected EditorDirty=true after typing")
+	}
+	wantPlain := "A cold wind swept Blackwood.\n\nClara raised the silver key."
+	if m.State().EditorLivePlain != wantPlain {
+		t.Fatalf("EditorLivePlain = %q, want %q", m.State().EditorLivePlain, wantPlain)
+	}
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	paused := m.State()
+	if !paused.DraftPaused || paused.EditMode != EditSceneClean ||
+		paused.Mode != ModeNormal || effectiveStudioMode(paused) != ModeNormal {
+		t.Fatalf("expected paused NORMAL state, got paused=%v edit=%v mode=%v eff=%v",
+			paused.DraftPaused, paused.EditMode, paused.Mode, effectiveStudioMode(paused))
+	}
+	if !paused.EditorDirty || paused.EditorLivePlain != wantPlain || !hasChapterLease() {
+		t.Fatalf("expected paused draft to preserve dirty/livePlain/lease, got dirty=%v plain=%q lease=%v",
+			paused.EditorDirty, paused.EditorLivePlain, hasChapterLease())
+	}
+	if !strings.Contains(paused.StatusBanner, "rewrite paused") {
+		t.Fatalf("expected rewrite paused banner, got %q", paused.StatusBanner)
+	}
+
+	// While paused, keys route to NORMAL mode (e.g., Space opens leader instead of typing into textarea).
+	m.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	if len(m.State().LeaderPrefix) == 0 {
+		t.Fatal("expected Space while DraftPaused to open leader sequence in NORMAL mode")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// Resume restores ModeInsert and right focus.
+	if cmd := m.resumeSceneRewrite(); cmd == nil {
+		t.Fatal("expected resumeSceneRewrite() to return editor Focus cmd")
+	}
+	resumed := m.State()
+	if resumed.DraftPaused || resumed.Mode != ModeInsert || resumed.FocusPane != PaneRight {
+		t.Fatalf("expected resumeSceneRewrite to restore ModeInsert/PaneRight, got paused=%v mode=%v focus=%v",
+			resumed.DraftPaused, resumed.Mode, resumed.FocusPane)
+	}
+
+	// 5. commitSceneRewrite() writes new paragraphs, creates .novel/versions/<ch1>/, stamps human attribution, releases lease.
+	if !m.commitSceneRewrite() {
+		t.Fatalf("expected commitSceneRewrite() to succeed, banner=%q", m.State().StatusBanner)
+	}
+	afterSave := m.State()
+	if afterSave.EditMode != EditNone || afterSave.DraftPaused || afterSave.EditorDirty ||
+		afterSave.HasEditorLivePlain || afterSave.EditorLivePlain != "" || afterSave.Mode != ModeNormal {
+		t.Fatalf("expected clean post-save state, got %+v", afterSave)
+	}
+	if hasChapterLease() {
+		t.Fatal("expected on-disk chapter lease released after commitSceneRewrite")
+	}
+	chAfter, err := proj.LoadChapter(ch1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chAfter.Scenes[0].Paragraphs) != 2 || chAfter.Scenes[0].PlainText != wantPlain {
+		t.Fatalf("saved chapter scene = %q (%d paras), want %q (2 paras)",
+			chAfter.Scenes[0].PlainText, len(chAfter.Scenes[0].Paragraphs), wantPlain)
+	}
+	verRaw, err := snapshot.LatestChapterVersion(proj, ch1)
+	if err != nil || !strings.Contains(verRaw, "frosted platform") {
+		t.Fatalf("LatestChapterVersion = (%q, %v), want original Draft 1 backup", verRaw, err)
+	}
+	idx, err := attribution.LoadIndex(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.BySentence) < 2 {
+		t.Fatalf("expected >= 2 human attribution entries stamped on rewrite, got %d", len(idx.BySentence))
+	}
+	for _, entry := range idx.BySentence {
+		if entry.Mode != attribution.ModeHuman || entry.Actor != "studio" {
+			t.Fatalf("expected ModeHuman/studio attribution entry, got %+v", entry)
+		}
+	}
+	report, err := attribution.AnalyzeProject(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Overall.HumanWords == 0 {
+		t.Fatalf("expected human attribution words > 0 on rewrite, got overall=%+v", report.Overall)
+	}
+
+	// 6. Single-paragraph EditParagraph dirty Esc requires second Esc to discard.
+	m.beginManuscriptEdit(EditParagraph)
+	if m.State().EditMode != EditParagraph {
+		t.Fatalf("expected EditParagraph, got %v", m.State().EditMode)
+	}
+	typeEditorText(m, " extra")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().EditMode != EditParagraph || !strings.Contains(m.State().StatusBanner, "Unsaved changes") {
+		t.Fatalf("expected first Esc on dirty EditParagraph to warn and stay, got edit=%v banner=%q",
+			m.State().EditMode, m.State().StatusBanner)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().EditMode != EditNone || hasChapterLease() {
+		t.Fatalf("expected second Esc to discard and release lease, got edit=%v lease=%v",
+			m.State().EditMode, hasChapterLease())
+	}
+
+	// 7. EditScene (pre-filled) loads existing paragraphs joined by blank lines, edits, and discardSceneRewrite() preserves disk.
+	if cmd := m.beginSceneRewrite(false); cmd == nil {
+		t.Fatal("expected beginSceneRewrite(false) to return editor Focus cmd")
+	}
+	if m.State().EditMode != EditScene || !hasChapterLease() {
+		t.Fatalf("expected EditScene with active lease, got edit=%v lease=%v",
+			m.State().EditMode, hasChapterLease())
+	}
+	if !strings.Contains(m.editor.Value(), "\n\n") || !strings.Contains(m.editor.Value(), "**cold**") {
+		t.Fatalf(
+			"expected EditScene pre-filled with Markdown paragraphs joined by blank line, got %q",
+			m.editor.Value(),
+		)
+	}
+	typeEditorText(m, " DISCARD_ME")
+	m.discardSceneRewrite()
+	if m.State().EditMode != EditNone || m.State().DraftPaused || m.State().EditorDirty || hasChapterLease() {
+		t.Fatalf("expected discardSceneRewrite to clear state and lease, got edit=%v paused=%v dirty=%v lease=%v",
+			m.State().EditMode, m.State().DraftPaused, m.State().EditorDirty, hasChapterLease())
+	}
+	chFinal, err := proj.LoadChapter(ch1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chFinal.Scenes[0].PlainText != wantPlain {
+		t.Fatalf("expected discardSceneRewrite not to modify disk, got %q, want %q",
+			chFinal.Scenes[0].PlainText, wantPlain)
+	}
+}
+
+func typeEditorText(m *Model, text string) {
+	for _, r := range text {
+		if r == '\n' {
+			m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			continue
+		}
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
 }
 
 func assertFrameBounds(t *testing.T, frame string, maxW, maxH int) {

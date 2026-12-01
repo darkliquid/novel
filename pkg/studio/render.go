@@ -345,7 +345,7 @@ func isZenManuscript(st ViewState) bool {
 }
 
 func hasActiveModalFooter(st ViewState) bool {
-	return st.EditMode != EditNone || st.PromptMode != PromptNone ||
+	return (st.EditMode != EditNone && !st.DraftPaused) || st.PromptMode != PromptNone ||
 		st.JumpInputActive || st.SearchInputActive || st.BibleFilterActive ||
 		len(st.LeaderPrefix) > 0 || st.PaletteOpen || st.ShowFullHelp
 }
@@ -354,7 +354,7 @@ func effectiveStudioMode(st ViewState) StudioMode {
 	switch {
 	case st.PaletteOpen:
 		return ModeCommand
-	case st.EditMode != EditNone:
+	case st.EditMode != EditNone && !st.DraftPaused:
 		return ModeInsert
 	case st.PromptMode != PromptNone ||
 		st.JumpInputActive || st.SearchInputActive || st.BibleFilterActive:
@@ -834,7 +834,7 @@ func shouldShowOnboardingTip(st ViewState) bool {
 }
 
 func isInteractivePromptFooter(st ViewState) bool {
-	return st.EditMode != EditNone || st.PaletteOpen || st.PromptMode != PromptNone ||
+	return (st.EditMode != EditNone && !st.DraftPaused) || st.PaletteOpen || st.PromptMode != PromptNone ||
 		st.BibleFilterActive || st.JumpInputActive || st.SearchInputActive
 }
 
@@ -874,10 +874,12 @@ func renderFooterContent(
 		}
 		return fullWidthRow(left, right, width)
 	}
-	if st.EditMode != EditNone {
+	if st.EditMode != EditNone && !st.DraftPaused {
 		left := modePill + " " + pal.sectionHdr.Render("EDIT MODE: "+nonEmpty(st.EditorTitle, "Draft"))
 		rightText := "Ctrl+S/Alt+Enter: Save  •  Esc: Cancel  •  Ctrl+B: **bold**  •  Alt+I/Ctrl+T: *italic*"
-		if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
+		if isSceneRewriteMode(st.EditMode) {
+			rightText = "Ctrl+S/Alt+Enter: Save  •  Esc: Pause  •  Ctrl+B: **bold**  •  Alt+I/Ctrl+T: *italic*"
+		} else if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
 			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
 		}
 		return fullWidthRow(left, pal.muted.Render(rightText), width)
