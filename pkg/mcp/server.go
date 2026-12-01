@@ -79,6 +79,7 @@ func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*S
 		),
 	}
 	s.registerReadTools()
+	s.registerSeriesAndStudioTools()
 	s.registerAnnotationTools()
 	s.registerProseTools()
 	s.registerBibleAndOutlineTools()
@@ -516,98 +517,137 @@ type (
 	}
 )
 
+func toolAnnotations(readOnly, destructive, idempotent, openWorld bool) *mcp.ToolAnnotations {
+	return &mcp.ToolAnnotations{
+		ReadOnlyHint:    readOnly,
+		DestructiveHint: &destructive,
+		IdempotentHint:  idempotent,
+		OpenWorldHint:   &openWorld,
+	}
+}
+
+func readOnlyAnnotations() *mcp.ToolAnnotations {
+	return toolAnnotations(true, false, true, false)
+}
+
 func (s *Server) registerReadTools() {
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "project_overview",
 		Description: "Get project metadata, active write policy, ordered chapters/scenes, word counts, and Bible/comment counts.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleProjectOverview)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "read_chapter",
 		Description: "Read a chapter with its content hash (ETag) and parsed scenes/paragraphs.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleReadChapter)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "read_scene",
 		Description: "Read one or more scenes by global number, range ('1-3, 5'), chapter.scene ('2.1'), ID, or title.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleReadScene)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "list_notes",
 		Description: "List Story Bible notes, optionally filtered by archetype.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleListNotes)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "read_note",
 		Description: "Read a Story Bible note and all connected relationship edges.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleReadNote)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "search_hybrid",
 		Description: "Hybrid FTS5 BM25 + vector cosine + 1-hop entity graph search across prose and Bible notes.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleSearchHybrid)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_drafting_context",
 		Description: "Assemble a token-budgeted drafting context packet (sheet, previous tail, active Bible cards, open comments, RAG hits).",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleGetDraftingContext)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_stats",
 		Description: "Compute readability scores, stylometrics (burstiness, MATTR-100, dialogue %), pacing quartiles, and character presence.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleGetStats)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_granular_stats",
 		Description: "Compute readability and stylometrics broken down by novel/act/chapter/scene with optional CSV/TSV/NDJSON export.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleGetGranularStats)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "compare_stats",
 		Description: "Compare metrics sequentially across scenes/chapters/acts (trajectory) or across snapshots (version) with CSV/TSV/NDJSON export.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleCompareStats)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "lint_prose",
 		Description: "Run native fiction/AI-tell diagnostics and optional Vale rules with dialogue masking.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleLintProse)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "audit_project",
 		Description: "Audit link hygiene, meta-card leaks, uncarded recurring proper nouns, and orphan Bible cards.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleAuditProject)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "list_comments",
 		Description: "List editorial todos, margin comments, and questions filtered by scope/target/status/kind.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleListComments)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_review_tags",
 		Description: "List quick-review paragraph tags (SLOW, CONFUSING, CLUNKY) across scenes or chapters so agents can react to reviewed prose.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleGetReviewTags)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "visualize_graph",
 		Description: "Generate filterable Graphviz DOT or Mermaid diagrams of the Story Bible graph.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleVisualizeGraph)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "assemble_asset_prompt",
 		Description: "Assemble physical anchors, tone constraints, and reference asset paths for image generation.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleAssembleAssetPrompt)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "list_snapshots",
 		Description: "List saved NEO-compatible project snapshots.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleListSnapshots)
+}
+
+func (s *Server) registerSeriesAndStudioTools() {
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "series_overview",
 		Description: "List all novels in the shared-world series, author metadata, and shared World Bible counts.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleSeriesOverview)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "series_search",
 		Description: "Cross-book hybrid search across all linked series novels and the shared World Bible.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleSeriesSearch)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "series_stats",
 		Description: "Compute per-book readability/stylometrics, book-to-book deltas, and cross-book character presence (with CSV/TSV/NDJSON export).",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleSeriesStats)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "get_attribution",
 		Description: "Inspect 2-dimensional (Author x human/ai) word attribution overall or sentence-by-sentence for a scene/note.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleGetAttribution)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "studio_status",
 		Description: "Inspect what scene, paragraph, Story Bible note, and display layers the user is viewing in novel studio.",
+		Annotations: readOnlyAnnotations(),
 	}, s.handleStudioStatus)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "studio_focus",
 		Description: "Direct an open novel studio TUI pane to a scene, paragraph, Bible note, view mode, or display layer.",
+		Annotations: toolAnnotations(false, false, true, false),
 	}, s.handleStudioFocus)
 }
 
@@ -615,18 +655,22 @@ func (s *Server) registerAnnotationTools() {
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "add_comment",
 		Description: "Add a non-destructive todo, margin comment, or editorial question at any structural scope.",
+		Annotations: toolAnnotations(false, false, false, false),
 	}, s.handleAddComment)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "resolve_comment",
 		Description: "Update the status of an editorial todo or comment.",
+		Annotations: toolAnnotations(false, false, true, false),
 	}, s.handleResolveComment)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "apply_comment_suggestion",
 		Description: "Apply a comment's suggestedReplacement to the chapter (creating a pre-edit version) and resolve it.",
+		Annotations: toolAnnotations(false, true, false, false),
 	}, s.handleApplyCommentSuggestion)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "set_review_tag",
 		Description: "Assign or clear a quick-review paragraph tag (SLOW, CONFUSING, CLUNKY) on a manuscript paragraph.",
+		Annotations: toolAnnotations(false, false, true, false),
 	}, s.handleSetReviewTag)
 }
 
@@ -634,18 +678,22 @@ func (s *Server) registerProseTools() {
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "write_scene",
 		Description: "Write or append scene prose (with automatic chapter version snapshot, ETag/3-way merge, and darling capture).",
+		Annotations: toolAnnotations(false, true, false, false),
 	}, s.handleWriteScene)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "replace_passage",
 		Description: "Replace an exact single- or multi-paragraph passage inside a scene, capturing a version snapshot and darling.",
+		Annotations: toolAnnotations(false, true, false, false),
 	}, s.handleReplacePassage)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "set_scene_sheet",
 		Description: "Update dramaturgy metadata (POV, goal, conflict, turn, change, polarity, cast) for a scene.",
+		Annotations: toolAnnotations(false, false, true, false),
 	}, s.handleSetSceneSheet)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "create_chapter",
 		Description: "Create a new chapter in book.json and initialize its prose file.",
+		Annotations: toolAnnotations(false, false, false, false),
 	}, s.handleCreateChapter)
 }
 
@@ -653,38 +701,47 @@ func (s *Server) registerBibleAndOutlineTools() {
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "upsert_note",
 		Description: "Create or update a Story Bible note (character, location, faction, object, event, rule, secret, plot, theme, idea, question).",
+		Annotations: toolAnnotations(false, true, true, false),
 	}, s.handleUpsertNote)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "derive_bible",
 		Description: "Scan manuscript chapters for recurring entities, aliases, and co-occurrence edges to enrich the Story Bible.",
+		Annotations: toolAnnotations(false, false, true, false),
 	}, s.handleDeriveBible)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "link_entities",
 		Description: "Create or update a typed edge between two Bible cards or scenes.",
+		Annotations: toolAnnotations(false, false, true, false),
 	}, s.handleLinkEntities)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "assign_outline_beat",
 		Description: "Place a scene into a beat of a multi-framework outline projection (save-the-cat, three-act, story-circle, snowflake, etc.).",
+		Annotations: toolAnnotations(false, false, true, false),
 	}, s.handleAssignOutlineBeat)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "create_snapshot",
 		Description: "Create a NEO-compatible project snapshot.",
+		Annotations: toolAnnotations(false, false, false, false),
 	}, s.handleCreateSnapshot)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "stamp_attribution",
 		Description: "Record all existing sentences across manuscript scenes and Story Bible notes as ai or human.",
+		Annotations: toolAnnotations(false, false, true, false),
 	}, s.handleStampAttribution)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "sync_project",
 		Description: "Create a pre-sync snapshot, stamp external human edits, and 3-way merge with a shared hub or Git remote.",
+		Annotations: toolAnnotations(false, true, false, true),
 	}, s.handleSyncProject)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "acquire_lock",
 		Description: "Acquire a cooperative resource lease before concurrent multi-agent edits.",
+		Annotations: toolAnnotations(false, false, false, false),
 	}, s.handleAcquireLock)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "release_lock",
 		Description: "Release a cooperative resource lease.",
+		Annotations: toolAnnotations(false, false, true, false),
 	}, s.handleReleaseLock)
 }
 
