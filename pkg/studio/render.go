@@ -70,11 +70,31 @@ const (
 	progressHalfDivisor     = 2
 	wordsThousandFloat      = 1000.0
 	wordsThousandInt        = 1000
+
+	cheatsheetTwoColMinWidth   = 76
+	cheatsheetColGapWidth      = 3
+	cheatsheetModeLabelWidth   = 8
+	cheatsheetModeColWidth     = 48
+	cheatsheetMinModeColWidth  = 36
+	cheatsheetMinRightColWidth = 26
+	cheatsheetSubKeysMinWidth  = 54
+	cheatsheetMaxSubKeys       = 9
+	cheatsheetLeaderRowCap     = 4
+	onboardingTipPartsCap      = 4
 )
 
 // ViewState captures the interactive viewport and overlay configuration of one studio pane.
 type ViewState struct {
 	View               ViewMode
+	Mode               StudioMode
+	KeymapPreset       string
+	LeaderPrefix       []string
+	PaletteOpen        bool
+	PaletteQuery       string
+	PaletteIdx         int
+	PaletteView        string
+	PaletteEntries     []PaletteEntry
+	ShowOnboardingTip  bool
 	SceneIdx           int
 	ParaIdx            int
 	ScrollOffset       int
@@ -281,7 +301,50 @@ func isZenManuscript(st ViewState) bool {
 
 func hasActiveModalFooter(st ViewState) bool {
 	return st.EditMode != EditNone || st.PromptMode != PromptNone ||
-		st.JumpInputActive || st.SearchInputActive || st.BibleFilterActive
+		st.JumpInputActive || st.SearchInputActive || st.BibleFilterActive ||
+		len(st.LeaderPrefix) > 0 || st.PaletteOpen || st.ShowFullHelp
+}
+
+func effectiveStudioMode(st ViewState) StudioMode {
+	switch {
+	case st.PaletteOpen:
+		return ModeCommand
+	case st.EditMode != EditNone:
+		return ModeInsert
+	case st.PromptMode != PromptNone ||
+		st.JumpInputActive || st.SearchInputActive || st.BibleFilterActive:
+		return ModeCommand
+	case st.QuickReview && st.View == ViewManuscript:
+		return ModeReview
+	case st.Mode != ModeNormal:
+		return st.Mode
+	default:
+		return ModeNormal
+	}
+}
+
+func effectiveKeymapPreset(st ViewState) string {
+	preset, err := ParseKeymapPreset(st.KeymapPreset)
+	if err != nil {
+		return KeymapPresetModal
+	}
+	return preset
+}
+
+func renderModePill(pal studioPalette, mode StudioMode) string {
+	label := mode.Label()
+	switch mode {
+	case ModeInsert:
+		return pal.tabActive.Render(label)
+	case ModeReview:
+		return pal.reviewActive.Render(label)
+	case ModeCommand:
+		return pal.widthBadge.Render(label)
+	case ModeNormal:
+		return pal.brand.Render(label)
+	default:
+		return pal.brand.Render(label)
+	}
 }
 
 func computeInnerHeight(snap *DataSnapshot, st ViewState) (studioPalette, int, int, int, string, string) {
@@ -314,7 +377,11 @@ func computeInnerHeight(snap *DataSnapshot, st ViewState) (studioPalette, int, i
 	topChrome := buildTopChrome(pal, title, snap, st, width)
 	footer := renderFooterBar(pal, snap, st, width)
 	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
-	innerHeight := max(minInnerHeight, height-chromeLines)
+	innerMin := minInnerHeight
+	if st.PaletteOpen {
+		innerMin = 1
+	}
+	innerHeight := max(innerMin, height-chromeLines)
 	return pal, width, colWidth, innerHeight, topChrome, footer
 }
 
@@ -323,17 +390,11 @@ func RenderFrame(snap *DataSnapshot, st ViewState) string {
 	pal, width, colWidth, innerHeight, topChrome, footer := computeInnerHeight(snap, st)
 
 	var body string
-	switch st.View {
-	case ViewManuscript:
-		body = renderManuscript(pal, snap, st, width, colWidth, innerHeight)
-	case ViewBible:
-		body = renderBibleView(pal, snap, st, width, colWidth, innerHeight)
-	case ViewOutline:
-		body = renderOutlineView(pal, snap, st, width, colWidth, innerHeight)
-	case ViewStats:
-		body = renderStatsDashboard(pal, snap, st, width, colWidth, innerHeight)
-	case ViewSearch:
-		body = renderSearchSplit(pal, snap, st, width, colWidth, innerHeight)
+	if st.PaletteOpen {
+		paletteInputView := nonEmpty(st.PaletteView, pal.sectionHdr.Render("Palette: "+st.PaletteQuery+"█"))
+		body = renderCommandPalette(pal, st.PaletteEntries, st.PaletteIdx, paletteInputView, width, innerHeight)
+	} else {
+		body = renderViewBody(pal, snap, st, width, colWidth, innerHeight)
 	}
 	if isZenManuscript(st) {
 		if footer == "" {
@@ -351,6 +412,28 @@ func RenderFrame(snap *DataSnapshot, st ViewState) string {
 	out.WriteByte('\n')
 	out.WriteString(footer)
 	return out.String()
+}
+
+func renderViewBody(
+	pal studioPalette,
+	snap *DataSnapshot,
+	st ViewState,
+	width, colWidth, innerHeight int,
+) string {
+	switch st.View {
+	case ViewManuscript:
+		return renderManuscript(pal, snap, st, width, colWidth, innerHeight)
+	case ViewBible:
+		return renderBibleView(pal, snap, st, width, colWidth, innerHeight)
+	case ViewOutline:
+		return renderOutlineView(pal, snap, st, width, colWidth, innerHeight)
+	case ViewStats:
+		return renderStatsDashboard(pal, snap, st, width, colWidth, innerHeight)
+	case ViewSearch:
+		return renderSearchSplit(pal, snap, st, width, colWidth, innerHeight)
+	default:
+		return ""
+	}
 }
 
 func renderCanvasDivider(_ studioPalette, width int) string {
@@ -468,7 +551,7 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 			layerPills = append(layerPills, pal.layerOff.Render(" "+ld.key+" "))
 		}
 	}
-	if st.QuickReview {
+	if st.QuickReview && st.View == ViewManuscript {
 		layerPills = append(layerPills, pal.reviewActive.Render("[v:REVIEW]"))
 	} else {
 		layerPills = append(layerPills, pal.layerOff.Render(" v:review "))
@@ -484,11 +567,51 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 	}
 	navHint := ""
 	if availHint := width - lipgloss.Width(layerLeft) - proseGutterWidth; availHint > titleMaxRunes {
-		hintRaw := "j/k:¶  n/p:Sc  N/P:Ch  E:Edit  o:New¶  C:Comment  R:Resolve  J:Jump  w:Width"
-		navHint = pal.muted.Render(ansi.Truncate(hintRaw, availHint, "…"))
+		navHint = pal.muted.Render(ansi.Truncate(subBarNavHint(st), availHint, "…"))
 	}
 	layerLine := paintSurfaceRow(fullWidthRow(layerLeft, navHint, width), pal.colors.BgSubBar, width)
 	return topLine + "\n" + layerLine
+}
+
+func isModalPreset(st ViewState) bool {
+	return effectiveKeymapPreset(st) == KeymapPresetModal
+}
+
+func subBarNavHint(st ViewState) string {
+	if isModalPreset(st) {
+		return "j/k:¶  [/]:Sc  {/}:Ch  i:Edit  o:New¶  Space:Menus  Ctrl+P:Palette  ::Cmd"
+	}
+	return "j/k:¶  n/p:Sc  N/P:Ch  E:Edit  o:New¶  C:Comment  R:Resolve  J:Jump  w:Width"
+}
+
+func quickReviewFooterHint(st ViewState) string {
+	if isModalPreset(st) {
+		return "s:SLOW (skim) • u:CONFUSING (action) • y:CLUNKY (voice) • " +
+			"c:comment • r:resolve • x:clear • n/p:tag nav • Esc/v:exit"
+	}
+	return "s:SLOW (skim) • u:CONFUSING (action) • y:CLUNKY (voice) • " +
+		"c:comment • R:resolve • X:clear • ,/.:tag nav • v:exit"
+}
+
+func emptyScenePrompt(st ViewState) string {
+	if isModalPreset(st) {
+		return "  (empty scene — press 'i' or 'o' to start drafting)"
+	}
+	return "  (empty scene — press 'E' or 'o' to start drafting)"
+}
+
+func emptyBiblePrompt(st ViewState) string {
+	if isModalPreset(st) {
+		return "No Story Bible notes found yet (press 'Space n n' to create one)."
+	}
+	return "No Story Bible notes found yet (press 'S' to create one)."
+}
+
+func noBibleMatchPrompt(st ViewState) string {
+	if isModalPreset(st) {
+		return "No Bible entities match this filter (press '/' to change)."
+	}
+	return "No Bible entities match this filter (press '/' or 'F' to change)."
 }
 
 func renderProgressStrip(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
@@ -589,68 +712,328 @@ func formatCompactWords(words int) string {
 	return strconv.Itoa(words)
 }
 
-func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
-	return paintSurfaceRow(renderFooterContent(pal, snap, st, width), pal.colors.BgBar, width)
+func shouldShowOnboardingTip(st ViewState) bool {
+	return st.ShowOnboardingTip && effectiveKeymapPreset(st) == KeymapPresetModal &&
+		!st.ShowFullHelp && !st.PaletteOpen && len(st.LeaderPrefix) == 0 &&
+		st.EditMode == EditNone && st.PromptMode == PromptNone && !st.QuickReview &&
+		!st.JumpInputActive && !st.SearchInputActive && !st.BibleFilterActive
 }
 
-func renderFooterContent(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
+func isInteractivePromptFooter(st ViewState) bool {
+	return st.EditMode != EditNone || st.PaletteOpen || st.PromptMode != PromptNone ||
+		st.BibleFilterActive || st.JumpInputActive || st.SearchInputActive
+}
+
+func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
+	km := NewKeyMapWithPreset(effectiveKeymapPreset(st), st.KeyOverrides)
+	mainRow := paintSurfaceRow(renderFooterContent(pal, snap, st, km, width), pal.colors.BgBar, width)
+
+	switch {
+	case len(st.LeaderPrefix) > 0 && !isInteractivePromptFooter(st):
+		wk := renderWhichKeyBar(pal, km, st.LeaderPrefix, width)
+		return wk + "\n" + mainRow
+	case st.ShowFullHelp && !isInteractivePromptFooter(st):
+		if km.Preset == KeymapPresetModal {
+			return renderModalCheatsheet(pal, km, width) + "\n" + mainRow
+		}
+		return renderClassicFullHelp(pal, km, width) + "\n" + mainRow
+	case shouldShowOnboardingTip(st):
+		return renderOnboardingTipBar(pal, km, width) + "\n" + mainRow
+	default:
+		return mainRow
+	}
+}
+
+func renderFooterContent(
+	pal studioPalette,
+	snap *DataSnapshot,
+	st ViewState,
+	km studioKeyMap,
+	width int,
+) string {
+	modePill := renderModePill(pal, effectiveStudioMode(st))
+	if st.PaletteOpen {
+		left := modePill + " " + pal.muted.Render("↑/↓ or Ctrl+J/K: select  •  Enter: run  •  Esc: close")
+		right := ""
+		if st.StatusBanner != "" {
+			right = pal.followOn.Render("● " + st.StatusBanner)
+		}
+		return fullWidthRow(left, right, width)
+	}
 	if st.EditMode != EditNone {
-		left := pal.sectionHdr.Render("EDIT MODE: " + nonEmpty(st.EditorTitle, "Draft"))
+		left := modePill + " " + pal.sectionHdr.Render("EDIT MODE: "+nonEmpty(st.EditorTitle, "Draft"))
 		rightText := "Ctrl+S/Alt+Enter: Save  •  Esc: Cancel  •  Ctrl+B: **bold**  •  Alt+I/Ctrl+T: *italic*"
 		if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
 			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
 		}
 		return fullWidthRow(left, pal.muted.Render(rightText), width)
 	}
-	if st.PromptMode != PromptNone {
-		left := nonEmpty(st.PromptView, pal.sectionHdr.Render("Input: █"))
-		return fullWidthRow(left, pal.muted.Render("(Enter:submit  Esc:cancel)"), width)
+	if row, ok := renderFooterInputPrompt(pal, st, modePill, width); ok {
+		return row
 	}
-	if st.BibleFilterActive {
-		left := nonEmpty(st.BibleFilterView, pal.sectionHdr.Render("Filter Bible: "+st.BibleFilter+"█"))
-		return fullWidthRow(left, pal.muted.Render("(Enter:apply  Esc:clear/done)"), width)
+	right := renderFooterRight(pal, snap, st)
+	if st.QuickReview && st.View == ViewManuscript && !st.ShowFullHelp {
+		left := modePill + " " + pal.sectionHdr.Render("QUICK REVIEW") + " " +
+			pal.muted.Render(quickReviewFooterHint(st))
+		return fullWidthRow(left, right, width)
 	}
-	if st.JumpInputActive {
-		prompt := st.JumpInputView
-		if prompt == "" {
-			prompt = pal.sectionHdr.Render("Jump to: █")
-		}
-		return fullWidthRow(prompt, pal.muted.Render("(Examples: start | end | ch2 | 2.1 | #5 | act2 | p10)"), width)
+	pal.help.ShowAll = false
+	pillW := lipgloss.Width(modePill) + 1
+	rightW := 0
+	if right != "" {
+		rightW = lipgloss.Width(right) + proseGutterWidth
 	}
-	if st.SearchInputActive {
-		if st.SearchInputView != "" {
-			return fullWidthRow(st.SearchInputView, pal.muted.Render("(Enter:apply  Esc:cancel)"), width)
-		}
+	avail := max(minProseWidth/bibleColSplitDivisor, width-pillW-rightW)
+	pal.help.SetWidth(avail)
+	helpText := pal.help.View(km)
+	return fullWidthRow(modePill+" "+helpText, right, width)
+}
+
+func renderFooterInputPrompt(
+	pal studioPalette,
+	st ViewState,
+	modePill string,
+	width int,
+) (string, bool) {
+	switch {
+	case st.PromptMode != PromptNone:
+		left := modePill + " " + nonEmpty(st.PromptView, pal.sectionHdr.Render("Input: █"))
+		return fullWidthRow(left, pal.muted.Render("(Enter:submit  Esc:cancel)"), width), true
+	case st.BibleFilterActive:
+		prompt := nonEmpty(st.BibleFilterView, pal.sectionHdr.Render("Filter Bible: "+st.BibleFilter+"█"))
+		return fullWidthRow(modePill+" "+prompt, pal.muted.Render("(Enter:apply  Esc:clear/done)"), width), true
+	case st.JumpInputActive:
+		prompt := nonEmpty(st.JumpInputView, pal.sectionHdr.Render("Jump to: █"))
 		return fullWidthRow(
-			pal.sectionHdr.Render("Search: "+st.SearchQuery+"█"),
-			pal.muted.Render("(Enter:apply  Esc:cancel)"),
+			modePill+" "+prompt,
+			pal.muted.Render("(Examples: start | end | ch2 | 2.1 | #5 | act2 | p10)"),
 			width,
-		)
+		), true
+	case st.SearchInputActive:
+		prompt := nonEmpty(st.SearchInputView, pal.sectionHdr.Render("Search: "+st.SearchQuery+"█"))
+		return fullWidthRow(modePill+" "+prompt, pal.muted.Render("(Enter:apply  Esc:cancel)"), width), true
+	default:
+		return "", false
 	}
-	right := ""
+}
+
+func renderFooterRight(pal studioPalette, snap *DataSnapshot, st ViewState) string {
 	if st.StatusBanner != "" {
-		right = pal.followOn.Render("● " + st.StatusBanner)
-	} else if snap != nil && len(snap.Scenes) > 0 && st.View == ViewManuscript {
+		return pal.followOn.Render("● " + st.StatusBanner)
+	}
+	if snap != nil && len(snap.Scenes) > 0 && st.View == ViewManuscript {
 		sv := snap.Scenes[clampIndex(st.SceneIdx, len(snap.Scenes))]
 		if len(sv.Scene.Paragraphs) > 0 {
 			pPos := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs)) + 1
-			right = pal.muted.Render(fmt.Sprintf("¶ %d/%d", pPos, len(sv.Scene.Paragraphs)))
+			return pal.muted.Render(fmt.Sprintf("¶ %d/%d", pPos, len(sv.Scene.Paragraphs)))
 		}
 	}
-	if st.QuickReview && st.View == ViewManuscript && !st.ShowFullHelp {
-		left := pal.reviewActive.Render("QUICK REVIEW") + " " +
-			pal.muted.Render(
-				"s:SLOW (skim) • u:CONFUSING (action) • y:CLUNKY (voice) • c:comment • R:resolve • X:clear • ,/.:tag nav • v:exit",
-			)
-		return fullWidthRow(left, right, width)
+	return ""
+}
+
+func renderOnboardingTipBar(pal studioPalette, km studioKeyMap, width int) string {
+	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), defaultPaletteKeyLabel)
+	insertKey := nonEmpty(km.DisplayShortcut(actionInsert), "i")
+	helpKey := nonEmpty(km.DisplayShortcut(actionHelp), "?")
+	parts := make([]string, 0, onboardingTipPartsCap)
+	if leaderKey := formatKeyToken(km.LeaderKey); leaderKey != "" {
+		parts = append(parts, leaderKey+" = menus")
 	}
-	pal.help.ShowAll = st.ShowFullHelp
-	if !st.ShowFullHelp && right != "" {
-		avail := max(minProseWidth/bibleColSplitDivisor, width-lipgloss.Width(right)-proseGutterWidth)
-		pal.help.SetWidth(avail)
+	parts = append(
+		parts,
+		paletteKey+" = command palette",
+		insertKey+" = edit",
+		helpKey+" = cheatsheet",
+	)
+	tip := "Tip: " + strings.Join(parts, "  •  ")
+	return paintSurfaceRow(" "+pal.muted.Render(tip), pal.colors.BgSubBar, width)
+}
+
+func renderClassicFullHelp(pal studioPalette, km studioKeyMap, width int) string {
+	pal.help.ShowAll = true
+	if width > 0 {
+		pal.help.SetWidth(max(1, width-proseGutterWidth))
 	}
-	helpText := pal.help.View(NewKeyMap(st.KeyOverrides))
-	return fullWidthRow(helpText, right, width)
+	return paintSurfaceBox(pal.help.View(km), pal.colors.BgSubBar, width, 0, 0, 1)
+}
+
+func renderModalCheatsheet(pal studioPalette, km studioKeyMap, width int) string {
+	if width <= 0 {
+		width = defaultWidth
+	}
+	innerW := max(1, width-proseGutterWidth)
+	leaderTok := nonEmpty(km.LeaderKey, defaultLeaderKey)
+	leaderLabel := formatKeyToken(leaderTok)
+	helpKey := nonEmpty(km.DisplayShortcut(actionHelp), "?")
+	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), defaultPaletteKeyLabel)
+	insertKey := nonEmpty(km.DisplayShortcut(actionInsert), "i")
+	cmdKey := nonEmpty(km.DisplayShortcut(actionCommand), ":")
+
+	header := fullWidthRow(
+		pal.sectionHdr.Render("MODAL CHEATSHEET"),
+		pal.muted.Render(helpKey+" close  •  "+paletteKey+" palette"),
+		innerW,
+	)
+	modeLines := buildModalCheatsheetModes(pal, km)
+
+	var bodyLines []string
+	if innerW >= cheatsheetTwoColMinWidth {
+		avail := innerW - cheatsheetColGapWidth
+		leftW := min(cheatsheetModeColWidth, max(cheatsheetMinModeColWidth, avail-cheatsheetMinRightColWidth))
+		rightW := max(1, avail-leftW)
+		leaderLines := buildModalCheatsheetLeaderGroups(pal, km, leaderTok, leaderLabel, rightW)
+		bodyLines = joinCheatsheetColumns(modeLines, leaderLines, leftW, rightW)
+	} else {
+		leaderLines := buildModalCheatsheetLeaderGroups(pal, km, leaderTok, leaderLabel, innerW)
+		bodyLines = make([]string, 0, len(modeLines)+len(leaderLines))
+		bodyLines = append(bodyLines, modeLines...)
+		bodyLines = append(bodyLines, leaderLines...)
+	}
+
+	movedLines := buildModalCheatsheetMovedLines(pal, leaderLabel, insertKey, cmdKey, innerW)
+
+	lines := make([]string, 0, len(bodyLines)+len(movedLines)+1)
+	lines = append(lines, header)
+	lines = append(lines, bodyLines...)
+	lines = append(lines, movedLines...)
+	return paintSurfaceBox(strings.Join(lines, "\n"), pal.colors.BgSubBar, width, 0, 0, 1)
+}
+
+func buildModalCheatsheetMovedLines(
+	pal studioPalette,
+	leaderLabel, insertKey, cmdKey string,
+	innerW int,
+) []string {
+	prefix := pal.sectionHdr.Render("Moved from Classic:")
+	part1 := fmt.Sprintf("e/a/c/t/l → %s l ...  •  1-5 → %s v ...", leaderLabel, leaderLabel)
+	part2 := fmt.Sprintf("E → %s  •  J → %s  •  S → %s n s", insertKey, cmdKey, leaderLabel)
+	single := prefix + " " + pal.muted.Render(part1+"  •  "+part2)
+	if lipgloss.Width(single) <= innerW {
+		return []string{single}
+	}
+	return []string{
+		prefix + " " + pal.muted.Render(part1),
+		strings.Repeat(" ", proseGutterWidth) + pal.muted.Render(part2),
+	}
+}
+
+func buildModalCheatsheetModes(pal studioPalette, km studioKeyMap) []string {
+	insertKey := nonEmpty(km.DisplayShortcut(actionInsert), "i")
+	reviewKey := nonEmpty(km.DisplayShortcut(actionEnterReview), "v")
+	cmdKey := nonEmpty(km.DisplayShortcut(actionCommand), ":")
+	searchKey := nonEmpty(km.DisplayShortcut(actionSearch), "/")
+	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), defaultPaletteKeyLabel)
+	return []string{
+		pal.sectionHdr.Render("Modes"),
+		formatCheatsheetModeLine(pal, ModeNormal, "j/k ¶ · ]/[ sc · }/{ ch · g/G · 0/$"),
+		formatCheatsheetModeLine(pal, ModeInsert, insertKey+" edit · o/O ¶ · Ctrl+S save · Esc"),
+		formatCheatsheetModeLine(pal, ModeReview, reviewKey+" mode · s/u/y tag · x clear"),
+		formatCheatsheetModeLine(pal, ModeCommand, cmdKey+" cmd/jump · "+searchKey+" search · "+paletteKey+" palette"),
+	}
+}
+
+func formatCheatsheetModeLine(pal studioPalette, mode StudioMode, desc string) string {
+	label := fmt.Sprintf("%-*s", cheatsheetModeLabelWidth, mode.Label())
+	return pal.cursorBar.Render(label) + " " + pal.muted.Render(desc)
+}
+
+func buildModalCheatsheetLeaderGroups(
+	pal studioPalette,
+	km studioKeyMap,
+	leaderTok, leaderLabel string,
+	colW int,
+) []string {
+	hdr := pal.sectionHdr.Render(leaderLabel + " Leader Groups")
+	hints := km.LeaderHintsForPrefix([]string{leaderTok})
+	if len(hints) == 0 {
+		return []string{hdr, pal.muted.Render("No leader sequences configured")}
+	}
+	includeSubKeys := colW >= cheatsheetSubKeysMinWidth
+	items := make([]string, 0, len(hints))
+	for _, h := range hints {
+		items = append(items, formatCheatsheetLeaderHint(pal, km, leaderTok, h, includeSubKeys))
+	}
+	packed := packCheatsheetItems(items, colW, cheatsheetLeaderRowCap)
+	out := make([]string, 0, len(packed)+1)
+	out = append(out, hdr)
+	out = append(out, packed...)
+	return out
+}
+
+func formatCheatsheetLeaderHint(
+	pal studioPalette,
+	km studioKeyMap,
+	leaderTok string,
+	h LeaderHint,
+	includeSubKeys bool,
+) string {
+	keyLabel := pal.cursorBar.Render(formatKeyToken(h.Key))
+	if !h.IsGroup {
+		return keyLabel + " " + pal.prose.Render(h.Label)
+	}
+	base := keyLabel + " " + pal.sectionHdr.Render("+"+h.Label)
+	if !includeSubKeys {
+		return base
+	}
+	subHints := km.LeaderHintsForPrefix([]string{leaderTok, h.Key})
+	if len(subHints) == 0 {
+		return base
+	}
+	subKeys := make([]string, 0, min(len(subHints), cheatsheetMaxSubKeys))
+	for i, sub := range subHints {
+		if i >= cheatsheetMaxSubKeys {
+			break
+		}
+		subKeys = append(subKeys, formatKeyToken(sub.Key))
+	}
+	return base + " " + pal.muted.Render("("+strings.Join(subKeys, "/")+")")
+}
+
+func packCheatsheetItems(items []string, colW, maxRows int) []string {
+	gap := whichKeyItemGap
+	gapW := lipgloss.Width(gap)
+	rows := make([]string, 0, maxRows)
+	cur := ""
+	curW := 0
+	for _, item := range items {
+		itemW := lipgloss.Width(item)
+		if cur != "" && curW+gapW+itemW > colW && len(rows)+1 < maxRows {
+			rows = append(rows, cur)
+			cur = item
+			curW = itemW
+			continue
+		}
+		if cur == "" {
+			cur = item
+			curW = itemW
+		} else {
+			cur += gap + item
+			curW += gapW + itemW
+		}
+	}
+	if cur != "" {
+		rows = append(rows, cur)
+	}
+	return rows
+}
+
+func joinCheatsheetColumns(leftLines, rightLines []string, leftW, rightW int) []string {
+	n := max(len(leftLines), len(rightLines))
+	gap := strings.Repeat(" ", cheatsheetColGapWidth)
+	rows := make([]string, 0, n)
+	for i := range n {
+		left := ""
+		if i < len(leftLines) {
+			left = ansi.Truncate(leftLines[i], leftW, "…")
+		}
+		leftPadded := lipgloss.PlaceHorizontal(leftW, lipgloss.Left, left)
+		right := ""
+		if i < len(rightLines) {
+			right = ansi.Truncate(rightLines[i], rightW, "…")
+		}
+		rows = append(rows, leftPadded+gap+right)
+	}
+	return rows
 }
 
 func renderEditorCard(pal studioPalette, st ViewState, colWidth, innerHeight int) string {
@@ -689,7 +1072,7 @@ func renderManuscript(
 	if len(sv.Scene.Paragraphs) == 0 {
 		var sb strings.Builder
 		sb.WriteString(headerStr)
-		sb.WriteString(pal.muted.Render("  (empty scene — press 'E' or 'o' to start drafting)"))
+		sb.WriteString(pal.muted.Render(emptyScenePrompt(st)))
 		if drawer != "" {
 			sb.WriteByte('\n')
 			sb.WriteString(drawer)
@@ -755,7 +1138,7 @@ func renderZenManuscript(
 		return centerColumnBlock(renderEditorCard(pal, st, colWidth, innerHeight), colWidth, width)
 	}
 	if len(sv.Scene.Paragraphs) == 0 {
-		empty := pal.muted.Render("  (empty scene — press 'E' or 'o' to start drafting)")
+		empty := pal.muted.Render(emptyScenePrompt(st))
 		return centerColumnBlock(empty, colWidth, width)
 	}
 	vp, _, _, leftPad, sideAnnotations := buildManuscriptViewport(pal, sv, st, width, colWidth, innerHeight, 0, 0)
@@ -807,7 +1190,7 @@ func renderManuscriptHeader(
 		lines = append(lines, renderAttrSceneBanner(pal, sv.AttrSummary))
 	}
 	if HasLayer(st.Layers, LayerTags) || st.QuickReview {
-		if reviewBanner := renderSceneReviewBanner(pal, sv, st.QuickReview); reviewBanner != "" {
+		if reviewBanner := renderSceneReviewBanner(pal, sv, st); reviewBanner != "" {
 			lines = append(lines, reviewBanner)
 		}
 	}
@@ -815,10 +1198,10 @@ func renderManuscriptHeader(
 	return card + "\n", countLines(card)
 }
 
-func renderSceneReviewBanner(pal studioPalette, sv SceneViewData, quickReview bool) string {
+func renderSceneReviewBanner(pal studioPalette, sv SceneViewData, st ViewState) string {
 	counts := sceneReviewTagCounts(sv)
 	total := counts[core.ReviewTagSlow] + counts[core.ReviewTagConfusing] + counts[core.ReviewTagClunky]
-	if !quickReview && total == 0 {
+	if !st.QuickReview && total == 0 {
 		return ""
 	}
 	var parts []string
@@ -832,10 +1215,18 @@ func renderSceneReviewBanner(pal studioPalette, sv SceneViewData, quickReview bo
 		summary = strings.Join(parts, " • ")
 	}
 	prefix := "Review Tags: "
-	if quickReview {
+	if st.QuickReview {
 		prefix = "Quick Review [ON]: "
 	}
-	return pal.muted.Render(prefix + summary + "  (v:toggle • ,/.:jump)")
+	navHint := "  (v:toggle • ,/.:jump)"
+	if isModalPreset(st) {
+		if st.QuickReview {
+			navHint = "  (v:toggle • n/p:jump)"
+		} else {
+			navHint = "  (v:toggle • Space c n/p:jump)"
+		}
+	}
+	return pal.muted.Render(prefix + summary + navHint)
 }
 
 func sceneReviewTagCounts(sv SceneViewData) map[core.ReviewTag]int {
@@ -937,7 +1328,7 @@ func renderManuscriptDrawers(pal studioPalette, snap *DataSnapshot, st ViewState
 		if len(sv.Scene.Paragraphs) > 0 {
 			pCursor = clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
 		}
-		if ent := strings.TrimRight(renderEntityDrawer(pal, snap, sIdx, pCursor, colWidth), "\n"); ent != "" {
+		if ent := strings.TrimRight(renderEntityDrawer(pal, snap, st, sIdx, pCursor, colWidth), "\n"); ent != "" {
 			sections = append(sections, ent)
 		}
 	}
@@ -1415,13 +1806,17 @@ func styleMentionSurface(pal studioPalette, surface string, nt core.NoteType, bo
 	return st.Render(surface)
 }
 
-func renderEntityDrawer(pal studioPalette, snap *DataSnapshot, sceneIdx, paraIdx, colWidth int) string {
+func renderEntityDrawer(pal studioPalette, snap *DataSnapshot, st ViewState, sceneIdx, paraIdx, colWidth int) string {
 	entities := snap.EntitiesInParagraph(sceneIdx, paraIdx)
 	if len(entities) == 0 {
 		return ""
 	}
+	hdr := "Entities in active paragraph (press Enter or 'i' to inspect):"
+	if isModalPreset(st) {
+		hdr = "Entities in active paragraph (press Enter to inspect):"
+	}
 	var lines []string
-	lines = append(lines, pal.sectionHdr.Render("Entities in active paragraph (press Enter or 'i' to inspect):"))
+	lines = append(lines, pal.sectionHdr.Render(hdr))
 	for _, n := range entities {
 		snippet := truncateRunes(strings.ReplaceAll(strings.TrimSpace(n.Body), "\n", " "), noteSnippetMaxChars)
 		line := fmt.Sprintf("• [%s] %s (%s)", n.Type, n.Title, n.ID)
@@ -1541,12 +1936,12 @@ func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth, 
 		return renderEditorCard(pal, st, colWidth, innerHeight)
 	}
 	if snap == nil || len(snap.Notes) == 0 {
-		return pal.muted.Render("No Story Bible notes found yet (press 'S' to create one).")
+		return pal.muted.Render(emptyBiblePrompt(st))
 	}
 	filtered := snap.FilterNoteIndices(st.BibleFilter)
 	selectorBlock, activeNote, hasActive := renderBibleSelector(pal, snap, st, filtered)
 	if !hasActive {
-		msg := pal.muted.Render("  No Bible entities match this filter (press '/' or 'F' to change).")
+		msg := pal.muted.Render("  " + noBibleMatchPrompt(st))
 		return selectorBlock + "\n" + msg
 	}
 
@@ -1583,8 +1978,12 @@ func renderBibleSelector(
 	if strings.TrimSpace(st.BibleFilter) != "" {
 		filterBadge = pal.selectedRow.Render(fmt.Sprintf("  filter=%q", st.BibleFilter))
 	}
+	bibleHints := "  •  [/ or F] filter  [S] new  [E] edit"
+	if isModalPreset(st) {
+		bibleHints = "  •  [/] filter  [Space n n] new  [i] edit"
+	}
 	hdr := pal.sectionHdr.Render(fmt.Sprintf("Story Bible (%d matched / %d total)", len(filtered), len(snap.Notes))) +
-		filterBadge + pal.muted.Render("  •  [/ or F] filter  [S] new  [E] edit")
+		filterBadge + pal.muted.Render(bibleHints)
 
 	var sb strings.Builder
 	sb.WriteString(hdr)
@@ -1683,7 +2082,13 @@ func buildBibleFormLines(
 			pal.muted.Render("   Ctx: ")+renderFormSlot(pal, ctxVal, "scene-only titles…", 0),
 	)
 
-	cardLines = append(cardLines, "", pal.sectionHdr.Render("Form Fields (press E to edit):"))
+	formHdr := "Form Fields (press E to edit):"
+	emptyNotes := "  (no notes yet — press E to draft)"
+	if isModalPreset(st) {
+		formHdr = "Form Fields (press i to edit):"
+		emptyNotes = "  (no notes yet — press i to draft)"
+	}
+	cardLines = append(cardLines, "", pal.sectionHdr.Render(formHdr))
 	cardLines = append(cardLines, formatBibleArchetypeFormRows(pal, n, contentWidth)...)
 
 	cardLines = append(cardLines, "", pal.sectionHdr.Render("Notes:"))
@@ -1691,7 +2096,7 @@ func buildBibleFormLines(
 		renderedBody := pal.prose.Width(contentWidth).Render(body)
 		cardLines = append(cardLines, strings.Split(renderedBody, "\n")...)
 	} else {
-		cardLines = append(cardLines, pal.muted.Render("  (no notes yet — press E to draft)"))
+		cardLines = append(cardLines, pal.muted.Render(emptyNotes))
 	}
 
 	cardLines = append(cardLines, buildBibleLinksSection(pal, snap, st, n, contentWidth)...)

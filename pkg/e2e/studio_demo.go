@@ -150,6 +150,23 @@ func (r *studioDemoRecorder) pressKeys(codes ...rune) {
 	}
 }
 
+func (r *studioDemoRecorder) pressLeader(codes ...rune) {
+	r.model.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	r.pressKeys(codes...)
+}
+
+func (r *studioDemoRecorder) pressCtrlP() {
+	r.model.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+}
+
+func (r *studioDemoRecorder) pressColonCommand(cmd string) {
+	r.pressKeys(':')
+	for _, ch := range cmd {
+		r.model.Update(tea.KeyPressMsg{Code: ch, Text: string(ch)})
+	}
+	r.model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+}
+
 func (r *studioDemoRecorder) reloadSnap() {
 	if reopened, err := storage.OpenProject(r.proj.Root); err == nil {
 		if fresh, sErr := studio.BuildDataSnapshot(reopened, true); sErr == nil {
@@ -168,33 +185,41 @@ func (r *studioDemoRecorder) runManuscriptAndLayersDemo() {
 			studioFastPause,
 		)
 	}
-	r.pressKeys('T')
+	r.model.Update(tea.KeyPressMsg{Code: tea.KeySpace})
 	r.recordFrame(
-		"Manuscript Spine [T]",
+		"Which-Key Leader Menu [Space]",
+		"Press Space in NORMAL mode for Views (v), Layers (l), Comments (c), New (n), Buffer (b)",
+		studioStepPause,
+	)
+	r.pressKeys('l', 's')
+	r.recordFrame(
+		"Manuscript Spine [Space l s]",
 		"Collapsible chapter/scene tree & active paragraph entity rail",
 		studioCaptionPause,
 	)
 
 	r.steps = append(r.steps, "Display Layers")
-	r.pressKeys('T', 'g', 'j', 'j')
+	r.pressLeader('l', 's')
+	r.pressKeys('g', 'j', 'j')
 	r.recordFrame(
-		"Clean Prose + Default Layers [e c t]",
+		"Clean Prose + Default Layers [Space l]",
 		"Gazetteer entity highlights + open editorial comments & tags aligned in right margin",
 		studioCaptionPause,
 	)
-	r.pressKeys('a')
+	r.pressLeader('l', 'a')
 	r.recordFrame(
-		"Attribution Layer [a]",
+		"Attribution Layer [Space l a]",
 		"Shows 2D (Author x Human/AI) badges alongside each paragraph in outer margin",
 		studioCaptionPause,
 	)
-	r.pressKeys('l')
+	r.pressLeader('l', 'l')
 	r.recordFrame(
-		"Craft Lint Layer [l]",
+		"Craft Lint Layer [Space l l]",
 		"On-demand dialogue-masked diagnostics drawer: filter words/1k, -ly adverbs, crutch words",
 		studioCaptionPause,
 	)
-	r.pressKeys('l', 'a')
+	r.pressLeader('l', 'l')
+	r.pressLeader('l', 'a')
 }
 
 func (r *studioDemoRecorder) runQuickReviewZenAndEditorDemo() {
@@ -202,7 +227,7 @@ func (r *studioDemoRecorder) runQuickReviewZenAndEditorDemo() {
 	r.pressKeys('v')
 	r.recordFrame(
 		"Quick Review Mode [v]",
-		"Rapid pacing pass: s=SLOW (skim), u=CONFUSING (action), y=CLUNKY (voice), ,/.=jump tags",
+		"REVIEW mode: s=SLOW (skim), u=CONFUSING (action), y=CLUNKY (voice), n/p=jump tags, Esc=exit",
 		studioStepPause,
 	)
 	r.pressKeys('s', 'j', 'u')
@@ -214,35 +239,45 @@ func (r *studioDemoRecorder) runQuickReviewZenAndEditorDemo() {
 	)
 
 	r.steps = append(r.steps, "Zen Mode")
-	r.pressKeys('z')
+	r.pressColonCommand("zen")
 	r.recordFrame(
-		"Zen + Quick Review [z + v]",
+		"Zen + Quick Review [:zen + v]",
 		"Strips all top/bottom chrome, cards, and progress bars while keeping review tag pills",
 		studioCaptionPause,
 	)
 	r.pressKeys('v')
 	r.recordFrame(
-		"Pure Zen Mode [z]",
-		"Distraction-free centered prose only — press z anytime to restore UI chrome",
+		"Pure Zen Mode [Space l z]",
+		"Distraction-free centered prose only — press Space l z or :zen anytime to restore UI chrome",
 		studioCaptionPause,
 	)
-	r.pressKeys('z')
+	r.pressLeader('l', 'z')
 
-	r.steps = append(r.steps, "In-Place Prose Editor")
-	r.pressKeys('E')
+	r.steps = append(r.steps, "In-Place Prose Editor & Command Palette")
+	r.pressKeys('i')
 	r.recordFrame(
-		"Contextual In-Place Prose Editor [E]",
-		"Edit active paragraph in place alongside neighboring paragraphs and Revision Reference panel",
+		"Contextual In-Place Prose Editor [i]",
+		"INSERT mode: edit active paragraph in place alongside neighboring paragraphs and Revision Reference",
 		studioCaptionPause,
 	)
+	r.pressCtrlP()
+	for _, ch := range "theme" {
+		r.model.Update(tea.KeyPressMsg{Code: ch, Text: string(ch)})
+	}
+	r.recordFrame(
+		"Global Command Palette [Ctrl+P]",
+		"Fuzzy-find any action, view, layer, or theme from any mode (Ctrl+P or Space Space)",
+		studioStepPause,
+	)
+	r.model.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	r.model.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 }
 
 func (r *studioDemoRecorder) runBibleAndOutlineDemo() {
 	r.steps = append(r.steps, "Story Bible Split & Graph Tree")
-	r.pressKeys('2')
+	r.pressLeader('v', 'b')
 	r.recordFrame(
-		"Story Bible Split View [2]",
+		"Story Bible Split View [Space v b]",
 		"Scrollable entity directory + Presence sparkline + Archetype form slots",
 		studioCaptionPause,
 	)
@@ -255,14 +290,14 @@ func (r *studioDemoRecorder) runBibleAndOutlineDemo() {
 	r.model.Update(tea.MouseWheelMsg{X: studioWheelTreeX, Y: studioWheelTreeY, Button: tea.MouseWheelDown})
 	r.recordFrame(
 		"Mouse Wheel Scroll on Relationship Tree",
-		"Scrollable graph tree and clickable rows — press Enter/i to follow links or B to go back",
+		"Scrollable graph tree and clickable rows — press Enter to follow links or Bksp to go back",
 		studioStepPause,
 	)
 
 	r.steps = append(r.steps, "Outline Split & Corkboard")
-	r.pressKeys('3')
+	r.pressLeader('v', 'o')
 	r.recordFrame(
-		"Outline Split Dramaturgy [3]",
+		"Outline Split Dramaturgy [Space v o]",
 		"Scene index paired with Beat, POV, Polarity, Goal, Conflict, Turn, and Change dossier",
 		studioCaptionPause,
 	)
@@ -276,9 +311,9 @@ func (r *studioDemoRecorder) runBibleAndOutlineDemo() {
 
 func (r *studioDemoRecorder) runStatsSearchAndThemesDemo() {
 	r.steps = append(r.steps, "Stats Overview & Snapshot Trends")
-	r.pressKeys('4')
+	r.pressLeader('v', 's')
 	r.recordFrame(
-		"Stats Dashboard · Overview & Pacing [4]",
+		"Stats Dashboard · Overview & Pacing [Space v s]",
 		"Readability & voice telemetry, scrollable chapter pacing chart (1-10 of 12), and 2D attribution",
 		studioCaptionPause,
 	)
@@ -296,22 +331,23 @@ func (r *studioDemoRecorder) runStatsSearchAndThemesDemo() {
 	)
 
 	r.steps = append(r.steps, "Search & Derived Themes")
-	r.pressKeys('5', '/')
+	r.pressLeader('v', 'f')
+	r.pressKeys('/')
 	for _, ch := range studioSearchTargetWord {
 		r.model.Update(tea.KeyPressMsg{Code: ch, Text: string(ch)})
 	}
 	r.model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	r.recordFrame(
-		"Local Search Split Preview [5]",
+		"Local Search Split Preview [Space v f]",
 		"Live query filtering with surrounding paragraph context & Enter-to-jump",
 		studioCaptionPause,
 	)
 
-	r.pressKeys('1')
+	r.pressLeader('v', 'm')
 	for _, preset := range []string{"catppuccin", "nord", "gruvbox", "midnight"} {
-		r.model.ExecuteJump("theme:" + preset)
+		r.pressColonCommand("theme:" + preset)
 		r.recordFrame(
-			"Derived Theme Engine [J -> theme:"+preset+"]",
+			"Derived Theme Engine [:theme:"+preset+"]",
 			"All surface elevations & contrast badges mathematically derived from seed colors",
 			studioStepPause,
 		)

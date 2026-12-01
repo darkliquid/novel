@@ -162,8 +162,12 @@ func renderManuscriptSpine(
 ) string {
 	sv := snap.Scenes[sIdx]
 	innerW := spineW - colMarginPad
+	hideHint := "  [T:hide]"
+	if isModalPreset(st) {
+		hideHint = "  [Space l s:hide]"
+	}
 	lines := []string{
-		pal.cursorBar.Render("SPINE") + pal.muted.Render("  [T:hide]"),
+		pal.cursorBar.Render("SPINE") + pal.muted.Render(hideHint),
 		"",
 	}
 	curChap := sv.ChapterNum
@@ -384,7 +388,7 @@ func renderBibleView(
 	}
 	if snap == nil || len(snap.Notes) == 0 {
 		return centerColumnBlock(
-			pal.muted.Render("No Story Bible notes found yet (press 'S' to create one)."),
+			pal.muted.Render(emptyBiblePrompt(st)),
 			spanW,
 			width,
 		)
@@ -401,7 +405,7 @@ func renderBibleView(
 	if !hasActive {
 		right = surfacePanelBox(
 			pal.colors.BgDetail, detailW, proseGutterWidth, 1, innerHeight,
-			pal.muted.Render("No Bible entities match this filter (press '/' or 'F' to change)."),
+			pal.muted.Render(noBibleMatchPrompt(st)),
 		)
 	} else {
 		vp, totalLines, availLines := buildBibleViewport(pal, snap, st, activeNote, vpColW, maxCardLines)
@@ -435,7 +439,11 @@ func renderBibleDirectoryPanel(
 	if q := strings.TrimSpace(st.BibleFilter); q != "" {
 		lines = append(lines, pal.selectedRow.Render(truncateRunes("filter: "+q, innerW)))
 	} else {
-		lines = append(lines, pal.muted.Render(truncateRunes("/ F:filter • S:new • E:edit", innerW)))
+		dirHint := "/ F:filter • S:new • E:edit"
+		if isModalPreset(st) {
+			dirHint = "/:filter • Space n n:new • i:edit"
+		}
+		lines = append(lines, pal.muted.Render(truncateRunes(dirHint, innerW)))
 	}
 	lines = append(lines, "")
 
@@ -540,15 +548,23 @@ func buildBibleRelTreeLines(pal studioPalette, snap *DataSnapshot, st ViewState,
 	if !st.BibleLinksExpanded {
 		cur := links[selLink]
 		hdr := fmt.Sprintf("▸ Relationships: %d (%s) — x expand • [ ] step", len(links), summarizeLinkCounts(links))
-		treePreview := fmt.Sprintf("  %s ──▶ ▶ [%s] %s %s (%s: %s)  •  ↵/i jump",
-			n.Title, cur.Type, cur.Direction, cur.Title, cur.Category, cur.Label)
+		jumpHint := "↵/i jump"
+		if isModalPreset(st) {
+			jumpHint = "↵ jump"
+		}
+		treePreview := fmt.Sprintf("  %s ──▶ ▶ [%s] %s %s (%s: %s)  •  %s",
+			n.Title, cur.Type, cur.Direction, cur.Title, cur.Category, cur.Label, jumpHint)
 		return []string{"", pal.sectionHdr.Render(hdr), pal.selectedRow.Render(treePreview)}
+	}
+	backHint := "B back"
+	if isModalPreset(st) {
+		backHint = "Bksp back"
 	}
 	lines := []string{
 		"",
 		pal.sectionHdr.Render(fmt.Sprintf(
-			"▾ Relationships: %d (%d/%d) — x collapse • [ ] step • ↵ jump • B back",
-			len(links), selLink+1, len(links),
+			"▾ Relationships: %d (%d/%d) — x collapse • [ ] step • ↵ jump • %s",
+			len(links), selLink+1, len(links), backHint,
 		)),
 	}
 	start, end := windowRange(selLink, len(links), min(bibleLinksWindowSize, len(links)))
@@ -635,9 +651,13 @@ func renderOutlineSplit(pal studioPalette, snap *DataSnapshot, st ViewState, tot
 	if snap.Outline != nil {
 		hdr = fmt.Sprintf("Outline: %s (%s)", snap.Outline.Name, snap.Outline.Framework)
 	}
+	outlineHint := "m:corkboard • E:edit sheet • ↵:read"
+	if isModalPreset(st) {
+		outlineHint = "m:corkboard • i:edit sheet • ↵:read"
+	}
 	leftLines := []string{
 		pal.sectionHdr.Render(truncateRunes(hdr, innerListW)),
-		pal.muted.Render("m:corkboard • E:edit sheet • ↵:read"),
+		pal.muted.Render(outlineHint),
 		"",
 	}
 	listLimit := max(minListRows, innerHeight-len(leftLines)-proseGutterWidth)

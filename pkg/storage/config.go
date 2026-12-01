@@ -392,23 +392,39 @@ func MergeStudioConfig(high, base core.StudioConfig) core.StudioConfig {
 	if v := strings.TrimSpace(high.ColumnWidth); v != "" {
 		out.ColumnWidth = v
 	}
-	out.Theme = mergeStudioThemeConfig(high.Theme, base.Theme)
-	if len(base.Keybindings) > 0 || len(high.Keybindings) > 0 {
-		merged := make(map[string][]string, len(base.Keybindings)+len(high.Keybindings))
-		for k, keys := range base.Keybindings {
-			merged[k] = slices.Clone(keys)
-		}
-		for k, keys := range high.Keybindings {
-			name := strings.TrimSpace(k)
-			if name != "" && len(keys) > 0 {
-				merged[name] = slices.Clone(keys)
-			}
-		}
-		if len(merged) > 0 {
-			out.Keybindings = merged
-		}
+	if v := strings.TrimSpace(high.KeymapPreset); v != "" {
+		out.KeymapPreset = v
 	}
+	out.Theme = mergeStudioThemeConfig(high.Theme, base.Theme)
+	out.Keybindings = mergeKeybindings(high.Keybindings, base.Keybindings)
 	return out
+}
+
+func mergeKeybindings(high, base map[string][]string) map[string][]string {
+	if len(base) == 0 && len(high) == 0 {
+		return nil
+	}
+	merged := make(map[string][]string, len(base)+len(high))
+	applyKeybindings(merged, base)
+	applyKeybindings(merged, high)
+	if len(merged) == 0 {
+		return nil
+	}
+	return merged
+}
+
+func applyKeybindings(dst, src map[string][]string) {
+	for k, keys := range src {
+		name := strings.TrimSpace(k)
+		if name == "" {
+			continue
+		}
+		if len(keys) == 0 {
+			dst[name] = []string{}
+			continue
+		}
+		dst[name] = slices.Clone(keys)
+	}
 }
 
 func mergeStudioThemeConfig(high, base core.StudioThemeConfig) core.StudioThemeConfig {

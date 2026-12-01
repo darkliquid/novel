@@ -2,37 +2,56 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
+	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/storage"
 	"github.com/darkliquid/novel/pkg/studio"
 )
 
+const (
+	keysTabWidth = 4
+	keysTabPad   = 2
+)
+
 var (
-	studioScene       string
-	studioNote        string
-	studioPara        int
-	studioLayers      string
-	studioFollow      bool
-	studioOnce        bool
-	studioWidth       int
-	studioHeight      int
-	studioColWidth    string
-	studioFocusView   string
-	studioFocusCh     string
-	studioFocusScene  string
-	studioFocusPara   int
-	studioFocusNote   string
-	studioFocusLayers string
-	studioHighlight   string
-	studioSearch      string
-	studioPreset      string
-	studioAgent       string
-	studioOutputFile  string
+	studioScene             string
+	studioNote              string
+	studioPara              int
+	studioLayers            string
+	studioFollow            bool
+	studioOnce              bool
+	studioWidth             int
+	studioHeight            int
+	studioColWidth          string
+	studioKeymap            string
+	studioFocusView         string
+	studioFocusCh           string
+	studioFocusScene        string
+	studioFocusPara         int
+	studioFocusNote         string
+	studioFocusLayers       string
+	studioHighlight         string
+	studioSearch            string
+	studioPreset            string
+	studioAgent             string
+	studioOutputFile        string
+	studioKeysListPreset    string
+	studioKeysExportPreset  string
+	studioKeysMigrateLocal  bool
+	studioKeysMigrateGlobal bool
+	studioKeysMigrateDryRun bool
+	studioKeysMigratePreset string
+	studioKeysMigrateFile   string
 )
 
 var studioCmd = &cobra.Command{
@@ -56,20 +75,29 @@ var studioCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		keymapPreset := ""
+		if strings.TrimSpace(studioKeymap) != "" {
+			keymapPreset, err = studio.ParseKeymapPreset(studioKeymap)
+			if err != nil {
+				return err
+			}
+		}
 		proj, err := openProj()
 		if err != nil {
 			return err
 		}
 		opts := studio.Options{
-			View:        viewMode,
-			Scene:       studioScene,
-			Note:        studioNote,
-			ParaIdx:     studioPara,
-			Layers:      layers,
-			Follow:      studioFollow,
-			ColumnWidth: colWidth,
-			Width:       studioWidth,
-			Height:      studioHeight,
+			View:         viewMode,
+			Scene:        studioScene,
+			Note:         studioNote,
+			ParaIdx:      studioPara,
+			Layers:       layers,
+			Follow:       studioFollow,
+			ColumnWidth:  colWidth,
+			KeymapPreset: keymapPreset,
+			Interactive:  !studioOnce,
+			Width:        studioWidth,
+			Height:       studioHeight,
 		}
 		if studioOnce {
 			snap, sErr := studio.BuildDataSnapshot(proj, studio.HasLayer(layers, studio.LayerLint))
@@ -77,8 +105,8 @@ var studioCmd = &cobra.Command{
 				return sErr
 			}
 			m := studio.NewModel(snap, opts)
-			fmt.Println(studio.RenderFrame(snap, m.State()))
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), studio.RenderFrame(snap, m.State()))
+			return err
 		}
 		ctx := cmd.Context()
 		if ctx == nil {
@@ -264,6 +292,294 @@ var studioLayoutCmd = &cobra.Command{
 	},
 }
 
+type studioKeysListJSON struct {
+	Preset  string                   `json:"preset"`
+	Leader  string                   `json:"leader"`
+	Actions []studio.KeybindingEntry `json:"actions"`
+}
+
+type studioKeysExportStudioJSON struct {
+	KeymapPreset string              `json:"keymapPreset"`
+	Keybindings  map[string][]string `json:"keybindings"`
+}
+
+type studioKeysExportJSON struct {
+	Studio studioKeysExportStudioJSON `json:"studio"`
+}
+
+var studioKeysCmd = &cobra.Command{
+	Use:   "keys",
+	Short: "Inspect, export, or migrate novel studio keybindings",
+}
+
+var studioKeysListCmd = &cobra.Command{
+	Use:   subcmdList,
+	Short: "List resolved novel studio keybindings and their sources",
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return runStudioKeysList(cmd.OutOrStdout())
+	},
+}
+
+var studioKeysExportCmd = &cobra.Command{
+	Use:   "export",
+	Short: "Export a preset's default studio keybindings as JSON",
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return runStudioKeysExport(cmd.OutOrStdout())
+	},
+}
+
+var studioKeysMigrateCmd = &cobra.Command{
+	Use:   "migrate",
+	Short: "Migrate legacy studio keybindings to canonical modal IDs",
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return runStudioKeysMigrate(cmd.OutOrStdout())
+	},
+}
+
+func runStudioKeysList(w io.Writer) error {
+	cfg, err := loadEffectiveStudioConfig()
+	if err != nil {
+		return err
+	}
+	effectivePreset, err := resolveStudioKeysPreset(studioKeysListPreset, cfg.KeymapPreset)
+	if err != nil {
+		return err
+	}
+	km := studio.NewKeyMapWithPreset(effectivePreset, cfg.Keybindings)
+	entries := studio.ResolveKeybindingList(effectivePreset, cfg.Keybindings)
+	if flagJSON {
+		return writeJSON(w, studioKeysListJSON{
+			Preset:  km.Preset,
+			Leader:  km.LeaderKey,
+			Actions: entries,
+		})
+	}
+	return writeStudioKeysTable(w, km.Preset, km.LeaderKey, entries, km.LegacyWarnings)
+}
+
+func writeStudioKeysTable(
+	w io.Writer,
+	preset, leader string,
+	entries []studio.KeybindingEntry,
+	legacyWarnings []string,
+) error {
+	leaderLabel := leader
+	if leaderLabel == "" {
+		leaderLabel = "none"
+	}
+	if _, err := fmt.Fprintf(w, "Preset: %s  |  Leader: %s\n\n", preset, leaderLabel); err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, keysTabWidth, keysTabPad, ' ', 0)
+	if _, err := fmt.Fprintln(tw, "ACTION\tBINDINGS\tSOURCE\tCOMMAND\tDESCRIPTION"); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		bindings, source := formatStudioKeyRow(entry)
+		cmdStr := entry.Command
+		if cmdStr == "" {
+			cmdStr = "-"
+		}
+		if _, err := fmt.Fprintf(
+			tw,
+			"%s\t%s\t%s\t%s\t%s\n",
+			entry.ID,
+			bindings,
+			source,
+			cmdStr,
+			entry.Title,
+		); err != nil {
+			return err
+		}
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if len(legacyWarnings) > 0 {
+		if _, err := fmt.Fprintln(w, "\nLegacy keybinding notices:"); err != nil {
+			return err
+		}
+		for _, warn := range legacyWarnings {
+			if _, err := fmt.Fprintf(w, "  - %s\n", warn); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func formatStudioKeyRow(entry studio.KeybindingEntry) (string, string) {
+	if len(entry.Bindings) == 0 {
+		return "-", "unbound"
+	}
+	if entry.Overridden {
+		return entry.Display, "override"
+	}
+	return entry.Display, "default"
+}
+
+func runStudioKeysExport(w io.Writer) error {
+	preset, err := studio.ParseKeymapPreset(studioKeysExportPreset)
+	if err != nil {
+		return err
+	}
+	payload := studioKeysExportJSON{
+		Studio: studioKeysExportStudioJSON{
+			KeymapPreset: preset,
+			Keybindings:  studio.DefaultKeybindingsForPreset(preset),
+		},
+	}
+	return writeJSON(w, payload)
+}
+
+func runStudioKeysMigrate(w io.Writer) error {
+	preset := ""
+	if strings.TrimSpace(studioKeysMigratePreset) != "" {
+		var err error
+		preset, err = studio.ParseKeymapPreset(studioKeysMigratePreset)
+		if err != nil {
+			return err
+		}
+	}
+	targetPath, err := resolveStudioMigrateTarget()
+	if err != nil {
+		return err
+	}
+	rep, err := studio.MigrateConfigFile(targetPath, preset, studioKeysMigrateDryRun)
+	if err != nil {
+		return err
+	}
+	if flagJSON {
+		return writeJSON(w, rep)
+	}
+	return writeStudioMigrateSummary(w, rep, studioKeysMigrateDryRun)
+}
+
+func writeStudioMigrateSummary(w io.Writer, rep studio.MigrationReport, dryRun bool) error {
+	if err := writeStudioMigrateHeader(w, rep, dryRun); err != nil {
+		return err
+	}
+	if len(rep.Renamed) > 0 {
+		if _, err := fmt.Fprintln(w, "Renamed legacy action IDs:"); err != nil {
+			return err
+		}
+		for _, r := range rep.Renamed {
+			if _, err := fmt.Fprintf(w, "  - %s -> %s\n", r.From, r.To); err != nil {
+				return err
+			}
+		}
+	}
+	if len(rep.Collisions) > 0 {
+		if _, err := fmt.Fprintln(w, "Modal key collision warnings:"); err != nil {
+			return err
+		}
+		for _, c := range rep.Collisions {
+			if _, err := fmt.Fprintf(
+				w,
+				"  - %s (%s) conflicts with %s\n",
+				c.ActionID,
+				c.Key,
+				c.ConflictsWith,
+			); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func writeStudioMigrateHeader(w io.Writer, rep studio.MigrationReport, dryRun bool) error {
+	switch {
+	case dryRun && rep.Changed:
+		_, err := fmt.Fprintf(
+			w,
+			"Dry-run migration for %s (preset=%s, would update config)\n",
+			rep.ConfigPath,
+			rep.Preset,
+		)
+		return err
+	case dryRun:
+		_, err := fmt.Fprintf(
+			w,
+			"Dry-run migration for %s (preset=%s, already up to date)\n",
+			rep.ConfigPath,
+			rep.Preset,
+		)
+		return err
+	case rep.Changed:
+		if _, err := fmt.Fprintf(w, "Migrated %s (preset=%s)\n", rep.ConfigPath, rep.Preset); err != nil {
+			return err
+		}
+		if rep.BackupPath != "" {
+			if _, err := fmt.Fprintf(w, "Backup: %s\n", rep.BackupPath); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		_, err := fmt.Fprintf(w, "No changes needed for %s (preset=%s)\n", rep.ConfigPath, rep.Preset)
+		return err
+	}
+}
+
+func loadEffectiveStudioConfig() (core.StudioConfig, error) {
+	if proj, err := openProj(); err == nil {
+		return proj.Config.Studio, nil
+	}
+	cfg, _, err := storage.LoadLayeredConfig("", "")
+	if err != nil {
+		return core.StudioConfig{}, err
+	}
+	return cfg.Studio, nil
+}
+
+func resolveStudioKeysPreset(override, configured string) (string, error) {
+	if strings.TrimSpace(override) != "" {
+		return studio.ParseKeymapPreset(override)
+	}
+	if strings.TrimSpace(configured) != "" {
+		return studio.ParseKeymapPreset(configured)
+	}
+	return studio.KeymapPresetModal, nil
+}
+
+func resolveStudioMigrateTarget() (string, error) {
+	hasFile := strings.TrimSpace(studioKeysMigrateFile) != ""
+	if studioKeysMigrateLocal && studioKeysMigrateGlobal {
+		return "", errors.New("cannot combine --local and --global")
+	}
+	if hasFile && (studioKeysMigrateLocal || studioKeysMigrateGlobal) {
+		return "", errors.New("cannot combine --file with --local or --global")
+	}
+	if hasFile {
+		return filepath.Abs(studioKeysMigrateFile)
+	}
+	if studioKeysMigrateGlobal {
+		up := storage.UserConfigPath()
+		if up == "" {
+			return "", errors.New("studio keys migrate: unable to resolve user config directory")
+		}
+		return up, nil
+	}
+	if proj, err := openProj(); err == nil {
+		return storage.ProjectConfigPath(proj.Root), nil
+	} else if studioKeysMigrateLocal {
+		return "", err
+	}
+	up := storage.UserConfigPath()
+	if up == "" {
+		return "", errors.New("studio keys migrate: unable to resolve user config directory")
+	}
+	return up, nil
+}
+
+func writeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
 func init() {
 	const (
 		defaultRenderWidth  = 100
@@ -293,6 +609,10 @@ func init() {
 		&studioColWidth, "column-width", "w", "80",
 		"Central reading column width: 80, 120, full, or a custom integer width",
 	)
+	studioCmd.Flags().StringVar(
+		&studioKeymap, "keymap", "",
+		"Keymap preset: modal (default) or classic",
+	)
 
 	studioFocusCmd.Flags().StringVar(
 		&studioFocusView, "view", "", "Target view (manuscript|bible|outline|stats|search)",
@@ -317,6 +637,36 @@ func init() {
 		&studioOutputFile, "output", "o", "", "Write generated layout to file instead of stdout",
 	)
 
-	studioCmd.AddCommand(studioStatusCmd, studioFocusCmd, studioLayoutCmd)
+	studioKeysListCmd.Flags().StringVar(
+		&studioKeysListPreset, "preset", "",
+		"Override keymap preset: modal or classic",
+	)
+	studioKeysExportCmd.Flags().StringVar(
+		&studioKeysExportPreset, "preset", studio.KeymapPresetModal,
+		"Keymap preset to export: modal or classic",
+	)
+	studioKeysMigrateCmd.Flags().BoolVar(
+		&studioKeysMigrateLocal, "local", false,
+		"Migrate local project config (<project>/.novel.json)",
+	)
+	studioKeysMigrateCmd.Flags().BoolVar(
+		&studioKeysMigrateGlobal, "global", false,
+		"Migrate user global config (~/.config/novel/config.json)",
+	)
+	studioKeysMigrateCmd.Flags().BoolVar(
+		&studioKeysMigrateDryRun, "dry-run", false,
+		"Preview migration changes without writing files",
+	)
+	studioKeysMigrateCmd.Flags().StringVar(
+		&studioKeysMigratePreset, "preset", "",
+		"Target keymap preset: modal or classic (default: preserve existing preset, or modal if unset)",
+	)
+	studioKeysMigrateCmd.Flags().StringVar(
+		&studioKeysMigrateFile, "file", "",
+		"Explicit config file path to migrate",
+	)
+
+	studioKeysCmd.AddCommand(studioKeysListCmd, studioKeysExportCmd, studioKeysMigrateCmd)
+	studioCmd.AddCommand(studioStatusCmd, studioFocusCmd, studioLayoutCmd, studioKeysCmd)
 	rootCmd.AddCommand(studioCmd)
 }
