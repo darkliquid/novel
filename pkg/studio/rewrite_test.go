@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -938,10 +939,191 @@ func TestRenderSplitNarrowStandardUltrawideAndStandalone(t *testing.T) {
 		})
 		assertFrameBounds(t, frame, 100, 32)
 		plain := ansi.Strip(frame)
-		for _, want := range []string{"◉ REF", "1·Prose", "2·Feedback", "3·Context", "old brass lantern"} {
+		for _, want := range []string{"6:Ref", "◉ REF", "1·Prose", "2·Feedback", "3·Context", "old brass lantern"} {
 			if !strings.Contains(plain, want) {
 				t.Fatalf("standalone ViewReference missing %q in:\n%s", want, plain)
 			}
+		}
+	})
+}
+
+func TestRenderSplitReviewRegressions(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	longTitle := "The Extraordinary Clockwork Lantern of Blackwood Station Midnight Express"
+	baseScene := makeTestScene(ch1, 1, 1, longTitle, []string{
+		"The old brass lantern trembled in the sudden northern gale outside Blackwood Station.",
+		"Julian stood quietly beside the iron gate with his ledger tucked beneath his arm.",
+	})
+	if _, err := proj.SaveChapter(ch1, []core.Scene{baseScene}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "draft1"); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("paused draft renders EditorView in split and narrow fallback with MODIFIED", func(t *testing.T) {
+		t.Parallel()
+		st := ViewState{
+			View:               ViewManuscript,
+			SplitOpen:          true,
+			DraftPaused:        true,
+			EditorDirty:        true,
+			EditorTitle:        "Rewrite Draft",
+			EditorView:         "Paused rewrite draft body visible in normal mode.",
+			EditorLivePlain:    "Paused rewrite draft body visible in normal mode.",
+			HasEditorLivePlain: true,
+			RefDiff:            true,
+			Layers:             DefaultLayers(),
+			ColumnWidth:        ColWidth80,
+			Width:              130,
+			Height:             36,
+		}
+		splitFrame := RenderFrame(snap, st)
+		assertFrameBounds(t, splitFrame, 130, 36)
+		splitPlain := ansi.Strip(splitFrame)
+		for _, want := range []string{"Paused rewrite draft body visible", "◉ LIVE", "[MODIFIED]"} {
+			if !strings.Contains(splitPlain, want) {
+				t.Fatalf("split paused draft missing %q in:\n%s", want, splitPlain)
+			}
+		}
+
+		st.Width = 80
+		st.Height = 28
+		narrowFrame := RenderFrame(snap, st)
+		assertFrameBounds(t, narrowFrame, 80, 28)
+		narrowPlain := ansi.Strip(narrowFrame)
+		for _, want := range []string{"Paused rewrite draft body visible", "split paused: <100c", "[MODIFIED]"} {
+			if !strings.Contains(narrowPlain, want) {
+				t.Fatalf("narrow paused draft missing %q in:\n%s", want, narrowPlain)
+			}
+		}
+	})
+
+	t.Run("long scene title at 100 cols never clips LIVE or MODIFIED", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			EditorDirty: true,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+			Width:       100,
+			Height:      32,
+		})
+		assertFrameBounds(t, frame, 100, 32)
+		plain := ansi.Strip(frame)
+		for _, want := range []string{"◉ LIVE", "[MODIFIED]"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("100-col split with long title missing %q in:\n%s", want, plain)
+			}
+		}
+	})
+
+	t.Run("clicking col and follow at 100 and 80 cols is never hijacked by 6:Ref", func(t *testing.T) {
+		t.Parallel()
+		for _, w := range []int{100, 80} {
+			m := NewModel(snap, Options{
+				View:   ViewManuscript,
+				Width:  w,
+				Height: 30,
+			})
+			row0 := ansi.Strip(strings.SplitN(RenderFrame(snap, m.State()), "\n", 2)[0])
+			beforeCol, _, foundCol := strings.Cut(row0, "col:")
+			if !foundCol {
+				t.Fatalf("width=%d missing col: badge in row0: %q", w, row0)
+			}
+			colX := lipgloss.Width(beforeCol)
+			m.Update(tea.MouseClickMsg{X: colX, Y: 0, Button: tea.MouseLeft})
+			if m.State().View != ViewManuscript {
+				t.Fatalf("width=%d clicking col: at x=%d hijacked view to %s", w, colX, m.State().View)
+			}
+			if m.State().ColumnWidth != ColWidth120 {
+				t.Fatalf(
+					"width=%d clicking col: expected ColumnWidth=%d, got %d",
+					w, ColWidth120, m.State().ColumnWidth,
+				)
+			}
+
+			row0After := ansi.Strip(strings.SplitN(RenderFrame(snap, m.State()), "\n", 2)[0])
+			beforeFollow, _, foundFollow := strings.Cut(row0After, "follow:")
+			if !foundFollow {
+				t.Fatalf("width=%d missing follow: badge in row0: %q", w, row0After)
+			}
+			followX := lipgloss.Width(beforeFollow)
+			m.Update(tea.MouseClickMsg{X: followX, Y: 0, Button: tea.MouseLeft})
+			if m.State().View != ViewManuscript || !m.State().Follow {
+				t.Fatalf("width=%d clicking follow: at x=%d got view=%s follow=%v",
+					w, followX, m.State().View, m.State().Follow)
+			}
+		}
+
+		// At 100 cols, 6:Ref is visible and clickable.
+		m100 := NewModel(snap, Options{View: ViewManuscript, Width: 100, Height: 30})
+		row0 := ansi.Strip(strings.SplitN(RenderFrame(snap, m100.State()), "\n", 2)[0])
+		beforeRef, _, foundRef := strings.Cut(row0, "6:Ref")
+		if !foundRef {
+			t.Fatalf("width=100 expected 6:Ref visible in row0: %q", row0)
+		}
+		refX := lipgloss.Width(beforeRef)
+		m100.Update(tea.MouseClickMsg{X: refX + 1, Y: 0, Button: tea.MouseLeft})
+		if m100.State().View != ViewReference {
+			t.Fatalf("clicking 6:Ref at x=%d expected ViewReference, got %s", refX+1, m100.State().View)
+		}
+	})
+
+	t.Run("empty clean-sheet live plain reports 0w and 100 percent changed", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:               ViewManuscript,
+			SplitOpen:          true,
+			EditMode:           EditParagraph,
+			EditorTitle:        "Clean-Sheet Rewrite",
+			EditorView:         "",
+			EditorDirty:        true,
+			EditorLivePlain:    "",
+			HasEditorLivePlain: true,
+			RefDiff:            true,
+			Layers:             DefaultLayers(),
+			ColumnWidth:        ColWidth80,
+			Width:              130,
+			Height:             36,
+		})
+		assertFrameBounds(t, frame, 130, 36)
+		plain := ansi.Strip(frame)
+		if !strings.Contains(plain, "→ 0w") || !strings.Contains(plain, "100%") {
+			t.Fatalf("expected empty clean-sheet diff to report '→ 0w' and '100%%', got:\n%s", plain)
+		}
+	})
+
+	t.Run("ultrawide right-pane outer margin is monotonic at 200 and 224 cols", func(t *testing.T) {
+		t.Parallel()
+		st := ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+		}
+		_, right200, ok200 := SplitRewriteWidths(200)
+		_, right224, ok224 := SplitRewriteWidths(224)
+		_, right240, ok240 := SplitRewriteWidths(240)
+		if !ok200 || !ok224 || !ok240 {
+			t.Fatalf("expected SplitRewriteWidths ok for 200/224/240")
+		}
+		_, m200, side200 := splitRightMarginLayout(right200, ColWidth80, st)
+		_, m224, side224 := splitRightMarginLayout(right224, ColWidth80, st)
+		_, m240, side240 := splitRightMarginLayout(right240, ColWidth80, st)
+		if !side200 || !side224 || !side240 {
+			t.Fatalf("expected side annotations enabled at 200/224/240, got (%v, %v, %v)", side200, side224, side240)
+		}
+		if m224 < m200 || m240 < m224 {
+			t.Fatalf("expected monotonic right margin across 200->224->240, got (%d, %d, %d)", m200, m224, m240)
 		}
 	})
 }

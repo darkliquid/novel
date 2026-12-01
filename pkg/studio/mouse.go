@@ -12,7 +12,6 @@ import (
 
 const (
 	scrollbarGutter         = 2
-	topChromeTabCount       = 6
 	statsBodyHeaderLines    = 2
 	panelPadTopRows         = 1
 	bibleHeaderRowIdx       = 4
@@ -129,6 +128,9 @@ func topBarTitleLimit(width int) int {
 	if width > 0 && width < wideProgressThreshold {
 		limit = max(titleMinRunes, titleMaxRunes-(wideProgressThreshold-width)/bibleColSplitDivisor)
 	}
+	if width > 0 && width <= defaultWidth {
+		limit = min(limit, titleMinRunes)
+	}
 	return limit
 }
 
@@ -139,21 +141,6 @@ func topBarInteractiveBounds(
 	st ViewState,
 	width int,
 ) ([]xHitSpan, xHitSpan, xHitSpan) {
-	tabs := topBarTabs()
-	prefixW := lipgloss.Width(pal.brand.Render("✦ STUDIO")) + 1 +
-		lipgloss.Width(pal.header.Render(truncateRunes(title, topBarTitleLimit(width)))) + 1
-	x := prefixW
-	tabSpans := make([]xHitSpan, topChromeTabCount)
-	for i, t := range tabs {
-		rendered := pal.tabIdle.Render(t.label)
-		if st.View == t.mode {
-			rendered = pal.tabActive.Render(t.label)
-		}
-		w := lipgloss.Width(rendered)
-		tabSpans[i] = xHitSpan{start: x, end: x + w}
-		x += w + 1
-	}
-
 	colLbl := pal.widthBadge.Render("col:" + FormatColumnWidthLabel(st.ColumnWidth, width))
 	followLbl := pal.followOff.Render("follow:OFF")
 	if st.Follow {
@@ -169,6 +156,24 @@ func topBarInteractiveBounds(
 	followW := lipgloss.Width(followLbl)
 	colSpan := xHitSpan{start: rx, end: rx + colW}
 	followSpan := xHitSpan{start: rx + colW + 1, end: rx + colW + 1 + followW}
+
+	tabs := topBarTabs(width)
+	prefixW := lipgloss.Width(pal.brand.Render("✦ STUDIO")) + 1 +
+		lipgloss.Width(pal.header.Render(truncateRunes(title, topBarTitleLimit(width)))) + 1
+	maxLeft := max(0, width-rightW-1)
+	x := prefixW
+	tabSpans := make([]xHitSpan, len(tabs))
+	for i, t := range tabs {
+		rendered := pal.tabIdle.Render(t.label)
+		if st.View == t.mode {
+			rendered = pal.tabActive.Render(t.label)
+		}
+		w := lipgloss.Width(rendered)
+		if x < maxLeft {
+			tabSpans[i] = xHitSpan{start: x, end: min(x+w, maxLeft)}
+		}
+		x += w + 1
+	}
 	return tabSpans, colSpan, followSpan
 }
 
@@ -291,13 +296,6 @@ func (m *Model) handleTopBarRowClick(x int, pal studioPalette, width int) bool {
 		title = m.snap.Project.Manifest.Title
 	}
 	tabSpans, colSpan, followSpan := topBarInteractiveBounds(pal, title, m.snap, m.state, width)
-	tabs := topBarTabs()
-	for i, sp := range tabSpans {
-		if sp.contains(x) {
-			m.setView(tabs[i].mode)
-			return true
-		}
-	}
 	if colSpan.contains(x) {
 		m.cycleColumnWidth()
 		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
@@ -306,6 +304,13 @@ func (m *Model) handleTopBarRowClick(x int, pal studioPalette, width int) bool {
 	if followSpan.contains(x) {
 		m.state.Follow = !m.state.Follow
 		return true
+	}
+	tabs := topBarTabs(width)
+	for i, sp := range tabSpans {
+		if sp.contains(x) {
+			m.setView(tabs[i].mode)
+			return true
+		}
 	}
 	return false
 }
