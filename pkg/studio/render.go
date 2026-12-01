@@ -431,6 +431,8 @@ func renderViewBody(
 		return renderStatsDashboard(pal, snap, st, width, colWidth, innerHeight)
 	case ViewSearch:
 		return renderSearchSplit(pal, snap, st, width, colWidth, innerHeight)
+	case ViewReference:
+		return ""
 	default:
 		return ""
 	}

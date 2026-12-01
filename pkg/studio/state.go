@@ -24,6 +24,7 @@ const (
 	ViewOutline    ViewMode = "outline"
 	ViewStats      ViewMode = "stats"
 	ViewSearch     ViewMode = "search"
+	ViewReference  ViewMode = "reference"
 )
 
 // DisplayLayer selects an optional prose overlay rendered on top of clean text.
@@ -69,8 +70,10 @@ func ParseViewMode(s string) (ViewMode, error) {
 		return ViewStats, nil
 	case string(ViewSearch), "find":
 		return ViewSearch, nil
+	case string(ViewReference), "ref", "compare":
+		return ViewReference, nil
 	default:
-		return "", fmt.Errorf("studio: unknown view %q (want manuscript|bible|outline|stats|search)", s)
+		return "", fmt.Errorf("studio: unknown view %q (want manuscript|bible|outline|stats|search|reference)", s)
 	}
 }
 

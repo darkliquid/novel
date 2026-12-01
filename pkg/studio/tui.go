@@ -1030,7 +1030,7 @@ func (m *Model) beginNewItemPrompt() tea.Cmd {
 		return m.beginPrompt(PromptNewNote)
 	case ViewManuscript, ViewOutline:
 		return m.beginPrompt(PromptNewScene)
-	case ViewStats, ViewSearch:
+	case ViewStats, ViewSearch, ViewReference:
 		return nil
 	}
 	return nil
@@ -1219,6 +1219,7 @@ func (m *Model) moveCursor(delta int, scope moveScope) {
 		}
 	case ViewStats:
 		m.moveStatsCursor(delta, scope)
+	case ViewReference:
 	}
 }
 
@@ -1788,6 +1789,7 @@ func (m *Model) activateCurrentItem(switchToBible bool) {
 		}
 	case ViewStats:
 		m.activateStatsChapter()
+	case ViewReference:
 	}
 }
 

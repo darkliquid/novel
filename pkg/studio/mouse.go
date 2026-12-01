@@ -385,6 +385,8 @@ func (m *Model) handleBodyClick(x, relY int, pal studioPalette, width, colWidth,
 		return m.handleSearchClick(x, relY, width, colWidth, innerHeight)
 	case ViewManuscript:
 		return m.handleManuscriptClick(x, relY)
+	case ViewReference:
+		return false
 	}
 	return false
 }
@@ -817,6 +819,7 @@ func (m *Model) handleMouseWheelMsg(msg tea.MouseWheelMsg) *Model {
 				m.state.SearchIdx = clampIndex(m.state.SearchIdx+delta, len(hits))
 			}
 		}
+	case ViewReference:
 	}
 	m.broadcastFocus()
 	return m

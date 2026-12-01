@@ -142,7 +142,7 @@ func (m *Model) beginEditAction(kind EditKind) tea.Cmd {
 		return m.beginBibleNoteEdit()
 	case ViewOutline:
 		return m.beginSceneSheetEdit()
-	case ViewStats, ViewSearch:
+	case ViewStats, ViewSearch, ViewReference:
 		return nil
 	}
 	return nil
