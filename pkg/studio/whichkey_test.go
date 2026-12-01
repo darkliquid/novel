@@ -278,3 +278,203 @@ func TestLeaderHintsForPrefixDynamic(t *testing.T) {
 		t.Fatalf("expected 'z' (Zen) leaf hint under [, l], got %+v", layerHints)
 	}
 }
+
+func TestClassicPresetSpaceNoCollisionAndHelpLabels(t *testing.T) {
+	t.Parallel()
+	kmClassic := NewKeyMapWithPreset(KeymapPresetClassic, nil)
+	if kmClassic.LeaderKey != "" {
+		t.Fatalf("classic LeaderKey = %q, want empty", kmClassic.LeaderKey)
+	}
+	if kmClassic.Leader.Enabled() {
+		t.Fatalf("expected classic Leader binding disabled by default")
+	}
+	if kmClassic.MatchesDirect("leader", "space") {
+		t.Fatalf("classic leader must not claim space")
+	}
+	if !kmClassic.MatchesDirect("page_down", "space") {
+		t.Fatalf("classic page_down should retain space")
+	}
+	if got := kmClassic.Edit.Help().Key; got != "E/C-e" {
+		t.Fatalf("classic Edit.Help().Key = %q, want E/C-e", got)
+	}
+	if got := kmClassic.FilterBible.Help().Key; got != "F" {
+		t.Fatalf("classic FilterBible.Help().Key = %q, want F", got)
+	}
+
+	// Explicit leader override in classic still works when requested.
+	kmClassicLeader := NewKeyMapWithPreset(KeymapPresetClassic, map[string][]string{
+		"leader": {","},
+	})
+	if kmClassicLeader.LeaderKey != "," || !kmClassicLeader.MatchesDirect("leader", ",") {
+		t.Fatalf("expected explicit classic leader ',' to activate")
+	}
+}
+
+func TestModalHelpKeyUpdatesAndKeyAliasNormalization(t *testing.T) {
+	t.Parallel()
+	kmDefault := NewKeyMapWithPreset(KeymapPresetModal, nil)
+	if got := kmDefault.NextScene.Help().Key; got != "]/[" {
+		t.Fatalf("modal NextScene.Help().Key = %q, want ]/[", got)
+	}
+
+	km := NewKeyMapWithPreset(KeymapPresetModal, map[string][]string{
+		"leader":        {","},
+		"insert":        {"f9"},
+		"quit":          {"Q"},
+		"inspect":       {"return"},
+		"editor_cancel": {"escape"},
+		"page_down":     {"pgdn"},
+		"back_note":     {"bksp"},
+		"clear_tag":     {"del"},
+	})
+	if got := km.Leader.Help().Key; got != "," {
+		t.Fatalf("overridden modal Leader.Help().Key = %q, want ,", got)
+	}
+	if got := km.Edit.Help().Key; got != "f9" {
+		t.Fatalf("overridden modal Edit.Help().Key = %q, want f9", got)
+	}
+	if got := km.Quit.Help().Key; got != "Q" {
+		t.Fatalf("overridden modal Quit.Help().Key = %q, want Q", got)
+	}
+	if !km.MatchesDirect("inspect", "enter") ||
+		!km.MatchesDirect("editor_cancel", "esc") ||
+		!km.MatchesDirect("page_down", "pgdown") ||
+		!km.MatchesDirect("back_note", "backspace") ||
+		!km.MatchesDirect("clear_tag", "delete") {
+		t.Fatalf("expected key aliases return/escape/pgdn/bksp/del to normalize cleanly")
+	}
+}
+
+func TestMigrateConfigFilePreservesUnknownKeysAndIsIdempotent(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, ".novel.json")
+	raw := `{"$schema":"https://novel.dev/schema.json","customRoot":{"keep":true},` +
+		`"studio":{"columnWidth":"120","customStudioFlag":42,"keybindings":{"edit":["f9"]}}}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	rep, err := MigrateConfigFile(cfgPath, KeymapPresetModal, false)
+	if err != nil {
+		t.Fatalf("first MigrateConfigFile: %v", err)
+	}
+	if !rep.Changed || rep.BackupPath != cfgPath+".bak" {
+		t.Fatalf("unexpected first migration report: %+v", rep)
+	}
+
+	updatedBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read updated config: %v", err)
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(updatedBytes, &root); err != nil {
+		t.Fatalf("unmarshal root: %v", err)
+	}
+	if string(root["$schema"]) != `"https://novel.dev/schema.json"` {
+		t.Fatalf("$schema not preserved: %s", string(root["$schema"]))
+	}
+	if string(root["customRoot"]) == "" {
+		t.Fatalf("customRoot not preserved:\n%s", string(updatedBytes))
+	}
+	var studioMap map[string]json.RawMessage
+	if err := json.Unmarshal(root["studio"], &studioMap); err != nil {
+		t.Fatalf("unmarshal studio map: %v", err)
+	}
+	if string(studioMap["customStudioFlag"]) != "42" {
+		t.Fatalf("studio.customStudioFlag not preserved: %s", string(studioMap["customStudioFlag"]))
+	}
+
+	// Second run on the already-migrated config must be a no-op.
+	rep2, err := MigrateConfigFile(cfgPath, KeymapPresetModal, false)
+	if err != nil {
+		t.Fatalf("second MigrateConfigFile: %v", err)
+	}
+	if rep2.Changed || rep2.BackupPath != "" {
+		t.Fatalf("expected idempotent second run, got %+v", rep2)
+	}
+}
+
+func TestMigrateCollisionRemappedLeaderAndViewLocalScoping(t *testing.T) {
+	t.Parallel()
+	_, rep := MigrateStudioKeybindings(core.StudioConfig{
+		Keybindings: map[string][]string{
+			"leader":       {","},
+			"page_down":    {"space"},
+			"toggle_zen":   {",", ","},
+			"filter_bible": {"/"},
+			"tag_slow":     {"q"},
+			"editor_save":  {"i"},
+		},
+	}, KeymapPresetModal)
+
+	if len(rep.Collisions) != 1 {
+		t.Fatalf("Collisions = %+v, want exactly 1 deduplicated collision for toggle_zen ','", rep.Collisions)
+	}
+	c := rep.Collisions[0]
+	if c.ActionID != "toggle_zen" || c.Key != "," || c.ConflictsWith != "leader" {
+		t.Fatalf("unexpected collision: %+v", c)
+	}
+}
+
+func TestPrefixVsLeafAndShadowedSequenceCleanup(t *testing.T) {
+	t.Parallel()
+
+	// Exact duplicate override shadows default sequence and strips it from rawByAction.
+	kmExact := NewKeyMapWithPreset(KeymapPresetModal, map[string][]string{
+		"toggle_zen": {"<leader> l e"},
+	})
+	if action, ok := kmExact.MatchLeaderSequence([]string{"space", "l", "e"}); !ok || action != "toggle_zen" {
+		t.Fatalf("space l e -> (%q, %v), want (toggle_zen, true)", action, ok)
+	}
+	if got := kmExact.DisplayShortcut("toggle_entities"); got != "" {
+		t.Fatalf("shadowed toggle_entities DisplayShortcut = %q, want empty", got)
+	}
+
+	// Leaf override at <leader> l prunes default <leader> l * subtree.
+	kmLeaf := NewKeyMapWithPreset(KeymapPresetModal, map[string][]string{
+		"toggle_zen": {"<leader> l"},
+	})
+	if action, ok := kmLeaf.MatchLeaderSequence([]string{"space", "l"}); !ok || action != "toggle_zen" {
+		t.Fatalf("space l -> (%q, %v), want (toggle_zen, true)", action, ok)
+	}
+	if kmLeaf.HasLeaderPrefix([]string{"space", "l"}) {
+		t.Fatalf("HasLeaderPrefix([space l]) must be false when [space l] is a leaf")
+	}
+	if _, ok := kmLeaf.MatchLeaderSequence([]string{"space", "l", "e"}); ok {
+		t.Fatalf("pruned descendant space l e should not match")
+	}
+	if got := kmLeaf.DisplayShortcut("toggle_entities"); got != "" {
+		t.Fatalf("pruned toggle_entities DisplayShortcut = %q, want empty", got)
+	}
+
+	// Deeper override at <leader> <leader> z prunes default leaf <leader> <leader> on command_palette.
+	kmDeep := NewKeyMapWithPreset(KeymapPresetModal, map[string][]string{
+		"toggle_zen": {"<leader> <leader> z"},
+	})
+	if _, ok := kmDeep.MatchLeaderSequence([]string{"space", "space"}); ok {
+		t.Fatalf("pruned leaf space space should not match when deeper sequence exists")
+	}
+	if !kmDeep.HasLeaderPrefix([]string{"space", "space"}) {
+		t.Fatalf("HasLeaderPrefix([space space]) should be true")
+	}
+	if action, ok := kmDeep.MatchLeaderSequence([]string{"space", "space", "z"}); !ok || action != "toggle_zen" {
+		t.Fatalf("space space z -> (%q, %v), want (toggle_zen, true)", action, ok)
+	}
+	if got := kmDeep.BindingsFor("command_palette"); len(got) != 1 || got[0] != "ctrl+p" {
+		t.Fatalf("command_palette bindings = %v, want only [ctrl+p]", got)
+	}
+}
+
+func TestRenderCommandPaletteExactHeightShortTerminal(t *testing.T) {
+	t.Parallel()
+	km := NewKeyMapWithPreset(KeymapPresetModal, nil)
+	entries := BuildPaletteEntries(km, nil)
+	pal := newPalette(80, core.StudioThemeConfig{})
+
+	out := renderCommandPalette(pal, entries, 0, "Palette: █", 80, 12)
+	lines := strings.Split(out, "\n")
+	if len(lines) != 12 {
+		t.Fatalf("renderCommandPalette height=12 produced %d lines, want 12", len(lines))
+	}
+}

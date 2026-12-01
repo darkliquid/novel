@@ -40,9 +40,12 @@ const (
 	minPaletteCardWidth    = 44
 	maxPaletteCardWidth    = 88
 	paletteHorizMargin     = 6
-	paletteChromeRows      = 6
+	paletteInteriorChrome  = 5
+	paletteBoxVertPad      = 2
+	paletteChromeRows      = paletteInteriorChrome + paletteBoxVertPad
 	maxPaletteVisibleRows  = 14
 	paletteCatColWidth     = 11
+	paletteCatBracketWidth = 2
 	paletteMinTitleWidth   = 10
 	paletteRowGapWidth     = 2
 	configMigrateFilePerm  = 0o600
@@ -210,19 +213,23 @@ func FuzzyMatchPalette(entries []PaletteEntry, query string) []PaletteEntry {
 }
 
 func scorePaletteEntry(entry PaletteEntry, tokens []string) (int, bool) {
-	haystack := strings.ToLower(entry.Category + " " + entry.Title + " " + entry.Keywords)
+	haystack := strings.ToLower(
+		entry.Category + " " + entry.Title + " " + entry.Keywords + " " + entry.ActionID + " " + entry.Shortcut,
+	)
 	titleLower := strings.ToLower(entry.Title)
 	actionLower := strings.ToLower(entry.ActionID)
+	haystackRunes := []rune(haystack)
+	titleRunes := []rune(titleLower)
 	total := 0
 
 	for _, tok := range tokens {
 		tokRunes := []rune(tok)
-		hScore, ok := fuzzySubsequenceScore([]rune(haystack), tokRunes)
+		hScore, ok := fuzzySubsequenceScore(haystackRunes, tokRunes)
 		if !ok {
 			return 0, false
 		}
 		total += hScore
-		if tScore, tOK := fuzzySubsequenceScore([]rune(titleLower), tokRunes); tOK {
+		if tScore, tOK := fuzzySubsequenceScore(titleRunes, tokRunes); tOK {
 			total += tScore + fuzzyScoreTitleBonus
 		}
 		if hasExactWordToken(titleLower, tok) || hasExactWordToken(actionLower, tok) {
@@ -392,12 +399,12 @@ func renderCommandPalette(
 	bodyLines := buildPaletteListLines(pal, entries, selectedIdx, innerW, maxRows)
 	footer := pal.muted.Render("↑/↓ move  •  Enter run  •  Esc close")
 
-	lines := make([]string, 0, len(bodyLines)+paletteChromeRows)
+	lines := make([]string, 0, len(bodyLines)+paletteInteriorChrome)
 	lines = append(lines, header, inputLine, divider)
 	lines = append(lines, bodyLines...)
 	lines = append(lines, divider, footer)
 
-	cardH := len(lines) + cardBorderLines
+	cardH := len(lines) + paletteBoxVertPad
 	card := paintSurfaceBox(strings.Join(lines, "\n"), pal.colors.BgCard, cardW, cardH, 1, proseGutterWidth)
 	return centerPaletteCard(pal, card, width, height)
 }
@@ -428,7 +435,7 @@ func formatPaletteRow(pal studioPalette, e PaletteEntry, selected bool, innerW i
 	if selected {
 		marker = "▶ "
 	}
-	catWidth := paletteCatColWidth - cardBorderLines
+	catWidth := paletteCatColWidth - paletteCatBracketWidth
 	catRaw := fmt.Sprintf("[%-*s]", catWidth, truncateRunes(e.Category, catWidth))
 	shortcutStyled := ""
 	shortcutW := 0
@@ -545,57 +552,85 @@ func rewriteLegacyKeybindings(src map[string][]string) (map[string][]string, []M
 }
 
 func detectModalCoreCollisions(bindings map[string][]string) []MigrationCollision {
-	coreKeys := modalNormalCoreKeys()
-	leaderKey := resolveLeaderKey(bindings)
+	leaderKey := resolveLeaderKey(KeymapPresetModal, bindings)
+	coreKeys := modalNormalCoreKeys(leaderKey)
 	actions := make([]string, 0, len(bindings))
 	for id := range bindings {
 		actions = append(actions, id)
 	}
 	slices.Sort(actions)
 
+	seen := make(map[string]bool)
 	var collisions []MigrationCollision
 	for _, actionID := range actions {
+		if isModalNonGlobalAction(actionID) {
+			continue
+		}
 		for _, raw := range bindings[actionID] {
 			tokens := tokenizeBinding(raw, leaderKey)
 			if len(tokens) != 1 {
 				continue
 			}
 			keyTok := tokens[0]
-			if coreAction, exists := coreKeys[keyTok]; exists && coreAction != actionID {
-				collisions = append(collisions, MigrationCollision{
-					ActionID:      actionID,
-					Key:           keyTok,
-					ConflictsWith: coreAction,
-				})
+			coreAction, exists := coreKeys[keyTok]
+			if !exists || coreAction == actionID {
+				continue
 			}
+			dedupeKey := actionID + "\x00" + keyTok
+			if seen[dedupeKey] {
+				continue
+			}
+			seen[dedupeKey] = true
+			collisions = append(collisions, MigrationCollision{
+				ActionID:      actionID,
+				Key:           keyTok,
+				ConflictsWith: coreAction,
+			})
 		}
 	}
 	return collisions
 }
 
-func modalNormalCoreKeys() map[string]string {
-	return map[string]string{
-		"i":              actionInsert,
-		"v":              actionEnterReview,
-		"o":              "insert_below",
-		"O":              "insert_above",
-		":":              actionCommand,
-		"/":              actionSearch,
-		"?":              actionHelp,
-		"q":              actionQuit,
-		"j":              keyNameDown,
-		"k":              keyNameUp,
-		"g":              "novel_start",
-		"G":              "novel_end",
-		"0":              "scene_start",
-		"$":              "scene_end",
-		defaultLeaderKey: actionLeader,
-		"ctrl+p":         actionCommandPalette,
+func isModalNonGlobalAction(actionID string) bool {
+	if strings.HasPrefix(actionID, "tag_") || strings.HasPrefix(actionID, "editor_") {
+		return true
+	}
+	switch actionID {
+	case "filter_bible", "toggle_links", "toggle_corkboard", "back_note",
+		"next_link", "prev_link", "clear_tag":
+		return true
+	default:
+		return false
 	}
 }
 
+func modalNormalCoreKeys(leaderKey string) map[string]string {
+	coreKeys := map[string]string{
+		"i":      actionInsert,
+		"v":      actionEnterReview,
+		"o":      "insert_below",
+		"O":      "insert_above",
+		":":      actionCommand,
+		"/":      actionSearch,
+		"?":      actionHelp,
+		"q":      actionQuit,
+		"j":      keyNameDown,
+		"k":      keyNameUp,
+		"g":      "novel_start",
+		"G":      "novel_end",
+		"0":      "scene_start",
+		"$":      "scene_end",
+		"ctrl+p": actionCommandPalette,
+	}
+	if leaderKey != "" {
+		coreKeys[leaderKey] = actionLeader
+	}
+	return coreKeys
+}
+
 // MigrateConfigFile reads a novel JSON config file, migrates studio.keybindings and preset,
-// and when !dryRun && rep.Changed atomically writes a .bak backup and updated config.
+// preserves all unknown/sibling JSON keys, and when !dryRun && rep.Changed atomically writes
+// a .bak backup and updated config.
 func MigrateConfigFile(path, targetPreset string, dryRun bool) (MigrationReport, error) {
 	cleanPath := filepath.Clean(strings.TrimSpace(path))
 	if cleanPath == "" || cleanPath == "." {
@@ -611,14 +646,12 @@ func MigrateConfigFile(path, targetPreset string, dryRun bool) (MigrationReport,
 	if err != nil {
 		return MigrationReport{}, fmt.Errorf("studio: read config %q: %w", cleanPath, err)
 	}
-	var cfg core.LocalConfig
-	if len(strings.TrimSpace(string(raw))) > 0 {
-		if err := json.Unmarshal(raw, &cfg); err != nil {
-			return MigrationReport{}, fmt.Errorf("studio: parse config %q: %w", cleanPath, err)
-		}
+	rootMap, studioMap, studioCfg, err := parseMigrationConfigMaps(cleanPath, raw)
+	if err != nil {
+		return MigrationReport{}, err
 	}
 
-	updatedStudio, rep := MigrateStudioKeybindings(cfg.Studio, targetPreset)
+	updatedStudio, rep := MigrateStudioKeybindings(studioCfg, targetPreset)
 	rep.ConfigPath = cleanPath
 	if dryRun || !rep.Changed {
 		return rep, nil
@@ -628,15 +661,70 @@ func MigrateConfigFile(path, targetPreset string, dryRun bool) (MigrationReport,
 	if err := storage.WriteFileAtomic(backupPath, raw, configMigrateFilePerm); err != nil {
 		return MigrationReport{}, fmt.Errorf("studio: write backup %q: %w", backupPath, err)
 	}
-	cfg.Studio = updatedStudio
-	encoded, err := json.MarshalIndent(cfg, "", "  ")
+	encoded, err := encodeMigratedConfigMaps(cleanPath, rootMap, studioMap, updatedStudio)
 	if err != nil {
-		return MigrationReport{}, fmt.Errorf("studio: encode config %q: %w", cleanPath, err)
+		return MigrationReport{}, err
 	}
-	encoded = append(encoded, '\n')
 	if err := storage.WriteFileAtomic(cleanPath, encoded, configMigrateFilePerm); err != nil {
 		return MigrationReport{}, fmt.Errorf("studio: write migrated config %q: %w", cleanPath, err)
 	}
 	rep.BackupPath = backupPath
 	return rep, nil
+}
+
+func parseMigrationConfigMaps(
+	path string,
+	raw []byte,
+) (map[string]json.RawMessage, map[string]json.RawMessage, core.StudioConfig, error) {
+	rootMap := make(map[string]json.RawMessage)
+	studioMap := make(map[string]json.RawMessage)
+	var studioCfg core.StudioConfig
+
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return rootMap, studioMap, studioCfg, nil
+	}
+	if err := json.Unmarshal(raw, &rootMap); err != nil {
+		return nil, nil, core.StudioConfig{}, fmt.Errorf("studio: parse config %q: %w", path, err)
+	}
+	if rawStudio, ok := rootMap["studio"]; ok && len(strings.TrimSpace(string(rawStudio))) > 0 &&
+		strings.TrimSpace(string(rawStudio)) != "null" {
+		if err := json.Unmarshal(rawStudio, &studioCfg); err != nil {
+			return nil, nil, core.StudioConfig{}, fmt.Errorf("studio: parse studio config %q: %w", path, err)
+		}
+		if err := json.Unmarshal(rawStudio, &studioMap); err != nil {
+			return nil, nil, core.StudioConfig{}, fmt.Errorf("studio: parse studio map %q: %w", path, err)
+		}
+	}
+	return rootMap, studioMap, studioCfg, nil
+}
+
+func encodeMigratedConfigMaps(
+	path string,
+	rootMap, studioMap map[string]json.RawMessage,
+	updated core.StudioConfig,
+) ([]byte, error) {
+	if updated.KeymapPreset != "" {
+		rawPreset, err := json.Marshal(updated.KeymapPreset)
+		if err != nil {
+			return nil, fmt.Errorf("studio: encode keymapPreset %q: %w", path, err)
+		}
+		studioMap["keymapPreset"] = rawPreset
+	}
+	if updated.Keybindings != nil {
+		rawKeys, err := json.Marshal(updated.Keybindings)
+		if err != nil {
+			return nil, fmt.Errorf("studio: encode keybindings %q: %w", path, err)
+		}
+		studioMap["keybindings"] = rawKeys
+	}
+	rawStudio, err := json.Marshal(studioMap)
+	if err != nil {
+		return nil, fmt.Errorf("studio: encode studio config %q: %w", path, err)
+	}
+	rootMap["studio"] = rawStudio
+	encoded, err := json.MarshalIndent(rootMap, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("studio: encode config %q: %w", path, err)
+	}
+	return append(encoded, '\n'), nil
 }

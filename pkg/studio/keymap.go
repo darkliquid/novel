@@ -20,6 +20,7 @@ const (
 	keyNameEnter      = "enter"
 	keyNameEsc        = "esc"
 	keyNameBackspace  = "backspace"
+	keyNameDelete     = "delete"
 	keyNameUp         = "up"
 	keyNameDown       = "down"
 	keyNameLeft       = "left"
@@ -73,15 +74,17 @@ type ActionSpec struct {
 }
 
 type resolvedSequence struct {
-	tokens   []string
-	actionID string
+	tokens     []string
+	actionID   string
+	overridden bool
 }
 
 type keyFieldTarget struct {
-	action   string
-	target   *key.Binding
-	helpKey  string
-	helpDesc string
+	action         string
+	target         *key.Binding
+	modalHelpKey   string
+	classicHelpKey string
+	helpDesc       string
 }
 
 type retiredClassicSpec struct {
@@ -219,7 +222,7 @@ func coreAndNavActions() []ActionSpec {
 		{
 			ID: actionLeader, Category: catCore, Title: "Leader Menu",
 			Keywords:     actionKeywords("which-key prefix menus"),
-			ModalDefault: []string{defaultLeaderKey}, ClassicDef: []string{defaultLeaderKey},
+			ModalDefault: []string{defaultLeaderKey}, ClassicDef: []string{},
 		},
 		{
 			ID: actionCommandPalette, Category: catPalette, Title: "Command Palette",
@@ -608,7 +611,7 @@ func NewKeyMapWithPreset(preset string, overrides map[string][]string) studioKey
 		normPreset = KeymapPresetModal
 	}
 	resolvedOverrides, warnings := normalizeKeyOverrides(overrides)
-	leaderKey := resolveLeaderKey(resolvedOverrides)
+	leaderKey := resolveLeaderKey(normPreset, resolvedOverrides)
 
 	km := studioKeyMap{
 		LeaderKey:        leaderKey,
@@ -622,9 +625,14 @@ func NewKeyMapWithPreset(preset string, overrides map[string][]string) studioKey
 	}
 
 	actions := CanonicalActions()
+	overriddenSet := make(map[string]bool, len(resolvedOverrides))
+	for id := range resolvedOverrides {
+		overriddenSet[id] = true
+	}
+
 	registerGroup := func(onlyOverridden bool) {
 		for _, sp := range actions {
-			_, isOverridden := resolvedOverrides[sp.ID]
+			isOverridden := overriddenSet[sp.ID]
 			if isOverridden != onlyOverridden {
 				continue
 			}
@@ -632,12 +640,13 @@ func NewKeyMapWithPreset(preset string, overrides map[string][]string) studioKey
 			if isOverridden {
 				rawList = resolvedOverrides[sp.ID]
 			}
-			registerActionBindings(&km, sp.ID, rawList)
+			registerActionBindings(&km, sp.ID, rawList, isOverridden)
 		}
 	}
 	registerGroup(false)
 	registerGroup(true)
-	bindKeyFields(&km)
+	finalizeResolvedSequences(&km)
+	bindKeyFields(&km, overriddenSet)
 	return km
 }
 
@@ -680,7 +689,7 @@ func normalizeKeyOverrides(overrides map[string][]string) (map[string][]string, 
 	return resolved, warnings
 }
 
-func resolveLeaderKey(overrides map[string][]string) string {
+func resolveLeaderKey(preset string, overrides map[string][]string) string {
 	if rawList, exists := overrides[actionLeader]; exists {
 		for _, item := range rawList {
 			toks := tokenizeBinding(item, "")
@@ -688,6 +697,9 @@ func resolveLeaderKey(overrides map[string][]string) string {
 				return toks[0]
 			}
 		}
+		return ""
+	}
+	if preset == KeymapPresetClassic {
 		return ""
 	}
 	return defaultLeaderKey
@@ -700,7 +712,7 @@ func presetBindingsForSpec(sp ActionSpec, preset string) []string {
 	return sp.ModalDefault
 }
 
-func registerActionBindings(k *studioKeyMap, actionID string, rawList []string) {
+func registerActionBindings(k *studioKeyMap, actionID string, rawList []string, overridden bool) {
 	if len(rawList) == 0 {
 		k.rawByAction[actionID] = []string{}
 		k.directByAction[actionID] = []string{}
@@ -727,26 +739,67 @@ func registerActionBindings(k *studioKeyMap, actionID string, rawList []string) 
 			}
 			continue
 		}
-		k.leaderSeqs[joined] = actionID
-		k.sequences = append(k.sequences, resolvedSequence{tokens: tokens, actionID: actionID})
+		insertResolvedSequence(k, resolvedSequence{
+			tokens:     tokens,
+			actionID:   actionID,
+			overridden: overridden,
+		})
 	}
 	k.rawByAction[actionID] = nonNilSliceClone(resolvedRaw)
 	k.directByAction[actionID] = nonNilSliceClone(direct)
 }
 
-func bindKeyFields(k *studioKeyMap) {
+func insertResolvedSequence(k *studioKeyMap, cand resolvedSequence) {
+	kept := make([]resolvedSequence, 0, len(k.sequences)+1)
+	for _, existing := range k.sequences {
+		if sequencesConflict(existing.tokens, cand.tokens) {
+			if cand.overridden || !existing.overridden {
+				continue
+			}
+			return
+		}
+		kept = append(kept, existing)
+	}
+	kept = append(kept, cand)
+	k.sequences = kept
+}
+
+func sequencesConflict(a, b []string) bool {
+	minLen := min(len(a), len(b))
+	return minLen > 0 && slices.Equal(a[:minLen], b[:minLen])
+}
+
+func finalizeResolvedSequences(k *studioKeyMap) {
+	clear(k.leaderSeqs)
+	for _, rs := range k.sequences {
+		k.leaderSeqs[strings.Join(rs.tokens, " ")] = rs.actionID
+	}
+	for actionID, rawList := range k.rawByAction {
+		if len(rawList) == 0 {
+			continue
+		}
+		filtered := make([]string, 0, len(rawList))
+		for _, entry := range rawList {
+			if len(strings.Fields(entry)) < minSequenceTokens || k.leaderSeqs[entry] == actionID {
+				filtered = append(filtered, entry)
+			}
+		}
+		k.rawByAction[actionID] = nonNilSliceClone(filtered)
+	}
+}
+
+func bindKeyFields(k *studioKeyMap, overridden map[string]bool) {
 	for _, spec := range keyFieldTargets(k) {
 		direct := k.directByAction[spec.action]
-		helpKey := spec.helpKey
 		if len(direct) == 0 {
 			*spec.target = key.NewBinding(key.WithDisabled())
 			continue
 		}
-		if k.Preset == KeymapPresetModal || helpKey == "" {
-			if spec.helpDesc != "" && helpKey == "" {
-				helpKey = strings.Join(direct, "/")
-			}
-		} else if spec.helpDesc != "" && !matchesDefaultHelpKeys(spec.action, direct, k.Preset) {
+		helpKey := spec.modalHelpKey
+		if k.Preset == KeymapPresetClassic && spec.classicHelpKey != "" {
+			helpKey = spec.classicHelpKey
+		}
+		if spec.helpDesc != "" && (overridden[spec.action] || helpKey == "") {
 			helpKey = strings.Join(direct, "/")
 		}
 		if helpKey != "" || spec.helpDesc != "" {
@@ -757,79 +810,74 @@ func bindKeyFields(k *studioKeyMap) {
 	}
 }
 
-func matchesDefaultHelpKeys(actionID string, direct []string, preset string) bool {
-	defs := DefaultKeybindingsForPreset(preset)[actionID]
-	return slices.Equal(defs, direct)
-}
-
 func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 	return []keyFieldTarget{
-		{actionLeader, &k.Leader, "Space", "menus"},
-		{actionCommandPalette, &k.CommandPalette, "C-p", "palette"},
-		{"line_down", &k.LineDown, "C-j/C-k", "line"},
-		{"line_up", &k.LineUp, "C-k", "line up"},
-		{keyNameDown, &k.Down, "j/k", "para"},
-		{keyNameUp, &k.Up, "k/↑", "para up"},
-		{"page_down", &k.PageDown, "PgDn/C-d", "page"},
-		{"page_up", &k.PageUp, "PgUp/C-u", "page up"},
-		{"scene_start", &k.SceneStart, "Home/End", "scene edge"},
-		{"scene_end", &k.SceneEnd, "End/$", "scene end"},
-		{"novel_start", &k.NovelStart, "g/G", "novel start/end"},
-		{"novel_end", &k.NovelEnd, "G", "novel end"},
-		{"next_scene", &k.NextScene, "]/←", "scene"},
-		{"prev_scene", &k.PrevScene, "[", "prev scene"},
-		{"next_chapter", &k.NextChapter, "}/{", "chapter"},
-		{"prev_chapter", &k.PrevChapter, "{", "prev chap"},
-		{"next_act", &k.NextAct, "(/):", "act"},
-		{"prev_act", &k.PrevAct, "(/<", "prev act"},
-		{actionCommand, &k.Jump, ":", "command"},
-		{"cycle_width", &k.CycleWidth, "w/+/-", "width"},
-		{"widen_col", &k.WidenCol, "+", "widen"},
-		{"narrow_col", &k.NarrowCol, "-", "narrow"},
-		{"next_view", &k.NextView, "Tab", "view"},
-		{"prev_view", &k.PrevView, "S-Tab", "prev view"},
-		{"view_manuscript", &k.View1, "1-5", "views"},
-		{"view_bible", &k.View2, "", ""},
-		{"view_outline", &k.View3, "", ""},
-		{"view_stats", &k.View4, "", ""},
-		{"view_search", &k.View5, "", ""},
-		{"toggle_entities", &k.ToggleEntity, "e/a/c/t/l", "layers"},
-		{"toggle_attribution", &k.ToggleAttr, "", ""},
-		{"toggle_comments", &k.ToggleComment, "", ""},
-		{"toggle_tags", &k.ToggleTags, "", ""},
-		{"toggle_lint", &k.ToggleLint, "", ""},
-		{"toggle_follow", &k.ToggleFollow, "f", "follow"},
-		{actionEnterReview, &k.ToggleReview, "v", "review"},
-		{"toggle_zen", &k.ToggleZen, "z", "zen"},
-		{"toggle_spine", &k.ToggleSpine, "T", "spine"},
-		{"toggle_corkboard", &k.ToggleCorkboard, "m", "corkboard"},
-		{"tag_slow", &k.TagSlow, "s", "SLOW"},
-		{"tag_confusing", &k.TagConfusing, "u", "CONFUSING"},
-		{"tag_clunky", &k.TagClunky, "y", "CLUNKY"},
-		{"clear_tag", &k.ClearTag, "X", "clear tag"},
-		{"next_tag", &k.NextTag, ",/.", "tag nav"},
-		{"prev_tag", &k.PrevTag, ",", "prev tag"},
-		{"inspect", &k.Inspect, "↵", "inspect"},
-		{"next_link", &k.NextLink, "]", "next link"},
-		{"prev_link", &k.PrevLink, "[", "prev link"},
-		{"toggle_links", &k.ToggleLinks, "x", "expand links"},
-		{"filter_bible", &k.FilterBible, "/", "filter bible"},
-		{"back_note", &k.BackNote, "Bksp", "back note"},
-		{actionInsert, &k.Edit, "i", "edit"},
-		{"insert_below", &k.InsertBelow, "o/O", "insert ¶"},
-		{"insert_above", &k.InsertAbove, "O", "insert above"},
-		{actionNewScene, &k.NewItem, "S", "new scene"},
-		{actionNewNote, &k.NewNote, "", "new note"},
-		{"add_comment", &k.AddComment, "C", "comment"},
-		{"resolve_comment", &k.ResolveComment, "R", "resolve"},
-		{"editor_save", &k.EditorSave, "C-s", "save"},
-		{"editor_cancel", &k.EditorCancel, "Esc", "cancel"},
-		{"editor_bold", &k.EditorBold, "C-b", "bold"},
-		{"editor_italic", &k.EditorItalic, "M-i/C-t", "italic"},
-		{actionSearch, &k.Search, "/", "search"},
-		{actionReload, &k.Reload, "r", "reload"},
-		{actionHelp, &k.Help, "?", "help"},
-		{actionQuit, &k.Quit, "q", "quit"},
+		{actionLeader, &k.Leader, "Space", "", "menus"},
+		{actionCommandPalette, &k.CommandPalette, "C-p", "C-p", "palette"},
+		{"line_down", &k.LineDown, "C-j/C-k", "C-j/C-k", "line"},
+		{"line_up", &k.LineUp, "C-k", "C-k", "line up"},
+		{keyNameDown, &k.Down, "j/k", "j/k", "para"},
+		{keyNameUp, &k.Up, "k/↑", "k/↑", "para up"},
+		{"page_down", &k.PageDown, "PgDn/C-d", "PgDn/Spc", "page"},
+		{"page_up", &k.PageUp, "PgUp/C-u", "PgUp/b", "page up"},
+		{"scene_start", &k.SceneStart, "Home/End", "Home/End", "scene edge"},
+		{"scene_end", &k.SceneEnd, "End/$", "End/$", "scene end"},
+		{"novel_start", &k.NovelStart, "g/G", "g/G", "novel start/end"},
+		{"novel_end", &k.NovelEnd, "G", "G", "novel end"},
+		{"next_scene", &k.NextScene, "]/[", "n/p", "scene"},
+		{"prev_scene", &k.PrevScene, "[", "p", "prev scene"},
+		{"next_chapter", &k.NextChapter, "}/{", "N/P", "chapter"},
+		{"prev_chapter", &k.PrevChapter, "{", "P/{", "prev chap"},
+		{"next_act", &k.NextAct, "(/):", "(/):", "act"},
+		{"prev_act", &k.PrevAct, "(/<", "(/<", "prev act"},
+		{actionCommand, &k.Jump, ":", "J", "command"},
+		{"cycle_width", &k.CycleWidth, "w/+/-", "w/+/-", "width"},
+		{"widen_col", &k.WidenCol, "+", "+", "widen"},
+		{"narrow_col", &k.NarrowCol, "-", "-", "narrow"},
+		{"next_view", &k.NextView, "Tab", "Tab", "view"},
+		{"prev_view", &k.PrevView, "S-Tab", "S-Tab", "prev view"},
+		{"view_manuscript", &k.View1, "1-5", "1-5", "views"},
+		{"view_bible", &k.View2, "", "", ""},
+		{"view_outline", &k.View3, "", "", ""},
+		{"view_stats", &k.View4, "", "", ""},
+		{"view_search", &k.View5, "", "", ""},
+		{"toggle_entities", &k.ToggleEntity, "e/a/c/t/l", "e/a/c/t/l", "layers"},
+		{"toggle_attribution", &k.ToggleAttr, "", "", ""},
+		{"toggle_comments", &k.ToggleComment, "", "", ""},
+		{"toggle_tags", &k.ToggleTags, "", "", ""},
+		{"toggle_lint", &k.ToggleLint, "", "", ""},
+		{"toggle_follow", &k.ToggleFollow, "f", "f", "follow"},
+		{actionEnterReview, &k.ToggleReview, "v", "v", "review"},
+		{"toggle_zen", &k.ToggleZen, "z", "z", "zen"},
+		{"toggle_spine", &k.ToggleSpine, "T", "T", "spine"},
+		{"toggle_corkboard", &k.ToggleCorkboard, "m", "m", "corkboard"},
+		{"tag_slow", &k.TagSlow, "s", "s", "SLOW"},
+		{"tag_confusing", &k.TagConfusing, "u", "u", "CONFUSING"},
+		{"tag_clunky", &k.TagClunky, "y", "y", "CLUNKY"},
+		{"clear_tag", &k.ClearTag, "x/X", "X", "clear tag"},
+		{"next_tag", &k.NextTag, ",/.", ",/.", "tag nav"},
+		{"prev_tag", &k.PrevTag, ",", ",", "prev tag"},
+		{"inspect", &k.Inspect, "↵", "↵/i", "inspect"},
+		{"next_link", &k.NextLink, "]", "]/n", "next link"},
+		{"prev_link", &k.PrevLink, "[", "[/p", "prev link"},
+		{"toggle_links", &k.ToggleLinks, "x", "x", "expand links"},
+		{"filter_bible", &k.FilterBible, "/", "F", "filter bible"},
+		{"back_note", &k.BackNote, "Bksp", "Bksp/B", "back note"},
+		{actionInsert, &k.Edit, "i", "E/C-e", "edit"},
+		{"insert_below", &k.InsertBelow, "o/O", "o/O", "insert ¶"},
+		{"insert_above", &k.InsertAbove, "O", "O", "insert above"},
+		{actionNewScene, &k.NewItem, "S", "S", "new scene"},
+		{actionNewNote, &k.NewNote, "", "", "new note"},
+		{"add_comment", &k.AddComment, "C", "C", "comment"},
+		{"resolve_comment", &k.ResolveComment, "R", "R", "resolve"},
+		{"editor_save", &k.EditorSave, "C-s", "C-s", "save"},
+		{"editor_cancel", &k.EditorCancel, "Esc", "Esc", "cancel"},
+		{"editor_bold", &k.EditorBold, "C-b", "C-b", "bold"},
+		{"editor_italic", &k.EditorItalic, "M-i/C-t", "M-i/C-t", "italic"},
+		{actionSearch, &k.Search, "/", "/", "search"},
+		{actionReload, &k.Reload, "r", "r", "reload"},
+		{actionHelp, &k.Help, "?", "?", "help"},
+		{actionQuit, &k.Quit, "q", "q", "quit"},
 	}
 }
 
@@ -1134,17 +1182,37 @@ func normalizeKeyToken(tok string) string {
 	switch lower {
 	case defaultLeaderKey, "spc":
 		return defaultLeaderKey
-	case keyNameEnter, keyNameEsc, keyNameTab, "shift+tab", keyNameBackspace,
-		keyNamePgUp, keyNamePgDown, keyNameHome, keyNameEnd,
+	case keyNameEnter, "return":
+		return keyNameEnter
+	case keyNameEsc, "escape":
+		return keyNameEsc
+	case keyNameBackspace, "bksp":
+		return keyNameBackspace
+	case keyNameDelete, "del":
+		return keyNameDelete
+	case keyNamePgDown, "pgdn":
+		return keyNamePgDown
+	case keyNameTab, "shift+tab", keyNamePgUp, keyNameHome, keyNameEnd,
 		keyNameUp, keyNameDown, keyNameLeft, keyNameRight:
 		return lower
 	default:
-		if strings.HasPrefix(lower, "ctrl+") || strings.HasPrefix(lower, "alt+") ||
-			strings.HasPrefix(lower, "shift+") || isFunctionKeyToken(lower) {
+		return normalizeModifierOrOtherToken(trimmed, lower)
+	}
+}
+
+func normalizeModifierOrOtherToken(trimmed, lower string) string {
+	for _, prefix := range []string{"ctrl+", "alt+", "shift+"} {
+		if rest, ok := strings.CutPrefix(lower, prefix); ok && rest != "" {
+			if normRest := normalizeKeyToken(rest); normRest != "" {
+				return prefix + normRest
+			}
 			return lower
 		}
-		return trimmed
 	}
+	if isFunctionKeyToken(lower) {
+		return lower
+	}
+	return trimmed
 }
 
 func isFunctionKeyToken(lower string) bool {
@@ -1185,6 +1253,8 @@ func formatKeyToken(tok string) string {
 		return "Shift+Tab"
 	case keyNameBackspace:
 		return "Bksp"
+	case keyNameDelete:
+		return "Del"
 	case keyNamePgUp:
 		return "PgUp"
 	case keyNamePgDown:
