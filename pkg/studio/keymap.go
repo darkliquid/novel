@@ -1,6 +1,8 @@
 package studio
 
 import (
+	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -8,13 +10,90 @@ import (
 )
 
 const (
-	keyNameEnter = "enter"
-	keyNameEsc   = "esc"
+	// KeymapPresetModal selects the strict modal NORMAL/INSERT/REVIEW/COMMAND keymap.
+	KeymapPresetModal = "modal"
+	// KeymapPresetClassic selects the legacy flat single-key keymap.
+	KeymapPresetClassic = "classic"
+
+	leaderPlaceholder = "<leader>"
+	defaultLeaderKey  = "space"
+	keyNameEnter      = "enter"
+	keyNameEsc        = "esc"
+	keyNameBackspace  = "backspace"
+	keyNameUp         = "up"
+	keyNameDown       = "down"
+	keyNameLeft       = "left"
+	keyNameRight      = "right"
+	keyNamePgUp       = "pgup"
+	keyNamePgDown     = "pgdown"
+	keyNameHome       = "home"
+	keyNameEnd        = "end"
+
+	actionLeader         = "leader"
+	actionCommandPalette = "command_palette"
+	actionInsert         = "insert"
+	actionCommand        = "command"
+	actionEnterReview    = "enter_review"
+	actionNewScene       = "new_scene"
+	actionNewNote        = "new_note"
+	actionSearch         = "search"
+	actionHelp           = "help"
+	actionQuit           = "quit"
+	actionReload         = "reload"
+
+	catCore       = "Core"
+	catPalette    = "Palette"
+	catNavigation = "Navigation"
+	catEditing    = "Editing"
+	catReview     = "Review"
+	catViews      = "Views"
+	catLayers     = "Layers"
+	catComments   = "Comments"
+	catNew        = "New"
+	catBuffer     = "Buffer"
+	catBible      = "Bible"
+	catOutline    = "Outline"
+	catEditor     = "Editor"
+
+	minSequenceTokens = 2
+	minFKeyDigits     = 2
+	maxFKeyLen        = 3
 )
 
+// ActionSpec defines one canonical studio action shared across Which-Key, Command Palette,
+// colon commands, and layered studio.keybindings configuration.
+type ActionSpec struct {
+	ID           string
+	Category     string
+	Title        string
+	Keywords     []string
+	Command      string
+	ModalDefault []string
+	ClassicDef   []string
+}
+
+type resolvedSequence struct {
+	tokens   []string
+	actionID string
+}
+
+type keyFieldTarget struct {
+	action   string
+	target   *key.Binding
+	helpKey  string
+	helpDesc string
+}
+
+type retiredClassicSpec struct {
+	actionID string
+	label    string
+}
+
 // studioKeyMap defines structured Bubble Tea v2 keybindings implementing help.KeyMap
-// with full user customizability via layered config.
+// with full user customizability via layered config and <leader> sequence expansion.
 type studioKeyMap struct {
+	Leader          key.Binding
+	CommandPalette  key.Binding
 	LineDown        key.Binding
 	LineUp          key.Binding
 	Down            key.Binding
@@ -68,6 +147,7 @@ type studioKeyMap struct {
 	InsertBelow     key.Binding
 	InsertAbove     key.Binding
 	NewItem         key.Binding
+	NewNote         key.Binding
 	AddComment      key.Binding
 	ResolveComment  key.Binding
 	EditorSave      key.Binding
@@ -78,124 +158,1081 @@ type studioKeyMap struct {
 	Reload          key.Binding
 	Help            key.Binding
 	Quit            key.Binding
+
+	LeaderKey        string
+	Preset           string
+	HasLegacyAliases bool
+	LegacyWarnings   []string
+
+	rawByAction      map[string][]string
+	directByAction   map[string][]string
+	directKeyActions map[string][]string
+	leaderSeqs       map[string]string
+	sequences        []resolvedSequence
 }
 
-type keyBindingSpec struct {
-	action   string
-	target   *key.Binding
-	defaults []string
-	helpKey  string
-	helpDesc string
+// ParseKeymapPreset validates and normalizes a studio keymap preset name.
+func ParseKeymapPreset(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", KeymapPresetModal:
+		return KeymapPresetModal, nil
+	case KeymapPresetClassic:
+		return KeymapPresetClassic, nil
+	default:
+		return "", fmt.Errorf(
+			"invalid keymap preset %q: expected %q or %q",
+			raw,
+			KeymapPresetModal,
+			KeymapPresetClassic,
+		)
+	}
 }
 
-// DefaultKeybindings returns a copy of all customizable action names mapped to default keys.
+// LegacyActionAliases returns deprecated flat keymap action IDs mapped to their canonical IDs.
+func LegacyActionAliases() map[string]string {
+	return map[string]string{
+		"edit":          actionInsert,
+		"jump":          actionCommand,
+		"toggle_review": actionEnterReview,
+		"new_item":      actionNewScene,
+	}
+}
+
+// CanonicalActions returns the single source of truth for all studio actions across
+// Which-Key, Command Palette, colon commands, and layered studio.keybindings config.
+func CanonicalActions() []ActionSpec {
+	return slices.Concat(
+		coreAndNavActions(),
+		editingAndViewActions(),
+		layerActions(),
+		commentNewBufferActions(),
+		reviewAndViewLocalActions(),
+	)
+}
+
+func actionKeywords(words string) []string {
+	return strings.Fields(words)
+}
+
+func coreAndNavActions() []ActionSpec {
+	return []ActionSpec{
+		{
+			ID: actionLeader, Category: catCore, Title: "Leader Menu",
+			Keywords:     actionKeywords("which-key prefix menus"),
+			ModalDefault: []string{defaultLeaderKey}, ClassicDef: []string{defaultLeaderKey},
+		},
+		{
+			ID: actionCommandPalette, Category: catPalette, Title: "Command Palette",
+			Keywords: actionKeywords("commands actions search fuzzy menu"), Command: ":palette",
+			ModalDefault: []string{"ctrl+p", "<leader> <leader>"}, ClassicDef: []string{"ctrl+p"},
+		},
+		{
+			ID: keyNameDown, Category: catNavigation, Title: "Next Paragraph / Item",
+			Keywords:     actionKeywords("move next cursor"),
+			ModalDefault: []string{"j", keyNameDown}, ClassicDef: []string{"j", keyNameDown},
+		},
+		{
+			ID: keyNameUp, Category: catNavigation, Title: "Previous Paragraph / Item",
+			Keywords:     actionKeywords("move prev cursor"),
+			ModalDefault: []string{"k", keyNameUp}, ClassicDef: []string{"k", keyNameUp},
+		},
+		{
+			ID: "line_down", Category: catNavigation, Title: "Scroll Line Down",
+			Keywords:     actionKeywords("scroll line"),
+			ModalDefault: []string{"ctrl+j", "alt+down"}, ClassicDef: []string{"ctrl+j", "alt+down"},
+		},
+		{
+			ID: "line_up", Category: catNavigation, Title: "Scroll Line Up",
+			Keywords:     actionKeywords("scroll line"),
+			ModalDefault: []string{"ctrl+k", "alt+up"}, ClassicDef: []string{"ctrl+k", "alt+up"},
+		},
+		{
+			ID: "page_down", Category: catNavigation, Title: "Page Down",
+			Keywords:     actionKeywords("scroll page"),
+			ModalDefault: []string{keyNamePgDown, "ctrl+d"},
+			ClassicDef:   []string{keyNamePgDown, "ctrl+d", defaultLeaderKey},
+		},
+		{
+			ID: "page_up", Category: catNavigation, Title: "Page Up",
+			Keywords:     actionKeywords("scroll page"),
+			ModalDefault: []string{keyNamePgUp, "ctrl+u"},
+			ClassicDef:   []string{keyNamePgUp, "ctrl+u", "b"},
+		},
+		{
+			ID: "scene_start", Category: catNavigation, Title: "Start of Scene",
+			Keywords:     actionKeywords("top edge home"),
+			ModalDefault: []string{keyNameHome, "0"}, ClassicDef: []string{keyNameHome, "0"},
+		},
+		{
+			ID: "scene_end", Category: catNavigation, Title: "End of Scene",
+			Keywords:     actionKeywords("bottom edge end"),
+			ModalDefault: []string{keyNameEnd, "$"}, ClassicDef: []string{keyNameEnd, "$"},
+		},
+		{
+			ID: "novel_start", Category: catNavigation, Title: "Start of Novel",
+			Keywords: actionKeywords("first beginning top"), Command: ":start",
+			ModalDefault: []string{"g"}, ClassicDef: []string{"g"},
+		},
+		{
+			ID: "novel_end", Category: catNavigation, Title: "End of Novel",
+			Keywords: actionKeywords("last bottom"), Command: ":end",
+			ModalDefault: []string{"G"}, ClassicDef: []string{"G"},
+		},
+		{
+			ID: "next_scene", Category: catNavigation, Title: "Next Scene",
+			Keywords:     actionKeywords("scene forward"),
+			ModalDefault: []string{"]", keyNameRight}, ClassicDef: []string{"n", keyNameRight, "]"},
+		},
+		{
+			ID: "prev_scene", Category: catNavigation, Title: "Previous Scene",
+			Keywords:     actionKeywords("scene back"),
+			ModalDefault: []string{"[", keyNameLeft}, ClassicDef: []string{"p", keyNameLeft, "["},
+		},
+		{
+			ID: "next_chapter", Category: catNavigation, Title: "Next Chapter",
+			Keywords:     actionKeywords("chapter forward"),
+			ModalDefault: []string{"}"}, ClassicDef: []string{"N", "}"},
+		},
+		{
+			ID: "prev_chapter", Category: catNavigation, Title: "Previous Chapter",
+			Keywords:     actionKeywords("chapter back"),
+			ModalDefault: []string{"{"}, ClassicDef: []string{"P", "{"},
+		},
+		{
+			ID: "next_act", Category: catNavigation, Title: "Next Act",
+			Keywords:     actionKeywords("act forward"),
+			ModalDefault: []string{")", ">"}, ClassicDef: []string{")", ">"},
+		},
+		{
+			ID: "prev_act", Category: catNavigation, Title: "Previous Act",
+			Keywords:     actionKeywords("act back"),
+			ModalDefault: []string{"(", "<"}, ClassicDef: []string{"(", "<"},
+		},
+	}
+}
+
+func editingAndViewActions() []ActionSpec {
+	return []ActionSpec{
+		{
+			ID: actionInsert, Category: catEditing, Title: "Edit Active Paragraph / Form",
+			Keywords:     actionKeywords("edit insert write draft"),
+			ModalDefault: []string{"i"}, ClassicDef: []string{"E", "ctrl+e"},
+		},
+		{
+			ID: "insert_below", Category: catEditing, Title: "Insert Paragraph Below",
+			Keywords:     actionKeywords("new paragraph append"),
+			ModalDefault: []string{"o"}, ClassicDef: []string{"o"},
+		},
+		{
+			ID: "insert_above", Category: catEditing, Title: "Insert Paragraph Above",
+			Keywords:     actionKeywords("new paragraph prepend"),
+			ModalDefault: []string{"O"}, ClassicDef: []string{"O"},
+		},
+		{
+			ID: actionEnterReview, Category: catReview, Title: "Toggle Quick Review Mode",
+			Keywords:     actionKeywords("review tags skim pacing"),
+			ModalDefault: []string{"v", "<leader> c v"}, ClassicDef: []string{"v"},
+		},
+		{
+			ID: "inspect", Category: catNavigation, Title: "Inspect Entity / Open Selection",
+			Keywords:     actionKeywords("open entity follow link"),
+			ModalDefault: []string{keyNameEnter}, ClassicDef: []string{keyNameEnter, "i"},
+		},
+		{
+			ID: actionCommand, Category: catCore, Title: "Command / Quick-Jump Prompt",
+			Keywords:     actionKeywords("jump goto colon command"),
+			ModalDefault: []string{":"}, ClassicDef: []string{"J", ":"},
+		},
+		{
+			ID: actionSearch, Category: catCore, Title: "Search Manuscript",
+			Keywords:     actionKeywords("find grep query"),
+			ModalDefault: []string{"/"}, ClassicDef: []string{"/"},
+		},
+		{
+			ID: actionHelp, Category: catCore, Title: "Toggle Help Cheatsheet",
+			Keywords:     actionKeywords("keys shortcuts cheatsheet"),
+			ModalDefault: []string{"?"}, ClassicDef: []string{"?"},
+		},
+		{
+			ID: actionQuit, Category: catCore, Title: "Quit Studio",
+			Keywords: actionKeywords("exit close"), Command: ":q",
+			ModalDefault: []string{"q", "ctrl+c"}, ClassicDef: []string{"q", "ctrl+c"},
+		},
+		{
+			ID: "view_manuscript", Category: catViews, Title: "Manuscript View",
+			Keywords: actionKeywords("read prose chapters"), Command: ":manuscript",
+			ModalDefault: []string{"<leader> v m"}, ClassicDef: []string{"1", "f1"},
+		},
+		{
+			ID: "view_bible", Category: catViews, Title: "Story Bible View",
+			Keywords: actionKeywords("notes characters locations world"), Command: ":bible",
+			ModalDefault: []string{"<leader> v b"}, ClassicDef: []string{"2", "f2"},
+		},
+		{
+			ID: "view_outline", Category: catViews, Title: "Outline View",
+			Keywords: actionKeywords("beats acts structure corkboard"), Command: ":outline",
+			ModalDefault: []string{"<leader> v o"}, ClassicDef: []string{"3", "f3"},
+		},
+		{
+			ID: "view_stats", Category: catViews, Title: "Stats & Analytics View",
+			Keywords: actionKeywords("words metrics pacing snapshots"), Command: ":stats",
+			ModalDefault: []string{"<leader> v s"}, ClassicDef: []string{"4", "f4"},
+		},
+		{
+			ID: "view_search", Category: catViews, Title: "Search View",
+			Keywords: actionKeywords("find results filter"), Command: ":search",
+			ModalDefault: []string{"<leader> v f"}, ClassicDef: []string{"5", "f5"},
+		},
+		{
+			ID: "next_view", Category: catViews, Title: "Next View",
+			Keywords:     actionKeywords("tab cycle"),
+			ModalDefault: []string{}, ClassicDef: []string{keyNameTab},
+		},
+		{
+			ID: "prev_view", Category: catViews, Title: "Previous View",
+			Keywords:     actionKeywords("tab cycle"),
+			ModalDefault: []string{}, ClassicDef: []string{"shift+tab"},
+		},
+	}
+}
+
+func layerActions() []ActionSpec {
+	return []ActionSpec{
+		{
+			ID: "toggle_entities", Category: catLayers, Title: "Toggle Entities Layer",
+			Keywords: actionKeywords("characters locations highlights links"), Command: ":entities",
+			ModalDefault: []string{"<leader> l e"}, ClassicDef: []string{"e"},
+		},
+		{
+			ID: "toggle_attribution", Category: catLayers, Title: "Toggle Attribution Layer",
+			Keywords: actionKeywords("author human ai provenance"), Command: ":attribution",
+			ModalDefault: []string{"<leader> l a"}, ClassicDef: []string{"a"},
+		},
+		{
+			ID: "toggle_comments", Category: catLayers, Title: "Toggle Comments Layer",
+			Keywords: actionKeywords("notes feedback margins"), Command: ":comments",
+			ModalDefault: []string{"<leader> l c"}, ClassicDef: []string{"c"},
+		},
+		{
+			ID: "toggle_tags", Category: catLayers, Title: "Toggle Review Tags Layer",
+			Keywords: actionKeywords("slow confusing clunky"), Command: ":tags",
+			ModalDefault: []string{"<leader> l t"}, ClassicDef: []string{"t"},
+		},
+		{
+			ID: "toggle_lint", Category: catLayers, Title: "Toggle Craft Lint Layer",
+			Keywords: actionKeywords("style warnings readability"), Command: ":lint",
+			ModalDefault: []string{"<leader> l l"}, ClassicDef: []string{"l"},
+		},
+		{
+			ID: "toggle_zen", Category: catLayers, Title: "Toggle Zen Mode",
+			Keywords: actionKeywords("focus distraction clean"), Command: ":zen",
+			ModalDefault: []string{"<leader> l z"}, ClassicDef: []string{"z"},
+		},
+		{
+			ID: "toggle_spine", Category: catLayers, Title: "Toggle Chapter Spine Rail",
+			Keywords: actionKeywords("sidebar tree toc drawer"), Command: ":spine",
+			ModalDefault: []string{"<leader> l s"}, ClassicDef: []string{"T", `\`},
+		},
+		{
+			ID: "cycle_width", Category: catLayers, Title: "Cycle Reading Column Width",
+			Keywords: actionKeywords("80 120 full layout"), Command: ":width",
+			ModalDefault: []string{"<leader> l w"}, ClassicDef: []string{"w"},
+		},
+		{
+			ID: "widen_col", Category: catLayers, Title: "Widen Reading Column",
+			Keywords:     actionKeywords("width bigger expand"),
+			ModalDefault: []string{"<leader> l +", "<leader> l ="}, ClassicDef: []string{"+", "="},
+		},
+		{
+			ID: "narrow_col", Category: catLayers, Title: "Narrow Reading Column",
+			Keywords:     actionKeywords("width smaller shrink"),
+			ModalDefault: []string{"<leader> l -"}, ClassicDef: []string{"-"},
+		},
+		{
+			ID: "toggle_follow", Category: catLayers, Title: "Toggle Follow Mode",
+			Keywords: actionKeywords("sync pane state"), Command: ":follow",
+			ModalDefault: []string{"<leader> l f"}, ClassicDef: []string{"f"},
+		},
+	}
+}
+
+func commentNewBufferActions() []ActionSpec {
+	return []ActionSpec{
+		{
+			ID: "add_comment", Category: catComments, Title: "Add Comment",
+			Keywords: actionKeywords("annotate feedback note"), Command: ":comment",
+			ModalDefault: []string{"<leader> c a"}, ClassicDef: []string{"C"},
+		},
+		{
+			ID: "resolve_comment", Category: catComments, Title: "Resolve Open Comment",
+			Keywords: actionKeywords("close done feedback"), Command: ":resolve",
+			ModalDefault: []string{"<leader> c r"}, ClassicDef: []string{"R"},
+		},
+		{
+			ID: "next_tag", Category: catComments, Title: "Next Tagged Paragraph",
+			Keywords:     actionKeywords("review tag jump"),
+			ModalDefault: []string{"<leader> c n"}, ClassicDef: []string{".", "'"},
+		},
+		{
+			ID: "prev_tag", Category: catComments, Title: "Previous Tagged Paragraph",
+			Keywords:     actionKeywords("review tag jump"),
+			ModalDefault: []string{"<leader> c p"}, ClassicDef: []string{",", ";"},
+		},
+		{
+			ID: actionNewScene, Category: catNew, Title: "New Scene",
+			Keywords: actionKeywords("create chapter add item"), Command: ":new-scene",
+			ModalDefault: []string{"<leader> n s"}, ClassicDef: []string{"S"},
+		},
+		{
+			ID: actionNewNote, Category: catNew, Title: "New Story Bible Note",
+			Keywords: actionKeywords("create character location entity"), Command: ":new-note",
+			ModalDefault: []string{"<leader> n n"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionReload, Category: catBuffer, Title: "Reload Project from Disk",
+			Keywords: actionKeywords("refresh sync disk"), Command: ":reload",
+			ModalDefault: []string{"<leader> b r"}, ClassicDef: []string{"r"},
+		},
+	}
+}
+
+func reviewAndViewLocalActions() []ActionSpec {
+	return []ActionSpec{
+		{
+			ID: "tag_slow", Category: catReview, Title: "Tag Paragraph SLOW",
+			Keywords:     actionKeywords("pacing skim"),
+			ModalDefault: []string{"s"}, ClassicDef: []string{"s"},
+		},
+		{
+			ID: "tag_confusing", Category: catReview, Title: "Tag Paragraph CONFUSING",
+			Keywords:     actionKeywords("clarity action"),
+			ModalDefault: []string{"u"}, ClassicDef: []string{"u"},
+		},
+		{
+			ID: "tag_clunky", Category: catReview, Title: "Tag Paragraph CLUNKY",
+			Keywords:     actionKeywords("prose voice"),
+			ModalDefault: []string{"y"}, ClassicDef: []string{"y"},
+		},
+		{
+			ID: "clear_tag", Category: catReview, Title: "Clear Paragraph Review Tag",
+			Keywords:     actionKeywords("remove untag"),
+			ModalDefault: []string{"x", "X"}, ClassicDef: []string{"X"},
+		},
+		{
+			ID: "next_link", Category: catBible, Title: "Next Linked Entity",
+			Keywords:     actionKeywords("relation graph"),
+			ModalDefault: []string{"]"}, ClassicDef: []string{"]", "n", keyNameRight},
+		},
+		{
+			ID: "prev_link", Category: catBible, Title: "Previous Linked Entity",
+			Keywords:     actionKeywords("relation graph"),
+			ModalDefault: []string{"["}, ClassicDef: []string{"[", "p", keyNameLeft},
+		},
+		{
+			ID: "toggle_links", Category: catBible, Title: "Expand / Collapse Links",
+			Keywords:     actionKeywords("relations chapters tree"),
+			ModalDefault: []string{"x"}, ClassicDef: []string{"x"},
+		},
+		{
+			ID: "toggle_corkboard", Category: catOutline, Title: "Toggle Corkboard / Stats Tab",
+			Keywords:     actionKeywords("cards grid trends"),
+			ModalDefault: []string{"m"}, ClassicDef: []string{"m"},
+		},
+		{
+			ID: "filter_bible", Category: catBible, Title: "Filter Story Bible",
+			Keywords:     actionKeywords("search notes"),
+			ModalDefault: []string{"/"}, ClassicDef: []string{"F"},
+		},
+		{
+			ID: "back_note", Category: catBible, Title: "Previous Story Bible Note",
+			Keywords:     actionKeywords("history back"),
+			ModalDefault: []string{keyNameBackspace}, ClassicDef: []string{keyNameBackspace, "B"},
+		},
+		{
+			ID: "editor_save", Category: catEditor, Title: "Save Editor Buffer",
+			Keywords:     actionKeywords("write commit"),
+			ModalDefault: []string{"ctrl+s", "alt+enter"}, ClassicDef: []string{"ctrl+s", "alt+enter"},
+		},
+		{
+			ID: "editor_cancel", Category: catEditor, Title: "Cancel / Pause Editor",
+			Keywords:     actionKeywords("escape close"),
+			ModalDefault: []string{keyNameEsc}, ClassicDef: []string{keyNameEsc},
+		},
+		{
+			ID: "editor_bold", Category: catEditor, Title: "Format Bold",
+			Keywords:     actionKeywords("markdown strong"),
+			ModalDefault: []string{"ctrl+b", "alt+b"}, ClassicDef: []string{"ctrl+b", "alt+b"},
+		},
+		{
+			ID: "editor_italic", Category: catEditor, Title: "Format Italic",
+			Keywords:     actionKeywords("markdown emphasis"),
+			ModalDefault: []string{"alt+i", "ctrl+t"}, ClassicDef: []string{"alt+i", "ctrl+t"},
+		},
+	}
+}
+
+// DefaultKeybindings returns a copy of all canonical modal action IDs mapped to default keys.
 func DefaultKeybindings() map[string][]string {
-	var km studioKeyMap
-	specs := keyMapSpecs(&km)
-	out := make(map[string][]string, len(specs))
-	for _, sp := range specs {
-		out[sp.action] = slices.Clone(sp.defaults)
+	return DefaultKeybindingsForPreset(KeymapPresetModal)
+}
+
+// DefaultKeybindingsForPreset returns a copy of all canonical action IDs mapped to defaults
+// for the requested preset ("modal" or "classic").
+func DefaultKeybindingsForPreset(preset string) map[string][]string {
+	norm, err := ParseKeymapPreset(preset)
+	if err != nil {
+		norm = KeymapPresetModal
+	}
+	actions := CanonicalActions()
+	out := make(map[string][]string, len(actions))
+	for _, sp := range actions {
+		if norm == KeymapPresetClassic {
+			out[sp.ID] = nonNilSliceClone(sp.ClassicDef)
+		} else {
+			out[sp.ID] = nonNilSliceClone(sp.ModalDefault)
+		}
 	}
 	return out
 }
 
-// NewKeyMap builds a studioKeyMap applying any non-empty key overrides from config.
+// NewKeyMap builds a studioKeyMap applying overrides onto the classic preset for Task 2 compatibility.
 func NewKeyMap(overrides map[string][]string) studioKeyMap {
-	var km studioKeyMap
-	for _, sp := range keyMapSpecs(&km) {
-		keys := sp.defaults
-		helpKey := sp.helpKey
-		if custom := cleanKeys(overrides[sp.action]); len(custom) > 0 {
-			keys = custom
-			if sp.helpDesc != "" {
-				helpKey = strings.Join(custom, "/")
+	return NewKeyMapWithPreset(KeymapPresetClassic, overrides)
+}
+
+// NewKeyMapWithPreset resolves all canonical actions for the selected preset, expands <leader>,
+// applies legacy action aliases, honors explicit empty-slice unbinds, and builds lookup tables.
+func NewKeyMapWithPreset(preset string, overrides map[string][]string) studioKeyMap {
+	normPreset, err := ParseKeymapPreset(preset)
+	if err != nil {
+		normPreset = KeymapPresetModal
+	}
+	resolvedOverrides, warnings := normalizeKeyOverrides(overrides)
+	leaderKey := resolveLeaderKey(resolvedOverrides)
+
+	km := studioKeyMap{
+		LeaderKey:        leaderKey,
+		Preset:           normPreset,
+		HasLegacyAliases: len(warnings) > 0,
+		LegacyWarnings:   warnings,
+		rawByAction:      make(map[string][]string),
+		directByAction:   make(map[string][]string),
+		directKeyActions: make(map[string][]string),
+		leaderSeqs:       make(map[string]string),
+	}
+
+	actions := CanonicalActions()
+	registerGroup := func(onlyOverridden bool) {
+		for _, sp := range actions {
+			_, isOverridden := resolvedOverrides[sp.ID]
+			if isOverridden != onlyOverridden {
+				continue
 			}
-		}
-		if helpKey != "" || sp.helpDesc != "" {
-			*sp.target = key.NewBinding(key.WithKeys(keys...), key.WithHelp(helpKey, sp.helpDesc))
-		} else {
-			*sp.target = key.NewBinding(key.WithKeys(keys...))
+			rawList := presetBindingsForSpec(sp, normPreset)
+			if isOverridden {
+				rawList = resolvedOverrides[sp.ID]
+			}
+			registerActionBindings(&km, sp.ID, rawList)
 		}
 	}
+	registerGroup(false)
+	registerGroup(true)
+	bindKeyFields(&km)
 	return km
 }
 
-func keyMapSpecs(k *studioKeyMap) []keyBindingSpec {
-	return []keyBindingSpec{
-		{"line_down", &k.LineDown, []string{"ctrl+j", "alt+down"}, "C-j/C-k", "line"},
-		{"line_up", &k.LineUp, []string{"ctrl+k", "alt+up"}, "C-k", "line up"},
-		{"down", &k.Down, []string{"j", "down"}, "j/k", "para"},
-		{"up", &k.Up, []string{"k", "up"}, "k/↑", "para up"},
-		{"page_down", &k.PageDown, []string{"pgdown", "ctrl+d", "space"}, "PgDn/Spc", "page"},
-		{"page_up", &k.PageUp, []string{"pgup", "ctrl+u", "b"}, "PgUp/b", "page up"},
-		{"scene_start", &k.SceneStart, []string{"home", "0"}, "Home/End", "scene edge"},
-		{"scene_end", &k.SceneEnd, []string{"end", "$"}, "End/$", "scene end"},
-		{"novel_start", &k.NovelStart, []string{"g"}, "g/G", "novel start/end"},
-		{"novel_end", &k.NovelEnd, []string{"G"}, "G", "novel end"},
-		{"next_scene", &k.NextScene, []string{"n", "right", "]"}, "n/p", "scene"},
-		{"prev_scene", &k.PrevScene, []string{"p", "left", "["}, "p", "prev scene"},
-		{"next_chapter", &k.NextChapter, []string{"N", "}"}, "N/P", "chapter"},
-		{"prev_chapter", &k.PrevChapter, []string{"P", "{"}, "P/{", "prev chap"},
-		{"next_act", &k.NextAct, []string{")", ">"}, "(/):", "act"},
-		{"prev_act", &k.PrevAct, []string{"(", "<"}, "(/<", "prev act"},
-		{"jump", &k.Jump, []string{"J", ":"}, "J", "jump"},
-		{"cycle_width", &k.CycleWidth, []string{"w"}, "w/+/-", "width"},
-		{"widen_col", &k.WidenCol, []string{"+", "="}, "+", "widen"},
-		{"narrow_col", &k.NarrowCol, []string{"-"}, "-", "narrow"},
-		{"next_view", &k.NextView, []string{"tab"}, "Tab", "view"},
-		{"prev_view", &k.PrevView, []string{"shift+tab"}, "S-Tab", "prev view"},
-		{"view_manuscript", &k.View1, []string{"1", "f1"}, "1-5", "views"},
-		{"view_bible", &k.View2, []string{"2", "f2"}, "", ""},
-		{"view_outline", &k.View3, []string{"3", "f3"}, "", ""},
-		{"view_stats", &k.View4, []string{"4", "f4"}, "", ""},
-		{"view_search", &k.View5, []string{"5", "f5"}, "", ""},
-		{"toggle_entities", &k.ToggleEntity, []string{"e"}, "e/a/c/t/l", "layers"},
-		{"toggle_attribution", &k.ToggleAttr, []string{"a"}, "", ""},
-		{"toggle_comments", &k.ToggleComment, []string{"c"}, "", ""},
-		{"toggle_tags", &k.ToggleTags, []string{"t"}, "", ""},
-		{"toggle_lint", &k.ToggleLint, []string{"l"}, "", ""},
-		{"toggle_follow", &k.ToggleFollow, []string{"f"}, "f", "follow"},
-		{"toggle_review", &k.ToggleReview, []string{"v"}, "v", "review"},
-		{"toggle_zen", &k.ToggleZen, []string{"z"}, "z", "zen"},
-		{"toggle_spine", &k.ToggleSpine, []string{"T", "\\"}, "T", "spine"},
-		{"toggle_corkboard", &k.ToggleCorkboard, []string{"m"}, "m", "corkboard"},
-		{"tag_slow", &k.TagSlow, []string{"s"}, "s", "SLOW"},
-		{"tag_confusing", &k.TagConfusing, []string{"u"}, "u", "CONFUSING"},
-		{"tag_clunky", &k.TagClunky, []string{"y"}, "y", "CLUNKY"},
-		{"clear_tag", &k.ClearTag, []string{"X"}, "X", "clear tag"},
-		{"next_tag", &k.NextTag, []string{".", "'"}, ",/.", "tag nav"},
-		{"prev_tag", &k.PrevTag, []string{",", ";"}, ",", "prev tag"},
-		{"inspect", &k.Inspect, []string{keyNameEnter, "i"}, "↵/i", "inspect"},
-		{"next_link", &k.NextLink, []string{"]", "n", "right"}, "]/n", "next link"},
-		{"prev_link", &k.PrevLink, []string{"[", "p", "left"}, "[/p", "prev link"},
-		{"toggle_links", &k.ToggleLinks, []string{"x"}, "x", "expand links"},
-		{"filter_bible", &k.FilterBible, []string{"F"}, "F", "filter bible"},
-		{"back_note", &k.BackNote, []string{"backspace", "B"}, "Bksp/B", "back note"},
-		{"edit", &k.Edit, []string{"E", "ctrl+e"}, "E/C-e", "edit"},
-		{"insert_below", &k.InsertBelow, []string{"o"}, "o/O", "insert ¶"},
-		{"insert_above", &k.InsertAbove, []string{"O"}, "O", "insert above"},
-		{"new_item", &k.NewItem, []string{"S"}, "S", "new scene/note"},
-		{"add_comment", &k.AddComment, []string{"C"}, "C", "comment"},
-		{"resolve_comment", &k.ResolveComment, []string{"R"}, "R", "resolve"},
-		{"editor_save", &k.EditorSave, []string{"ctrl+s", "alt+enter"}, "C-s", "save"},
-		{"editor_cancel", &k.EditorCancel, []string{keyNameEsc}, "Esc", "cancel"},
-		{"editor_bold", &k.EditorBold, []string{"ctrl+b", "alt+b"}, "C-b", "bold"},
-		{"editor_italic", &k.EditorItalic, []string{"alt+i", "ctrl+t"}, "M-i/C-t", "italic"},
-		{"search", &k.Search, []string{"/"}, "/", "search"},
-		{"reload", &k.Reload, []string{"r"}, "r", "reload"},
-		{"help", &k.Help, []string{"?"}, "?", "help"},
-		{"quit", &k.Quit, []string{"q", "ctrl+c"}, "q", "quit"},
+func normalizeKeyOverrides(overrides map[string][]string) (map[string][]string, []string) {
+	if len(overrides) == 0 {
+		return nil, nil
+	}
+	aliases := LegacyActionAliases()
+	canonicalSet := make(map[string]bool, len(overrides))
+	keys := make([]string, 0, len(overrides))
+	for k := range overrides {
+		trimmed := strings.TrimSpace(k)
+		if trimmed == "" {
+			continue
+		}
+		keys = append(keys, k)
+		if _, isLegacy := aliases[trimmed]; !isLegacy {
+			canonicalSet[trimmed] = true
+		}
+	}
+	slices.Sort(keys)
+
+	resolved := make(map[string][]string, len(keys))
+	var warnings []string
+	for _, rawKey := range keys {
+		trimmed := strings.TrimSpace(rawKey)
+		cleaned := cleanKeyBindings(overrides[rawKey])
+		if target, isLegacy := aliases[trimmed]; isLegacy {
+			warnings = append(
+				warnings,
+				fmt.Sprintf("legacy keybinding %q maps to %q (run 'novel studio keys migrate')", trimmed, target),
+			)
+			if !canonicalSet[target] {
+				resolved[target] = cleaned
+			}
+			continue
+		}
+		resolved[trimmed] = cleaned
+	}
+	return resolved, warnings
+}
+
+func resolveLeaderKey(overrides map[string][]string) string {
+	if rawList, exists := overrides[actionLeader]; exists {
+		for _, item := range rawList {
+			toks := tokenizeBinding(item, "")
+			if len(toks) > 0 && toks[0] != "" {
+				return toks[0]
+			}
+		}
+		return ""
+	}
+	return defaultLeaderKey
+}
+
+func presetBindingsForSpec(sp ActionSpec, preset string) []string {
+	if preset == KeymapPresetClassic {
+		return sp.ClassicDef
+	}
+	return sp.ModalDefault
+}
+
+func registerActionBindings(k *studioKeyMap, actionID string, rawList []string) {
+	if len(rawList) == 0 {
+		k.rawByAction[actionID] = []string{}
+		k.directByAction[actionID] = []string{}
+		return
+	}
+	var resolvedRaw []string
+	var direct []string
+	for _, entry := range rawList {
+		tokens := tokenizeBinding(entry, k.LeaderKey)
+		if len(tokens) == 0 {
+			continue
+		}
+		joined := strings.Join(tokens, " ")
+		if !slices.Contains(resolvedRaw, joined) {
+			resolvedRaw = append(resolvedRaw, joined)
+		}
+		if len(tokens) == 1 {
+			tok := tokens[0]
+			if !slices.Contains(direct, tok) {
+				direct = append(direct, tok)
+			}
+			if !slices.Contains(k.directKeyActions[tok], actionID) {
+				k.directKeyActions[tok] = append(k.directKeyActions[tok], actionID)
+			}
+			continue
+		}
+		k.leaderSeqs[joined] = actionID
+		k.sequences = append(k.sequences, resolvedSequence{tokens: tokens, actionID: actionID})
+	}
+	k.rawByAction[actionID] = nonNilSliceClone(resolvedRaw)
+	k.directByAction[actionID] = nonNilSliceClone(direct)
+}
+
+func bindKeyFields(k *studioKeyMap) {
+	for _, spec := range keyFieldTargets(k) {
+		direct := k.directByAction[spec.action]
+		helpKey := spec.helpKey
+		if len(direct) == 0 {
+			*spec.target = key.NewBinding(key.WithDisabled())
+			continue
+		}
+		if k.Preset == KeymapPresetModal || helpKey == "" {
+			if spec.helpDesc != "" && helpKey == "" {
+				helpKey = strings.Join(direct, "/")
+			}
+		} else if spec.helpDesc != "" && !matchesDefaultHelpKeys(spec.action, direct, k.Preset) {
+			helpKey = strings.Join(direct, "/")
+		}
+		if helpKey != "" || spec.helpDesc != "" {
+			*spec.target = key.NewBinding(key.WithKeys(direct...), key.WithHelp(helpKey, spec.helpDesc))
+		} else {
+			*spec.target = key.NewBinding(key.WithKeys(direct...))
+		}
 	}
 }
 
-func cleanKeys(in []string) []string {
-	var out []string
-	for _, k := range in {
-		if t := strings.TrimSpace(k); t != "" {
+func matchesDefaultHelpKeys(actionID string, direct []string, preset string) bool {
+	defs := DefaultKeybindingsForPreset(preset)[actionID]
+	return slices.Equal(defs, direct)
+}
+
+func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
+	return []keyFieldTarget{
+		{actionLeader, &k.Leader, "Space", "menus"},
+		{actionCommandPalette, &k.CommandPalette, "C-p", "palette"},
+		{"line_down", &k.LineDown, "C-j/C-k", "line"},
+		{"line_up", &k.LineUp, "C-k", "line up"},
+		{keyNameDown, &k.Down, "j/k", "para"},
+		{keyNameUp, &k.Up, "k/↑", "para up"},
+		{"page_down", &k.PageDown, "PgDn/C-d", "page"},
+		{"page_up", &k.PageUp, "PgUp/C-u", "page up"},
+		{"scene_start", &k.SceneStart, "Home/End", "scene edge"},
+		{"scene_end", &k.SceneEnd, "End/$", "scene end"},
+		{"novel_start", &k.NovelStart, "g/G", "novel start/end"},
+		{"novel_end", &k.NovelEnd, "G", "novel end"},
+		{"next_scene", &k.NextScene, "]/←", "scene"},
+		{"prev_scene", &k.PrevScene, "[", "prev scene"},
+		{"next_chapter", &k.NextChapter, "}/{", "chapter"},
+		{"prev_chapter", &k.PrevChapter, "{", "prev chap"},
+		{"next_act", &k.NextAct, "(/):", "act"},
+		{"prev_act", &k.PrevAct, "(/<", "prev act"},
+		{actionCommand, &k.Jump, ":", "command"},
+		{"cycle_width", &k.CycleWidth, "w/+/-", "width"},
+		{"widen_col", &k.WidenCol, "+", "widen"},
+		{"narrow_col", &k.NarrowCol, "-", "narrow"},
+		{"next_view", &k.NextView, "Tab", "view"},
+		{"prev_view", &k.PrevView, "S-Tab", "prev view"},
+		{"view_manuscript", &k.View1, "1-5", "views"},
+		{"view_bible", &k.View2, "", ""},
+		{"view_outline", &k.View3, "", ""},
+		{"view_stats", &k.View4, "", ""},
+		{"view_search", &k.View5, "", ""},
+		{"toggle_entities", &k.ToggleEntity, "e/a/c/t/l", "layers"},
+		{"toggle_attribution", &k.ToggleAttr, "", ""},
+		{"toggle_comments", &k.ToggleComment, "", ""},
+		{"toggle_tags", &k.ToggleTags, "", ""},
+		{"toggle_lint", &k.ToggleLint, "", ""},
+		{"toggle_follow", &k.ToggleFollow, "f", "follow"},
+		{actionEnterReview, &k.ToggleReview, "v", "review"},
+		{"toggle_zen", &k.ToggleZen, "z", "zen"},
+		{"toggle_spine", &k.ToggleSpine, "T", "spine"},
+		{"toggle_corkboard", &k.ToggleCorkboard, "m", "corkboard"},
+		{"tag_slow", &k.TagSlow, "s", "SLOW"},
+		{"tag_confusing", &k.TagConfusing, "u", "CONFUSING"},
+		{"tag_clunky", &k.TagClunky, "y", "CLUNKY"},
+		{"clear_tag", &k.ClearTag, "X", "clear tag"},
+		{"next_tag", &k.NextTag, ",/.", "tag nav"},
+		{"prev_tag", &k.PrevTag, ",", "prev tag"},
+		{"inspect", &k.Inspect, "↵", "inspect"},
+		{"next_link", &k.NextLink, "]", "next link"},
+		{"prev_link", &k.PrevLink, "[", "prev link"},
+		{"toggle_links", &k.ToggleLinks, "x", "expand links"},
+		{"filter_bible", &k.FilterBible, "/", "filter bible"},
+		{"back_note", &k.BackNote, "Bksp", "back note"},
+		{actionInsert, &k.Edit, "i", "edit"},
+		{"insert_below", &k.InsertBelow, "o/O", "insert ¶"},
+		{"insert_above", &k.InsertAbove, "O", "insert above"},
+		{actionNewScene, &k.NewItem, "S", "new scene"},
+		{actionNewNote, &k.NewNote, "", "new note"},
+		{"add_comment", &k.AddComment, "C", "comment"},
+		{"resolve_comment", &k.ResolveComment, "R", "resolve"},
+		{"editor_save", &k.EditorSave, "C-s", "save"},
+		{"editor_cancel", &k.EditorCancel, "Esc", "cancel"},
+		{"editor_bold", &k.EditorBold, "C-b", "bold"},
+		{"editor_italic", &k.EditorItalic, "M-i/C-t", "italic"},
+		{actionSearch, &k.Search, "/", "search"},
+		{actionReload, &k.Reload, "r", "reload"},
+		{actionHelp, &k.Help, "?", "help"},
+		{actionQuit, &k.Quit, "q", "quit"},
+	}
+}
+
+// BindingsFor returns the resolved key or sequence bindings for an action ID (supporting legacy aliases).
+func (k studioKeyMap) BindingsFor(actionID string) []string {
+	id := resolveCanonicalActionID(actionID)
+	return nonNilSliceClone(k.rawByAction[id])
+}
+
+// DisplayShortcut formats the primary resolved binding for an action ID for on-screen UI hints.
+func (k studioKeyMap) DisplayShortcut(actionID string) string {
+	bindings := k.BindingsFor(actionID)
+	if len(bindings) == 0 {
+		return ""
+	}
+	return formatSequenceDisplay(strings.Fields(bindings[0]))
+}
+
+// MatchesDirect reports whether a single key press matches a direct binding of actionID.
+func (k studioKeyMap) MatchesDirect(actionID, keyStr string) bool {
+	id := resolveCanonicalActionID(actionID)
+	norm := normalizeKeyToken(keyStr)
+	if norm == "" {
+		return false
+	}
+	return slices.Contains(k.directByAction[id], norm)
+}
+
+// MatchLeaderSequence resolves an accumulated key sequence to a canonical action ID.
+func (k studioKeyMap) MatchLeaderSequence(seq []string) (string, bool) {
+	norm := normalizeKeySequence(seq)
+	if len(norm) < minSequenceTokens {
+		return "", false
+	}
+	actionID, ok := k.leaderSeqs[strings.Join(norm, " ")]
+	return actionID, ok
+}
+
+// HasLeaderPrefix reports whether at least one multi-key sequence extends prefix.
+func (k studioKeyMap) HasLeaderPrefix(seq []string) bool {
+	norm := normalizeKeySequence(seq)
+	if len(norm) == 0 {
+		return false
+	}
+	for _, rs := range k.sequences {
+		if len(rs.tokens) > len(norm) && slices.Equal(rs.tokens[:len(norm)], norm) {
+			return true
+		}
+	}
+	return false
+}
+
+// LeaderHintsForPrefix builds sorted Which-Key next-key hints dynamically from the resolved keymap.
+func (k studioKeyMap) LeaderHintsForPrefix(prefix []string) []LeaderHint {
+	norm := normalizeKeySequence(prefix)
+	if len(norm) == 0 {
+		return nil
+	}
+	specByID := actionSpecMap()
+	groupChildren := make(map[string][]ActionSpec)
+	leafAction := make(map[string]ActionSpec)
+	seenFull := make(map[string]bool)
+
+	for _, rs := range k.sequences {
+		if len(rs.tokens) <= len(norm) || !slices.Equal(rs.tokens[:len(norm)], norm) {
+			continue
+		}
+		fullKey := strings.Join(rs.tokens, " ")
+		if seenFull[fullKey] {
+			continue
+		}
+		seenFull[fullKey] = true
+
+		winnerID := k.leaderSeqs[fullKey]
+		spec := specByID[winnerID]
+		nextKey := rs.tokens[len(norm)]
+		if len(rs.tokens) == len(norm)+1 {
+			leafAction[nextKey] = spec
+		} else {
+			groupChildren[nextKey] = append(groupChildren[nextKey], spec)
+		}
+	}
+
+	hints := make([]LeaderHint, 0, len(groupChildren)+len(leafAction))
+	for nextKey, children := range groupChildren {
+		hints = append(hints, LeaderHint{
+			Key:     nextKey,
+			Label:   inferLeaderGroupLabel(nextKey, children),
+			IsGroup: true,
+		})
+	}
+	for nextKey, spec := range leafAction {
+		if _, isGroup := groupChildren[nextKey]; isGroup {
+			continue
+		}
+		hints = append(hints, LeaderHint{
+			Key:     nextKey,
+			Label:   shortWhichKeyLabel(spec),
+			IsGroup: false,
+		})
+	}
+
+	slices.SortFunc(hints, func(a, b LeaderHint) int {
+		aLeader := a.Key == k.LeaderKey
+		bLeader := b.Key == k.LeaderKey
+		if aLeader != bLeader {
+			if aLeader {
+				return -1
+			}
+			return 1
+		}
+		if c := cmp.Compare(strings.ToLower(a.Key), strings.ToLower(b.Key)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Key, b.Key)
+	})
+	return hints
+}
+
+// RetiredClassicHint returns an onboarding status hint when a user presses an unbound classic
+// single-key shortcut in modal NORMAL mode. Returns ("", false) in classic mode or when bound.
+func (k studioKeyMap) RetiredClassicHint(keyStr string) (string, bool) {
+	if k.Preset == KeymapPresetClassic {
+		return "", false
+	}
+	norm := normalizeKeyToken(keyStr)
+	if norm == "" || len(k.directKeyActions[norm]) > 0 {
+		return "", false
+	}
+	retired, ok := retiredClassicTable()[norm]
+	if !ok {
+		return "", false
+	}
+	spec := actionSpecMap()[retired.actionID]
+	shortcut := k.DisplayShortcut(retired.actionID)
+	paletteKey := k.DisplayShortcut(actionCommandPalette)
+	if paletteKey == "" {
+		paletteKey = "Ctrl+P"
+	}
+
+	alt := paletteKey
+	if spec.Command != "" {
+		alt = paletteKey + " · " + spec.Command
+	}
+	if shortcut == "" {
+		return fmt.Sprintf("%s is unbound (use %s)", retired.label, alt), true
+	}
+	return fmt.Sprintf("%s moved to %s (or %s)", retired.label, shortcut, alt), true
+}
+
+func retiredClassicTable() map[string]retiredClassicSpec {
+	return map[string]retiredClassicSpec{
+		"e": {actionID: "toggle_entities", label: "Entities"},
+		"a": {actionID: "toggle_attribution", label: "Attribution"},
+		"c": {actionID: "toggle_comments", label: "Comments"},
+		"t": {actionID: "toggle_tags", label: "Review tags"},
+		"l": {actionID: "toggle_lint", label: "Craft lint"},
+		"w": {actionID: "cycle_width", label: "Column width"},
+		"f": {actionID: "toggle_follow", label: "Follow mode"},
+		"T": {actionID: "toggle_spine", label: "Spine rail"},
+		"E": {actionID: actionInsert, label: "Edit"},
+		"J": {actionID: actionCommand, label: "Command / Jump"},
+		"1": {actionID: "view_manuscript", label: "Manuscript view"},
+		"2": {actionID: "view_bible", label: "Story Bible view"},
+		"3": {actionID: "view_outline", label: "Outline view"},
+		"4": {actionID: "view_stats", label: "Stats view"},
+		"5": {actionID: "view_search", label: "Search view"},
+		"z": {actionID: "toggle_zen", label: "Zen mode"},
+		"r": {actionID: actionReload, label: "Reload"},
+		"C": {actionID: "add_comment", label: "Add comment"},
+		"R": {actionID: "resolve_comment", label: "Resolve comment"},
+		"S": {actionID: actionNewScene, label: "New scene"},
+		"n": {actionID: "next_scene", label: "Next scene"},
+		"p": {actionID: "prev_scene", label: "Previous scene"},
+		"N": {actionID: "next_chapter", label: "Next chapter"},
+		"P": {actionID: "prev_chapter", label: "Previous chapter"},
+	}
+}
+
+func inferLeaderGroupLabel(groupKey string, children []ActionSpec) string {
+	counts := make(map[string]int, len(children))
+	bestCat := ""
+	bestCount := 0
+	for _, ch := range children {
+		if ch.Category == "" {
+			continue
+		}
+		counts[ch.Category]++
+		if counts[ch.Category] > bestCount || (counts[ch.Category] == bestCount && ch.Category < bestCat) {
+			bestCat = ch.Category
+			bestCount = counts[ch.Category]
+		}
+	}
+	if bestCat != "" {
+		return bestCat
+	}
+	switch groupKey {
+	case "v":
+		return catViews
+	case "l":
+		return catLayers
+	case "c":
+		return catComments
+	case "n":
+		return catNew
+	case "b":
+		return catBuffer
+	case "r":
+		return "Rewrite"
+	default:
+		return strings.ToUpper(groupKey)
+	}
+}
+
+func shortWhichKeyLabel(sp ActionSpec) string {
+	if sp.ID == actionCommandPalette {
+		return catPalette
+	}
+	if sp.Title != "" {
+		return sp.Title
+	}
+	return sp.ID
+}
+
+func actionSpecMap() map[string]ActionSpec {
+	actions := CanonicalActions()
+	m := make(map[string]ActionSpec, len(actions))
+	for _, sp := range actions {
+		m[sp.ID] = sp
+	}
+	return m
+}
+
+func resolveCanonicalActionID(id string) string {
+	trimmed := strings.TrimSpace(id)
+	if canonical, ok := LegacyActionAliases()[trimmed]; ok {
+		return canonical
+	}
+	return trimmed
+}
+
+func cleanKeyBindings(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		if raw == " " {
+			out = append(out, defaultLeaderKey)
+			continue
+		}
+		if t := strings.TrimSpace(raw); t != "" {
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+func tokenizeBinding(raw, leaderKey string) []string {
+	if raw == " " {
+		return []string{defaultLeaderKey}
+	}
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return nil
+	}
+	tokens := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if strings.EqualFold(f, leaderPlaceholder) {
+			if leaderKey == "" {
+				return nil
+			}
+			tokens = append(tokens, leaderKey)
+			continue
+		}
+		norm := normalizeKeyToken(f)
+		if norm == "" {
+			return nil
+		}
+		tokens = append(tokens, norm)
+	}
+	return tokens
+}
+
+func normalizeKeySequence(seq []string) []string {
+	out := make([]string, 0, len(seq))
+	for _, s := range seq {
+		tok := normalizeKeyToken(s)
+		if tok != "" {
+			out = append(out, tok)
+		}
+	}
+	return out
+}
+
+func normalizeKeyToken(tok string) string {
+	if tok == " " {
+		return defaultLeaderKey
+	}
+	trimmed := strings.TrimSpace(tok)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	switch lower {
+	case defaultLeaderKey, "spc":
+		return defaultLeaderKey
+	case keyNameEnter, keyNameEsc, keyNameTab, "shift+tab", keyNameBackspace,
+		keyNamePgUp, keyNamePgDown, keyNameHome, keyNameEnd,
+		keyNameUp, keyNameDown, keyNameLeft, keyNameRight:
+		return lower
+	default:
+		if strings.HasPrefix(lower, "ctrl+") || strings.HasPrefix(lower, "alt+") ||
+			strings.HasPrefix(lower, "shift+") || isFunctionKeyToken(lower) {
+			return lower
+		}
+		return trimmed
+	}
+}
+
+func isFunctionKeyToken(lower string) bool {
+	if len(lower) < minFKeyDigits || len(lower) > maxFKeyLen || lower[0] != 'f' {
+		return false
+	}
+	for _, r := range lower[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func formatSequenceDisplay(tokens []string) string {
+	if len(tokens) == 0 {
+		return ""
+	}
+	formatted := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		formatted = append(formatted, formatKeyToken(tok))
+	}
+	return strings.Join(formatted, " ")
+}
+
+func formatKeyToken(tok string) string {
+	norm := normalizeKeyToken(tok)
+	switch norm {
+	case defaultLeaderKey:
+		return "Space"
+	case keyNameEnter:
+		return "Enter"
+	case keyNameEsc:
+		return "Esc"
+	case keyNameTab:
+		return "Tab"
+	case "shift+tab":
+		return "Shift+Tab"
+	case keyNameBackspace:
+		return "Bksp"
+	case keyNamePgUp:
+		return "PgUp"
+	case keyNamePgDown:
+		return "PgDn"
+	case keyNameHome:
+		return "Home"
+	case keyNameEnd:
+		return "End"
+	case keyNameUp:
+		return "↑"
+	case keyNameDown:
+		return "↓"
+	case keyNameLeft:
+		return "←"
+	case keyNameRight:
+		return "→"
+	default:
+		return formatModifierOrFKey(norm)
+	}
+}
+
+func formatModifierOrFKey(norm string) string {
+	for _, prefix := range []struct {
+		raw   string
+		label string
+	}{
+		{"ctrl+", "Ctrl+"},
+		{"alt+", "Alt+"},
+		{"shift+", "Shift+"},
+	} {
+		if rest, ok := strings.CutPrefix(norm, prefix.raw); ok && rest != "" {
+			if len(rest) == 1 {
+				return prefix.label + strings.ToUpper(rest)
+			}
+			return prefix.label + formatKeyToken(rest)
+		}
+	}
+	if isFunctionKeyToken(norm) {
+		return strings.ToUpper(norm)
+	}
+	return norm
+}
+
+func nonNilSliceClone(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	return slices.Clone(in)
 }
 
 // ShortHelp returns keybindings shown in the compact bottom help bar.
