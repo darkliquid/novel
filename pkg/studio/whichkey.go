@@ -373,7 +373,18 @@ func packWhichKeyRows(crumb, cancel string, items []string, width int) []string 
 	return rows
 }
 
-func paletteLayoutBounds(entries []PaletteEntry, selectedIdx, width, height int) (int, int, int, int, int, int) {
+type paletteBounds struct {
+	leftPad      int
+	cardW        int
+	topPad       int
+	cardH        int
+	padY         int
+	firstRowY    int
+	visibleStart int
+	visibleEnd   int
+}
+
+func computePaletteBounds(entries []PaletteEntry, selectedIdx, width, height int) paletteBounds {
 	if width <= 0 {
 		width = defaultWidth
 	}
@@ -404,7 +415,21 @@ func paletteLayoutBounds(entries []PaletteEntry, selectedIdx, width, height int)
 	cardH := bodyRows + chrome
 	topPad := max(0, (height-cardH)/bibleColSplitDivisor)
 	firstRowY := topPad + padY + paletteHeaderRows
-	return leftPad, cardW, topPad, firstRowY, visibleStart, visibleEnd
+	return paletteBounds{
+		leftPad:      leftPad,
+		cardW:        cardW,
+		topPad:       topPad,
+		cardH:        cardH,
+		padY:         padY,
+		firstRowY:    firstRowY,
+		visibleStart: visibleStart,
+		visibleEnd:   visibleEnd,
+	}
+}
+
+func paletteLayoutBounds(entries []PaletteEntry, selectedIdx, width, height int) (int, int, int, int, int, int) {
+	b := computePaletteBounds(entries, selectedIdx, width, height)
+	return b.leftPad, b.cardW, b.topPad, b.firstRowY, b.visibleStart, b.visibleEnd
 }
 
 func renderCommandPalette(
@@ -420,12 +445,8 @@ func renderCommandPalette(
 	if height <= 0 {
 		height = defaultHeight
 	}
-	leftPad, cardW, topPad, _, visibleStart, visibleEnd := paletteLayoutBounds(entries, selectedIdx, width, height)
-	innerW := max(1, cardW-proseGutterWidth*bibleColSplitDivisor)
-	padY := 1
-	if height < paletteChromeRows+1 {
-		padY = 0
-	}
+	b := computePaletteBounds(entries, selectedIdx, width, height)
+	innerW := max(1, b.cardW-proseGutterWidth*bibleColSplitDivisor)
 
 	header := fullWidthRow(
 		pal.sectionHdr.Render("Command Palette"),
@@ -434,7 +455,7 @@ func renderCommandPalette(
 	)
 	inputLine := nonEmpty(inputView, pal.sectionHdr.Render("Palette: █"))
 	divider := pal.muted.Render(strings.Repeat("─", innerW))
-	bodyLines := buildPaletteListLines(pal, entries, selectedIdx, innerW, visibleStart, visibleEnd)
+	bodyLines := buildPaletteListLines(pal, entries, selectedIdx, innerW, b.visibleStart, b.visibleEnd)
 	footer := pal.muted.Render("↑/↓ move  •  Enter run  •  Esc close")
 
 	lines := make([]string, 0, len(bodyLines)+paletteInteriorChrome)
@@ -442,9 +463,8 @@ func renderCommandPalette(
 	lines = append(lines, bodyLines...)
 	lines = append(lines, divider, footer)
 
-	cardH := len(lines) + padY*bibleColSplitDivisor
-	card := paintSurfaceBox(strings.Join(lines, "\n"), pal.colors.BgCard, cardW, cardH, padY, proseGutterWidth)
-	return centerPaletteCard(pal, card, width, height, leftPad, topPad)
+	card := paintSurfaceBox(strings.Join(lines, "\n"), pal.colors.BgCard, b.cardW, b.cardH, b.padY, proseGutterWidth)
+	return centerPaletteCard(pal, card, width, height, b.leftPad, b.topPad)
 }
 
 func buildPaletteListLines(

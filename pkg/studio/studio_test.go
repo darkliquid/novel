@@ -15,6 +15,7 @@ import (
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/lock"
 	"github.com/darkliquid/novel/pkg/outline"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
@@ -2383,5 +2384,129 @@ func TestCommandPaletteMouseClickAndWheel(t *testing.T) {
 	if m.State().PaletteOpen || m.State().Mode != studio.ModeReview {
 		t.Fatalf("expected clicking outside palette card to close and restore ModeReview, got open=%v mode=%v",
 			m.State().PaletteOpen, m.State().Mode)
+	}
+}
+
+func TestCommandPaletteEditLeaseSafetyAndModeSync(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockMgr := lock.NewManager(proj.Root)
+	runPaletteQuery := func(m *studio.Model, query string) tea.Cmd {
+		m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+		for _, r := range query {
+			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+		_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		return cmd
+	}
+
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  120,
+		Height: 28,
+	})
+
+	// 1. Space Space opens Command Palette, and typing a new query resets PaletteIdx > 0 back to 0.
+	m.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	m.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	if !m.State().PaletteOpen {
+		t.Fatal("expected Space Space to open Command Palette")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if m.State().PaletteIdx != 2 {
+		t.Fatalf("expected PaletteIdx=2 after two Down presses, got %d", m.State().PaletteIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if m.State().PaletteIdx != 0 {
+		t.Fatalf("expected typing query character to reset PaletteIdx to 0, got %d", m.State().PaletteIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// 2. From EditParagraph: safe action (theme:nord) keeps editor + unsaved text + lease intact.
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	for _, r := range " KEEP_TEXT" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	runPaletteQuery(m, "theme:nord")
+	if m.State().EditMode != studio.EditParagraph || m.State().Mode != studio.ModeInsert {
+		t.Fatalf("expected safe theme:nord to keep EditParagraph/ModeInsert, got edit=%v mode=%v",
+			m.State().EditMode, m.State().Mode)
+	}
+	if !strings.Contains(ansi.Strip(m.State().EditorView), "KEEP_TEXT") {
+		t.Fatalf("expected unsaved text preserved after theme:nord, got:\n%s", ansi.Strip(m.State().EditorView))
+	}
+	if leases, lErr := lockMgr.ListLeases(t.Context()); lErr != nil || len(leases) != 1 {
+		t.Fatalf("expected active edit lease preserved during safe palette action, leases=%+v err=%v", leases, lErr)
+	}
+
+	// 3. From EditParagraph: unsafe action (view_bible) cancels editor, releases lease, and unlocks input.
+	runPaletteQuery(m, "view_bible")
+	if m.State().View != studio.ViewBible || m.State().EditMode != studio.EditNone ||
+		m.State().Mode != studio.ModeNormal {
+		t.Fatalf("expected view_bible from EditParagraph to exit edit cleanly, got view=%s edit=%v mode=%v",
+			m.State().View, m.State().EditMode, m.State().Mode)
+	}
+	if leases, lErr := lockMgr.ListLeases(t.Context()); lErr != nil || len(leases) != 0 {
+		t.Fatalf("expected edit lease released on view_bible, leases=%+v err=%v", leases, lErr)
+	}
+	startNote := m.State().NoteIdx
+	m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if m.State().NoteIdx == startNote {
+		t.Fatal("expected normal navigation unlocked in Bible view after cancelling edit via palette")
+	}
+
+	// 4. From EditBibleNote (huh form): Ctrl+P + Esc preserves form; view_manuscript releases lease & clears form.
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	if m.State().EditMode != studio.EditBibleNote {
+		t.Fatalf("expected EditBibleNote, got %v", m.State().EditMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().EditMode != studio.EditBibleNote || m.State().Mode != studio.ModeInsert {
+		t.Fatalf("expected Esc from palette to preserve EditBibleNote, got edit=%v mode=%v",
+			m.State().EditMode, m.State().Mode)
+	}
+	runPaletteQuery(m, "view_manuscript")
+	if m.State().View != studio.ViewManuscript || m.State().EditMode != studio.EditNone ||
+		m.State().Mode != studio.ModeNormal {
+		t.Fatalf("expected view_manuscript from EditBibleNote to clear form, got view=%s edit=%v mode=%v",
+			m.State().View, m.State().EditMode, m.State().Mode)
+	}
+	if leases, lErr := lockMgr.ListLeases(t.Context()); lErr != nil || len(leases) != 0 {
+		t.Fatalf("expected note lease released on view_manuscript, leases=%+v err=%v", leases, lErr)
+	}
+
+	// 5. From EditParagraph: Quit via Ctrl+P releases edit lease and returns tea.Quit.
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	quitCmd := runPaletteQuery(m, "quit")
+	if quitCmd == nil {
+		t.Fatal("expected tea.Quit command from palette quit")
+	}
+	if m.State().EditMode != studio.EditNone {
+		t.Fatalf("expected EditNone on palette quit, got %v", m.State().EditMode)
+	}
+	if leases, lErr := lockMgr.ListLeases(t.Context()); lErr != nil || len(leases) != 0 {
+		t.Fatalf("expected edit lease released on palette quit, leases=%+v err=%v", leases, lErr)
+	}
+
+	// 6. Clicking '2:Bible' tab while in ModeReview updates Mode to ModeNormal and clears any LeaderPrefix.
+	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	if m.State().Mode != studio.ModeReview {
+		t.Fatalf("expected ModeReview after 'v', got %v", m.State().Mode)
+	}
+	row0 := ansi.Strip(strings.Split(studio.RenderFrame(snap, m.State()), "\n")[0])
+	bibleTabX, ok := findSubstringCol(row0, "2:Bible")
+	if !ok {
+		t.Fatalf("missing 2:Bible tab in row0: %q", row0)
+	}
+	m.Update(tea.MouseClickMsg{X: bibleTabX + 1, Y: 0, Button: tea.MouseLeft})
+	if m.State().View != studio.ViewBible || m.State().Mode != studio.ModeNormal {
+		t.Fatalf("expected clicking 2:Bible from ModeReview to sync ModeNormal, got view=%s mode=%v",
+			m.State().View, m.State().Mode)
 	}
 }

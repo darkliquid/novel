@@ -232,6 +232,8 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 
 	if !isZenManuscript(m.state) {
 		if m.handleTopChromeClick(msg.X, msg.Y, pal, width) {
+			m.state.LeaderPrefix = nil
+			m.syncMode()
 			m.keepManuscriptCursorVisible()
 			m.broadcastFocus()
 			return m, nil
@@ -243,6 +245,8 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	}
 	if msg.Y >= bodyY {
 		if m.handleBodyClick(msg.X, msg.Y-bodyY, pal, width, colWidth, innerHeight) {
+			m.state.LeaderPrefix = nil
+			m.syncMode()
 			m.keepManuscriptCursorVisible()
 			m.broadcastFocus()
 		}
@@ -259,25 +263,16 @@ func (m *Model) handlePaletteMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.C
 	if isZenManuscript(m.state) {
 		bodyY = 0
 	}
-	leftPad, cardW, topPad, firstRowY, visibleStart, visibleEnd := paletteLayoutBounds(
-		m.state.PaletteEntries,
-		m.state.PaletteIdx,
-		width,
-		innerHeight,
-	)
-	chrome := paletteChromeRows
-	if innerHeight < paletteChromeRows+1 {
-		chrome = paletteInteriorChrome
-	}
-	cardH := max(1, visibleEnd-visibleStart) + chrome
+	b := computePaletteBounds(m.state.PaletteEntries, m.state.PaletteIdx, width, innerHeight)
 	relY := msg.Y - bodyY
-	insideCard := msg.X >= leftPad && msg.X < leftPad+cardW && relY >= topPad && relY < topPad+cardH
+	cardBottom := min(innerHeight, b.topPad+b.cardH)
+	insideCard := msg.X >= b.leftPad && msg.X < b.leftPad+b.cardW && relY >= b.topPad && relY < cardBottom
 	if !insideCard {
 		return m, m.closeCommandPalette(true)
 	}
-	rowOffset := relY - firstRowY
-	if len(m.state.PaletteEntries) > 0 && rowOffset >= 0 && rowOffset < visibleEnd-visibleStart {
-		m.state.PaletteIdx = visibleStart + rowOffset
+	rowOffset := relY - b.firstRowY
+	if len(m.state.PaletteEntries) > 0 && rowOffset >= 0 && rowOffset < b.visibleEnd-b.visibleStart {
+		m.state.PaletteIdx = b.visibleStart + rowOffset
 		return m, m.runSelectedPaletteEntry()
 	}
 	return m, nil

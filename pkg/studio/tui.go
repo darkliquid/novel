@@ -254,6 +254,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.handleKey(ev)
 	default:
+		if m.state.PaletteOpen {
+			var cmd tea.Cmd
+			m.paletteInput, cmd = m.paletteInput.Update(msg)
+			m.state.PaletteView = m.paletteInput.View()
+			return m, cmd
+		}
 		if m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet {
 			return m, m.updateActiveFormMsg(msg)
 		}
@@ -349,6 +355,32 @@ func (m *Model) openCommandPalette() tea.Cmd {
 	return cmd
 }
 
+func (m *Model) cancelActiveEdit() {
+	m.editor.Blur()
+	m.releaseEditLease()
+	m.bibleForm = nil
+	m.sceneSheetForm = nil
+	m.state.EditMode = EditNone
+	m.state.EditorView = ""
+}
+
+func isSafeDuringEdit(actionID string, editMode EditKind) bool {
+	if strings.HasPrefix(actionID, "theme:") {
+		return true
+	}
+	switch resolveCanonicalActionID(actionID) {
+	case actionToggleEntities, actionToggleAttr, actionToggleComments,
+		actionToggleTags, actionToggleLint,
+		actionCycleWidth, actionWidenCol, actionNarrowCol,
+		actionToggleFollow, actionHelp:
+		return true
+	case actionToggleZen, actionToggleSpine:
+		return isManuscriptEditMode(editMode)
+	default:
+		return false
+	}
+}
+
 func (m *Model) closeCommandPalette(restoreFocus bool) tea.Cmd {
 	m.paletteInput.Blur()
 	m.paletteInput.SetValue("")
@@ -358,7 +390,8 @@ func (m *Model) closeCommandPalette(restoreFocus bool) tea.Cmd {
 	m.state.PaletteView = ""
 	m.state.PaletteEntries = nil
 	m.state.Mode = m.palettePrevMode
-	if restoreFocus && m.palettePrevMode == ModeInsert && isManuscriptEditMode(m.state.EditMode) {
+	m.syncMode()
+	if restoreFocus && m.state.Mode == ModeInsert && isManuscriptEditMode(m.state.EditMode) {
 		cmd := m.editor.Focus()
 		m.state.EditorView = m.editor.View()
 		return cmd
@@ -379,6 +412,9 @@ func (m *Model) runSelectedPaletteEntry() tea.Cmd {
 	}
 	idx := clampIndex(m.state.PaletteIdx, len(m.state.PaletteEntries))
 	entry := m.state.PaletteEntries[idx]
+	if m.state.EditMode != EditNone && !isSafeDuringEdit(entry.ActionID, m.state.EditMode) {
+		m.cancelActiveEdit()
+	}
 	m.closeCommandPalette(false)
 	actionCmd := m.executeActionID(entry.ActionID)
 	m.syncMode()
@@ -407,8 +443,12 @@ func (m *Model) handlePaletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	default:
+		prevQuery := m.paletteInput.Value()
 		var cmd tea.Cmd
 		m.paletteInput, cmd = m.paletteInput.Update(msg)
+		if m.paletteInput.Value() != prevQuery {
+			m.state.PaletteIdx = 0
+		}
 		m.refreshPaletteEntries()
 		return m, cmd
 	}
@@ -516,7 +556,7 @@ func (m *Model) handleReviewModeKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	switch {
 	case key.Matches(msg, m.keys.Quit):
-		return tea.Quit
+		return m.executeActionID(actionQuit)
 	case key.Matches(msg, m.keys.Help):
 		return m.executeActionID(actionHelp)
 	case key.Matches(msg, m.keys.Jump):
@@ -694,6 +734,7 @@ func (m *Model) executeLayerOrToggleAction(id string) bool {
 func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 	switch id {
 	case actionQuit:
+		m.releaseEditLease()
 		return tea.Quit, true
 	case actionCommandPalette:
 		return m.openCommandPalette(), true
@@ -1806,6 +1847,7 @@ func (m *Model) ApplyFocus(st FocusState, applyView bool) {
 	m.applySceneAndParaFocus(st)
 	m.applyNoteAndOverlayFocus(st)
 	m.keepManuscriptCursorVisible()
+	m.syncMode()
 }
 
 func (m *Model) applySceneAndParaFocus(st FocusState) {
@@ -1977,6 +2019,7 @@ func Run(ctx context.Context, proj *storage.Project, opts Options) error {
 	if err != nil {
 		return err
 	}
+	opts.Interactive = true
 	model := NewModel(snap, opts)
 	p := tea.NewProgram(
 		model,
