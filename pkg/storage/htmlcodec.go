@@ -120,7 +120,7 @@ func parseChildNode(child *xhtml.Node, idx int) (bool, core.Paragraph, bool, err
 	return false, buildParagraph(idx, buf.String(), plain, refs), true, nil
 }
 
-// RenderNEOHTML serializes scenes back into NEO-compatible chapter HTML.
+// RenderNEOHTML serializes scenes back into sanitized NEO-compatible chapter HTML.
 func RenderNEOHTML(scenes []core.Scene) string {
 	if len(scenes) == 0 {
 		return ""
@@ -134,17 +134,21 @@ func RenderNEOHTML(scenes []core.Scene) string {
 		case len(sc.Paragraphs) > 0:
 			for _, p := range sc.Paragraphs {
 				if strings.TrimSpace(p.HTML) != "" {
-					sb.WriteString(p.HTML)
+					cleanHTML, _ := SanitizeHTML(p.HTML)
+					sb.WriteString(cleanHTML)
 				} else if strings.TrimSpace(p.PlainText) != "" {
+					cleanPlain, _ := SanitizeText(p.PlainText)
 					sb.WriteString("<p>")
-					sb.WriteString(stdhtml.EscapeString(p.PlainText))
+					sb.WriteString(stdhtml.EscapeString(cleanPlain))
 					sb.WriteString("</p>")
 				}
 			}
 		case strings.TrimSpace(sc.HTML) != "":
-			sb.WriteString(sc.HTML)
+			cleanHTML, _ := SanitizeHTML(sc.HTML)
+			sb.WriteString(cleanHTML)
 		case strings.TrimSpace(sc.PlainText) != "":
-			for _, block := range splitBlocks(sc.PlainText) {
+			cleanPlain, _ := SanitizeText(sc.PlainText)
+			for _, block := range splitBlocks(cleanPlain) {
 				sb.WriteString("<p>")
 				sb.WriteString(stdhtml.EscapeString(block))
 				sb.WriteString("</p>")
@@ -157,6 +161,7 @@ func RenderNEOHTML(scenes []core.Scene) string {
 // MarkdownToNEOHTML converts Markdown prose (including *** scene breaks and
 // [[id|alias]] / [alias](@type:id) inline entity links) to NEO-compatible HTML.
 func MarkdownToNEOHTML(md string) (string, error) {
+	md, _ = SanitizeText(md)
 	trimmed := strings.TrimSpace(md)
 	if trimmed == "" {
 		return "", nil

@@ -369,6 +369,20 @@ var lintCmd = &cobra.Command{
 		fmt.Printf("Words=%d | Filter/1k=%.2f | -ly/1k=%.2f | Quotes=%s | AIHits=%d | Vale=%d\n",
 			rep.Native.WordCount, rep.Native.FilterWordsPer1K, rep.Native.LyAdverbsPer1K,
 			rep.Native.QuoteStyle, len(rep.Native.AIHits), len(rep.Vale.Findings))
+		if fp := rep.Native.Fingerprint; fp != nil {
+			fmt.Printf(
+				"Fingerprint: risk=%s | surfaceAnomalies=%d | sentCV=%.2f | emDash/1k=%.1f | partTail/1k=%.1f | hotspots=%d\n",
+				fp.RiskLevel,
+				fp.SurfaceAnomalies.Total,
+				fp.SentenceLengthCV,
+				fp.EmDashesPer1K,
+				fp.ParticipialTailsPer1K,
+				len(fp.Hotspots),
+			)
+			for _, g := range fp.Guidance {
+				fmt.Printf("  * %s\n", g)
+			}
+		}
 		for _, f := range rep.Vale.Findings {
 			fmt.Printf("- L%d [%s] %s (%q): %s\n", f.Line, f.Severity, f.Check, f.Match, f.Message)
 		}

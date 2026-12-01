@@ -59,11 +59,11 @@ func LoadComments(proj *storage.Project) ([]core.Comment, error) {
 	return out, nil
 }
 
-// SaveComments atomically persists comments/comments.jsonl and syncs chapter-level
-// sticky notes to NEO's stickies.json when appropriate.
+// SaveComments atomically persists sanitized comments/comments.jsonl.
 func SaveComments(proj *storage.Project, items []core.Comment) error {
 	var buf bytes.Buffer
 	for _, c := range items {
+		c = sanitizeComment(c)
 		b, err := json.Marshal(c)
 		if err != nil {
 			return fmt.Errorf("comments: marshal: %w", err)
@@ -74,8 +74,19 @@ func SaveComments(proj *storage.Project, items []core.Comment) error {
 	return storage.WriteFileAtomic(filepath.Join(proj.Root, "comments", "comments.jsonl"), buf.Bytes(), filePerm)
 }
 
+func sanitizeComment(c core.Comment) core.Comment {
+	c.Author, _ = storage.SanitizeText(c.Author)
+	c.Body, _ = storage.SanitizeText(c.Body)
+	c.Quote, _ = storage.SanitizeText(c.Quote)
+	c.Prefix, _ = storage.SanitizeText(c.Prefix)
+	c.Suffix, _ = storage.SanitizeText(c.Suffix)
+	c.SuggestedReplace, _ = storage.SanitizeText(c.SuggestedReplace)
+	return c
+}
+
 // AddComment creates a new todo/comment anchored to any structural scope.
 func AddComment(proj *storage.Project, c core.Comment) (core.Comment, error) {
+	c = sanitizeComment(c)
 	if strings.TrimSpace(c.Body) == "" {
 		return core.Comment{}, errors.New("comments: body is required")
 	}

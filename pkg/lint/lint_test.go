@@ -27,6 +27,55 @@ Gavin saw the colour fade from the gray wall, then the color shifted to grey. It
 	if len(rep.SpellingDrifts) != 2 {
 		t.Fatalf("expected 2 UK/US spelling drifts, got %+v", rep.SpellingDrifts)
 	}
+	if rep.Fingerprint == nil {
+		t.Fatalf("expected Fingerprint report populated")
+	}
+}
+
+func TestFingerprintDiagnosticsAndHotspots(t *testing.T) {
+	t.Parallel()
+
+	// Uniform rhythm + surface anomaly + AI tells + em-dashes + participial tails.
+	aiLike := "Elena walked\u200B down the quiet hall—watching the shadows—searching for light, casting glances behind her. " +
+		"The air was thick with dread—echoing through stone—pressing on her chest, leaving her breathless. " +
+		"It was not just fear, but a profound sense of unease—a testament to the intricate tapestry. " +
+		"She let out a breath she didn't know she was holding, feeling the cold stone beneath her boots.\n\n" +
+		"Marcus watched the harbor gate slowly tonight. Marcus watched the harbor gate slowly tonight. " +
+		"Marcus watched the harbor gate slowly tonight. Marcus watched the harbor gate slowly tonight. " +
+		"Marcus watched the harbor gate slowly tonight. Marcus watched the harbor gate slowly tonight."
+
+	rep := lint.AnalyzeNative(aiLike, false)
+	fp := rep.Fingerprint
+	if fp == nil {
+		t.Fatalf("expected Fingerprint report")
+	}
+	if fp.RiskLevel != "high" {
+		t.Fatalf("expected high risk level for AI-like prose, got %q (%+v)", fp.RiskLevel, fp)
+	}
+	if fp.SurfaceAnomalies.InvisibleChars == 0 {
+		t.Fatalf("expected surface invisible char detected, got %+v", fp.SurfaceAnomalies)
+	}
+	if fp.EmDashesPer1K == 0 || fp.ParticipialTailsPer1K == 0 {
+		t.Fatalf("expected non-zero em-dash and participial tail rates, got %+v", fp)
+	}
+	if len(fp.RepeatedNGrams) == 0 {
+		t.Fatalf("expected repeated trigram hits, got none")
+	}
+	if len(fp.Hotspots) == 0 || fp.Hotspots[0].ParagraphIndex != 0 {
+		t.Fatalf("expected paragraph 0 as top hotspot, got %+v", fp.Hotspots)
+	}
+	if len(fp.Guidance) == 0 {
+		t.Fatalf("expected actionable guidance messages")
+	}
+
+	// Clean, rhythmically varied human prose should report low risk and zero hotspots.
+	cleanProse := "Rain hit the tin roof. Elena pulled her coat tight, stepped past the rusted chain, and checked the dock ledger.\n\n" +
+		"Three trawlers were missing. No lantern burned on the breakwater, though someone had left a wet rope coiled by the winch."
+	cleanRep := lint.AnalyzeNative(cleanProse, false)
+	if cleanRep.Fingerprint == nil || cleanRep.Fingerprint.RiskLevel != "low" ||
+		len(cleanRep.Fingerprint.Hotspots) != 0 {
+		t.Fatalf("expected low fingerprint risk and 0 hotspots for clean prose, got %+v", cleanRep.Fingerprint)
+	}
 }
 
 func TestValeIntegrationIfAvailable(t *testing.T) {

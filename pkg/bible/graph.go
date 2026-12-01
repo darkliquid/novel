@@ -130,8 +130,25 @@ func loadEdgesFile(edgesPath string) ([]core.Edge, error) {
 	return edges, nil
 }
 
-// UpsertNote validates, persists, and indexes a Story Bible note.
+// UpsertNote validates, sanitizes, persists, and indexes a Story Bible note.
 func UpsertNote(proj *storage.Project, g *Graph, note core.Note) (core.Note, error) {
+	note.Title, _ = storage.SanitizeText(note.Title)
+	note.Body, _ = storage.SanitizeText(note.Body)
+	for i := range note.Aliases {
+		note.Aliases[i], _ = storage.SanitizeText(note.Aliases[i])
+	}
+	for i := range note.ContextualAliases {
+		note.ContextualAliases[i], _ = storage.SanitizeText(note.ContextualAliases[i])
+	}
+	if len(note.Fields) > 0 {
+		cleanFields := make(map[string]string, len(note.Fields))
+		for k, v := range note.Fields {
+			ck, _ := storage.SanitizeText(k)
+			cv, _ := storage.SanitizeText(v)
+			cleanFields[ck] = cv
+		}
+		note.Fields = cleanFields
+	}
 	if note.Type == "" {
 		note.Type = core.NoteTypeIdea
 	}

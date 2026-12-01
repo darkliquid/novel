@@ -34,15 +34,28 @@ var aiPatterns = []aiRule{ //nolint:gochecknoglobals // compiled immutable regex
 	{"not_just_but", regexp.MustCompile(`(?i)\bnot\s+(?:just|merely|only)\s+[^.!?\n]{1,60},\s*but\b`)},
 	{"em_dash_negation", regexp.MustCompile(`(?i)\bnot\s+[^.!?\n]{1,40}(?:—|--)\s*just\b`)},
 	{"triad_negation", regexp.MustCompile(`(?i)\bno\s+[^.!?\n]{1,25}\.\s+no\s+[^.!?\n]{1,25}\.\s+just\b`)},
+	{
+		"tricolon_not_just",
+		regexp.MustCompile(`(?i)\bnot\s+just\s+[^,.!?\n]{1,30},\s+not\s+just\s+[^,.!?\n]{1,30},\s+but\b`),
+	},
 	{"wasnt_just_it_was", regexp.MustCompile(`(?i)\bit\s+wasn['’]t\s+just\s+[^.!?\n]{1,60},\s*it\s+was\b`)},
 	{"testament_to", regexp.MustCompile(`(?i)\ba\s+testament\s+to\b`)},
 	{"something_shifted", regexp.MustCompile(`(?i)\bsomething\s+shifted\b`)},
 	{"in_that_moment", regexp.MustCompile(`(?i)\bin\s+that\s+moment\b`)},
 	{"hung_heavy", regexp.MustCompile(`(?i)\bhung\s+heavy\s+in\s+the\s+air\b`)},
+	{"air_thick_with", regexp.MustCompile(`(?i)\bair\s+(?:was\s+)?(?:thick|heavy|charged)\s+with\b`)},
+	{"couldnt_help_but", regexp.MustCompile(`(?i)\bcouldn['’]t\s+help\s+but\b`)},
+	{"a_sense_of", regexp.MustCompile(`(?i)\ba\s+(?:deep|quiet|profound|growing|sudden|palpable)\s+sense\s+of\b`)},
+	{
+		"breath_didnt_know",
+		regexp.MustCompile(
+			`(?i)\blet\s+out\s+a\s+breath\s+(?:he|she|they)\s+didn['’]t\s+(?:know|realize)\s+(?:he|she|they)\s+(?:was|were)\s+holding\b`,
+		),
+	},
 	{
 		"ai_buzzword",
 		regexp.MustCompile(
-			`(?i)\b(?:delve|delved|delving|tapestry|testament|symphony|labyrinth|crucible|kaleidoscope|ineffable|unspoken|palpable|resonate|resonated|underscored|beacon|abyss|tendrils|cacophony|ephemeral|visceral|ethereal|myriad)\b`,
+			`(?i)\b(?:delve|delved|delving|tapestry|testament|symphony|labyrinth|crucible|kaleidoscope|ineffable|unspoken|palpable|resonate|resonated|underscored|beacon|abyss|tendrils|cacophony|ephemeral|visceral|ethereal|myriad|enigmatic|indelible|unwavering|orchestrated|meticulous|meticulously|intricate|profoundly|unbeknownst|beckoned|camaraderie|reverberated|crescendo|solace)\b`,
 		),
 	},
 }
@@ -94,14 +107,15 @@ type SpellingDrift struct {
 
 // NativeReport summarizes fast deterministic prose lint findings.
 type NativeReport struct {
-	WordCount        int             `json:"wordCount"`
-	FilterWordsPer1K float64         `json:"filterWordsPer1k"`
-	LyAdverbsPer1K   float64         `json:"lyAdverbsPer1k"`
-	QuoteStyle       string          `json:"quoteStyle"` // curly | straight | mixed | none
-	OpenerRuns       []OpenerRun     `json:"openerRuns,omitempty"`
-	TopCrutchWords   []WordCountHit  `json:"topCrutchWords,omitempty"`
-	AIHits           []AIPatternHit  `json:"aiPatternHits,omitempty"`
-	SpellingDrifts   []SpellingDrift `json:"spellingDrifts,omitempty"`
+	WordCount        int                `json:"wordCount"`
+	FilterWordsPer1K float64            `json:"filterWordsPer1k"`
+	LyAdverbsPer1K   float64            `json:"lyAdverbsPer1k"`
+	QuoteStyle       string             `json:"quoteStyle"` // curly | straight | mixed | none
+	OpenerRuns       []OpenerRun        `json:"openerRuns,omitempty"`
+	TopCrutchWords   []WordCountHit     `json:"topCrutchWords,omitempty"`
+	AIHits           []AIPatternHit     `json:"aiPatternHits,omitempty"`
+	SpellingDrifts   []SpellingDrift    `json:"spellingDrifts,omitempty"`
+	Fingerprint      *FingerprintReport `json:"fingerprint,omitempty"`
 }
 
 // AnalyzeNative runs deterministic fiction and AI-tell diagnostics on plain prose.
@@ -114,6 +128,7 @@ func AnalyzeNative(plain string, includeDialogue bool) NativeReport {
 	narrWords := wordRe.FindAllString(narrative, -1)
 	nc := max(len(narrWords), 1)
 	filterHits, lyCount := countFilterAndAdverbs(narrWords)
+	aiHits := computeAIHits(narrative)
 
 	return NativeReport{
 		WordCount:        len(words),
@@ -122,8 +137,9 @@ func AnalyzeNative(plain string, includeDialogue bool) NativeReport {
 		QuoteStyle:       detectQuoteStyle(plain),
 		OpenerRuns:       computeOpenerRuns(plain),
 		TopCrutchWords:   computeCrutchWords(words),
-		AIHits:           computeAIHits(narrative),
+		AIHits:           aiHits,
 		SpellingDrifts:   computeSpellingDrifts(plain),
+		Fingerprint:      analyzeFingerprint(plain, narrative, aiHits),
 	}
 }
 

@@ -324,6 +324,7 @@ func (p *Project) EffectiveEPUBConfig() core.EPUBConfig {
 
 // SaveManifest atomically writes book.json (preserving a .bak copy like NEO).
 func (p *Project) SaveManifest() error {
+	p.sanitizeManifestText()
 	p.Manifest.Modified = time.Now().UTC().Format(time.RFC3339Nano)
 	manifestPath := filepath.Join(p.Root, "book.json")
 	if existing, err := os.ReadFile(manifestPath); err == nil {
@@ -335,6 +336,22 @@ func (p *Project) SaveManifest() error {
 	}
 	data = append(data, '\n')
 	return WriteFileAtomic(manifestPath, data, filePerm)
+}
+
+func (p *Project) sanitizeManifestText() {
+	p.Manifest.Title, _ = SanitizeText(p.Manifest.Title)
+	p.Manifest.Subtitle, _ = SanitizeText(p.Manifest.Subtitle)
+	p.Manifest.Series, _ = SanitizeText(p.Manifest.Series)
+	p.Manifest.Author, _ = SanitizeText(p.Manifest.Author)
+	for k, v := range p.Manifest.ChapterTitles {
+		p.Manifest.ChapterTitles[k], _ = SanitizeText(v)
+	}
+	for k, v := range p.Manifest.ChapterNotes {
+		p.Manifest.ChapterNotes[k], _ = SanitizeText(v)
+	}
+	for k, v := range p.Manifest.SectionNotes {
+		p.Manifest.SectionNotes[k], _ = SanitizeText(v)
+	}
 }
 
 // ChapterPath resolves the file path for a chapter ID, checking both .html and .md.
@@ -587,13 +604,25 @@ func (p *Project) LoadSceneSheets(chapterID string) ([]core.SceneSheet, error) {
 	return sheets, nil
 }
 
-// SaveSceneSheets atomically writes scenes/<chapter-id>.json.
+// SaveSceneSheets atomically writes sanitized scenes/<chapter-id>.json.
 func (p *Project) SaveSceneSheets(chapterID string, sheets []core.SceneSheet) error {
-	slices.SortFunc(sheets, func(a, b core.SceneSheet) int {
+	cleaned := make([]core.SceneSheet, len(sheets))
+	for i, sh := range sheets {
+		sh.Title, _ = SanitizeText(sh.Title)
+		sh.Synopsis, _ = SanitizeText(sh.Synopsis)
+		sh.POV, _ = SanitizeText(sh.POV)
+		sh.Goal, _ = SanitizeText(sh.Goal)
+		sh.Conflict, _ = SanitizeText(sh.Conflict)
+		sh.Turn, _ = SanitizeText(sh.Turn)
+		sh.Change, _ = SanitizeText(sh.Change)
+		sh.CausalLink, _ = SanitizeText(sh.CausalLink)
+		cleaned[i] = sh
+	}
+	slices.SortFunc(cleaned, func(a, b core.SceneSheet) int {
 		return a.SceneInChap - b.SceneInChap
 	})
 	path := filepath.Join(p.Root, "scenes", chapterID+".json")
-	data, err := json.MarshalIndent(sheets, "", "  ")
+	data, err := json.MarshalIndent(cleaned, "", "  ")
 	if err != nil {
 		return fmt.Errorf("storage: marshal scene sheets: %w", err)
 	}
@@ -603,6 +632,7 @@ func (p *Project) SaveSceneSheets(chapterID string, sheets []core.SceneSheet) er
 
 // CreateChapter appends or inserts a new chapter and creates its file.
 func (p *Project) CreateChapter(title string, beforeChapterID string) (string, error) {
+	title, _ = SanitizeText(title)
 	id := "ch-" + shortID()
 	if beforeChapterID == "" {
 		p.Manifest.ChapterOrder = append(p.Manifest.ChapterOrder, id)

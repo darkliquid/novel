@@ -10,6 +10,7 @@ import (
 
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 const (
@@ -432,6 +433,22 @@ func (st *hygieneAuditState) scanParagraph(p core.Paragraph, sceneNum int, loc s
 				Surface:  ref.EntityID,
 			})
 		}
+	}
+	if an := storage.InspectTextAnomalies(p.PlainText); an.Total > 0 {
+		st.issues = append(st.issues, HygieneIssue{
+			Kind:     "text_anomaly",
+			Location: loc,
+			Surface: fmt.Sprintf(
+				"%d anomalies (invisible=%d spaces=%d hyphens=%d homoglyphs=%d nfc=%d ws=%d)",
+				an.Total,
+				an.InvisibleChars,
+				an.AnomalousSpaces,
+				an.AnomalousHyphens,
+				an.Homoglyphs,
+				an.NonNFC,
+				an.WhitespaceCleanup,
+			),
+		})
 	}
 	if hit := rawPipeRe.FindString(p.PlainText); hit != "" {
 		st.issues = append(st.issues, HygieneIssue{Kind: "raw_pipe", Location: loc, Surface: hit})

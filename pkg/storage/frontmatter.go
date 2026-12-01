@@ -60,8 +60,14 @@ func ParseNoteMarkdown(idFallback string, raw []byte) (core.Note, error) {
 	return note, nil
 }
 
-// RenderNoteMarkdown serializes a Note into YAML frontmatter + Markdown body.
+// RenderNoteMarkdown serializes a sanitized Note into YAML frontmatter + Markdown body.
 func RenderNoteMarkdown(note core.Note) ([]byte, error) {
+	cleanTitle, _ := SanitizeText(note.Title)
+	cleanAliases := sanitizeStringSlice(note.Aliases)
+	cleanCtxAliases := sanitizeStringSlice(note.ContextualAliases)
+	cleanFields := sanitizeStringMap(note.Fields)
+	cleanBody, _ := SanitizeText(note.Body)
+
 	meta := struct {
 		ID                string            `yaml:"id"`
 		Type              core.NoteType     `yaml:"type"`
@@ -74,10 +80,10 @@ func RenderNoteMarkdown(note core.Note) ([]byte, error) {
 	}{
 		ID:                note.ID,
 		Type:              note.Type,
-		Title:             note.Title,
-		Aliases:           note.Aliases,
-		ContextualAliases: note.ContextualAliases,
-		Fields:            note.Fields,
+		Title:             cleanTitle,
+		Aliases:           cleanAliases,
+		ContextualAliases: cleanCtxAliases,
+		Fields:            cleanFields,
 		Assets:            note.Assets,
 		InjectInContext:   note.InjectInContext,
 	}
@@ -91,12 +97,36 @@ func RenderNoteMarkdown(note core.Note) ([]byte, error) {
 	buf.WriteString("---\n")
 	buf.Write(yamlBytes)
 	buf.WriteString("---\n")
-	if strings.TrimSpace(note.Body) != "" {
+	if strings.TrimSpace(cleanBody) != "" {
 		buf.WriteString("\n")
-		buf.WriteString(strings.TrimSpace(note.Body))
+		buf.WriteString(strings.TrimSpace(cleanBody))
 		buf.WriteString("\n")
 	}
 	return buf.Bytes(), nil
+}
+
+func sanitizeStringSlice(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i], _ = SanitizeText(s)
+	}
+	return out
+}
+
+func sanitizeStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		cleanKey, _ := SanitizeText(k)
+		cleanVal, _ := SanitizeText(v)
+		out[cleanKey] = cleanVal
+	}
+	return out
 }
 
 func parseLooseFrontmatter(yamlBlock string) (core.Note, error) {
