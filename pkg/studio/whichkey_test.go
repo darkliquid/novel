@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/darkliquid/novel/pkg/core"
 )
 
@@ -476,5 +478,215 @@ func TestRenderCommandPaletteExactHeightShortTerminal(t *testing.T) {
 	lines := strings.Split(out, "\n")
 	if len(lines) != 12 {
 		t.Fatalf("renderCommandPalette height=12 produced %d lines, want 12", len(lines))
+	}
+}
+
+func makeMinimalRenderSnapshot() *DataSnapshot {
+	return &DataSnapshot{
+		TotalWords:   18,
+		ChapterCount: 1,
+		Scenes: []SceneViewData{
+			{
+				ChapterID:     "ch-1",
+				ChapterNum:    1,
+				ChapterTitle:  "Clockwork Dawn",
+				TotalChapters: 1,
+				ScenesInChap:  1,
+				ChapterWords:  18,
+				ActNum:        1,
+				ActTotal:      1,
+				ActName:       "Act I",
+				ActSceneIdx:   1,
+				ActSceneTotal: 1,
+				Scene: core.Scene{
+					ID:          "ch-1#s1",
+					ChapterID:   "ch-1",
+					ChapterNum:  1,
+					SceneInChap: 1,
+					GlobalNum:   1,
+					Title:       "Arrival",
+					WordCount:   18,
+					Paragraphs: []core.Paragraph{
+						{
+							Index:     0,
+							HTML:      "<p>Clara stepped onto the iron platform as fog curled over the rails.</p>",
+							PlainText: "Clara stepped onto the iron platform as fog curled over the rails.",
+						},
+						{
+							Index:     1,
+							HTML:      "<p>The brass clock struck four.</p>",
+							PlainText: "The brass clock struck four.",
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestRenderModePillWhichKeyAndCommandPalette(t *testing.T) {
+	t.Parallel()
+	snap := makeMinimalRenderSnapshot()
+	km := NewKeyMapWithPreset(KeymapPresetModal, nil)
+	entries := BuildPaletteEntries(km, nil)
+
+	// 1. Mode pills across NORMAL, INSERT, REVIEW, and COMMAND states.
+	normalFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		Width:        110,
+		Height:       28,
+	}))
+	if !strings.Contains(normalFrame, "NORMAL") {
+		t.Fatalf("expected NORMAL mode pill in normal frame:\n%s", normalFrame)
+	}
+	if strings.Contains(normalFrame, "Tip:") {
+		t.Fatalf("expected onboarding tip omitted when ShowOnboardingTip=false:\n%s", normalFrame)
+	}
+
+	insertFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		EditMode:     EditParagraph,
+		EditorTitle:  "Paragraph 1",
+		EditorView:   "Drafting line...",
+		Width:        110,
+		Height:       28,
+	}))
+	if !strings.Contains(insertFrame, "INSERT") {
+		t.Fatalf("expected INSERT mode pill when EditMode!=EditNone:\n%s", insertFrame)
+	}
+
+	reviewFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		QuickReview:  true,
+		Width:        110,
+		Height:       28,
+	}))
+	if !strings.Contains(reviewFrame, "REVIEW") || !strings.Contains(reviewFrame, "QUICK REVIEW") {
+		t.Fatalf("expected REVIEW mode pill and QUICK REVIEW hint:\n%s", reviewFrame)
+	}
+
+	// 2. Which-Key bar with LeaderPrefix=["space"] stays within Height and lists Layers & Views.
+	const wkHeight = 28
+	wkFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		LeaderPrefix: []string{"space"},
+		Width:        110,
+		Height:       wkHeight,
+	}))
+	if !strings.Contains(wkFrame, "Layers") || !strings.Contains(wkFrame, "Views") {
+		t.Fatalf("expected Which-Key bar with Layers and Views:\n%s", wkFrame)
+	}
+	if gotLines := countLines(wkFrame); gotLines > wkHeight {
+		t.Fatalf("Which-Key frame overflowed terminal height: got %d lines, want <= %d", gotLines, wkHeight)
+	}
+
+	// 3. Command Palette overlay centers card within exact Height lines and shows COMMAND pill.
+	const palHeight = 28
+	palFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:           ViewBible,
+		KeymapPreset:   KeymapPresetModal,
+		PaletteOpen:    true,
+		PaletteQuery:   "zen",
+		PaletteView:    "Palette: zen",
+		PaletteEntries: FuzzyMatchPalette(entries, "zen"),
+		PaletteIdx:     0,
+		Width:          110,
+		Height:         palHeight,
+	}))
+	for _, want := range []string{"COMMAND", "Command Palette", "Palette: zen", "Ctrl+J/K"} {
+		if !strings.Contains(palFrame, want) {
+			t.Fatalf("expected %q in Command Palette frame:\n%s", want, palFrame)
+		}
+	}
+	if gotLines := countLines(palFrame); gotLines != palHeight {
+		t.Fatalf("Command Palette frame height = %d lines, want exact %d", gotLines, palHeight)
+	}
+
+	// 4. Dismissible onboarding tip shows when enabled and reflects custom leader/palette keys.
+	tipFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:              ViewManuscript,
+		KeymapPreset:      KeymapPresetModal,
+		ShowOnboardingTip: true,
+		Width:             110,
+		Height:            28,
+	}))
+	if !strings.Contains(tipFrame, "Tip: Space = menus") || !strings.Contains(tipFrame, "Ctrl+P = command palette") {
+		t.Fatalf("expected onboarding tip bar when ShowOnboardingTip=true:\n%s", tipFrame)
+	}
+	customTipFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:              ViewManuscript,
+		KeymapPreset:      KeymapPresetModal,
+		ShowOnboardingTip: true,
+		KeyOverrides: map[string][]string{
+			"leader":          {","},
+			"command_palette": {"ctrl+k"},
+		},
+		Width:  110,
+		Height: 28,
+	}))
+	if !strings.Contains(customTipFrame, "Tip: , = menus") ||
+		!strings.Contains(customTipFrame, "Ctrl+K = command palette") {
+		t.Fatalf("expected onboarding tip to reflect custom leader/palette keys:\n%s", customTipFrame)
+	}
+
+	// 5. Upgraded ? modal cheatsheet renders Modes, Leader Groups, and Moved from Classic
+	// cleanly at standard, wide, and narrow terminal widths.
+	for _, w := range []int{72, 110, 140} {
+		helpFrame := ansi.Strip(RenderFrame(snap, ViewState{
+			View:         ViewManuscript,
+			KeymapPreset: KeymapPresetModal,
+			ShowFullHelp: true,
+			Width:        w,
+			Height:       28,
+		}))
+		for _, want := range []string{
+			"Modes", "NORMAL", "INSERT", "REVIEW", "COMMAND",
+			"Space Leader Groups", "Layers", "Views", "Comments", "New", "Buffer", "Palette",
+			"Moved from Classic",
+		} {
+			if !strings.Contains(helpFrame, want) {
+				t.Fatalf("width=%d: expected %q in modal cheatsheet frame:\n%s", w, want, helpFrame)
+			}
+		}
+		if gotLines := countLines(helpFrame); gotLines > 28 {
+			t.Fatalf("width=%d: modal cheatsheet frame overflowed height: got %d lines, want <= 28", w, gotLines)
+		}
+	}
+
+	// 6. Zen mode still surfaces Which-Key bar and Command Palette within exact terminal height.
+	zenPalFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:           ViewManuscript,
+		ZenMode:        true,
+		KeymapPreset:   KeymapPresetModal,
+		PaletteOpen:    true,
+		PaletteView:    "Palette: █",
+		PaletteEntries: entries,
+		Width:          100,
+		Height:         24,
+	}))
+	if !strings.Contains(zenPalFrame, "COMMAND") || !strings.Contains(zenPalFrame, "Command Palette") {
+		t.Fatalf("expected Zen Command Palette overlay and COMMAND pill:\n%s", zenPalFrame)
+	}
+	if gotLines := countLines(zenPalFrame); gotLines != 24 {
+		t.Fatalf("Zen Command Palette height = %d lines, want 24", gotLines)
+	}
+
+	zenWkFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		ZenMode:      true,
+		KeymapPreset: KeymapPresetModal,
+		LeaderPrefix: []string{"space"},
+		Width:        100,
+		Height:       24,
+	}))
+	if !strings.Contains(zenWkFrame, "Layers") || !strings.Contains(zenWkFrame, "NORMAL") {
+		t.Fatalf("expected Zen Which-Key bar and NORMAL pill:\n%s", zenWkFrame)
+	}
+	if gotLines := countLines(zenWkFrame); gotLines > 24 {
+		t.Fatalf("Zen Which-Key height = %d lines, want <= 24", gotLines)
 	}
 }
