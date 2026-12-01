@@ -742,7 +742,7 @@ func (m *Model) submitNewNote(spec string) tea.Cmd {
 		return nil
 	}
 	m.forceReloadSnapshot()
-	m.state.View = ViewBible
+	m.setView(ViewBible)
 	if idx := m.snap.FindNoteIndex(created.ID); idx >= 0 {
 		m.state.NoteIdx = idx
 	}

@@ -551,7 +551,7 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 			layerPills = append(layerPills, pal.layerOff.Render(" "+ld.key+" "))
 		}
 	}
-	if st.QuickReview {
+	if st.QuickReview && st.View == ViewManuscript {
 		layerPills = append(layerPills, pal.reviewActive.Render("[v:REVIEW]"))
 	} else {
 		layerPills = append(layerPills, pal.layerOff.Render(" v:review "))
@@ -567,11 +567,51 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 	}
 	navHint := ""
 	if availHint := width - lipgloss.Width(layerLeft) - proseGutterWidth; availHint > titleMaxRunes {
-		hintRaw := "j/k:¶  n/p:Sc  N/P:Ch  E:Edit  o:New¶  C:Comment  R:Resolve  J:Jump  w:Width"
-		navHint = pal.muted.Render(ansi.Truncate(hintRaw, availHint, "…"))
+		navHint = pal.muted.Render(ansi.Truncate(subBarNavHint(st), availHint, "…"))
 	}
 	layerLine := paintSurfaceRow(fullWidthRow(layerLeft, navHint, width), pal.colors.BgSubBar, width)
 	return topLine + "\n" + layerLine
+}
+
+func isModalPreset(st ViewState) bool {
+	return effectiveKeymapPreset(st) == KeymapPresetModal
+}
+
+func subBarNavHint(st ViewState) string {
+	if isModalPreset(st) {
+		return "j/k:¶  [/]:Sc  {/}:Ch  i:Edit  o:New¶  Space:Menus  Ctrl+P:Palette  ::Cmd"
+	}
+	return "j/k:¶  n/p:Sc  N/P:Ch  E:Edit  o:New¶  C:Comment  R:Resolve  J:Jump  w:Width"
+}
+
+func quickReviewFooterHint(st ViewState) string {
+	if isModalPreset(st) {
+		return "s:SLOW (skim) • u:CONFUSING (action) • y:CLUNKY (voice) • " +
+			"c:comment • r:resolve • x:clear • n/p:tag nav • Esc/v:exit"
+	}
+	return "s:SLOW (skim) • u:CONFUSING (action) • y:CLUNKY (voice) • " +
+		"c:comment • R:resolve • X:clear • ,/.:tag nav • v:exit"
+}
+
+func emptyScenePrompt(st ViewState) string {
+	if isModalPreset(st) {
+		return "  (empty scene — press 'i' or 'o' to start drafting)"
+	}
+	return "  (empty scene — press 'E' or 'o' to start drafting)"
+}
+
+func emptyBiblePrompt(st ViewState) string {
+	if isModalPreset(st) {
+		return "No Story Bible notes found yet (press 'Space n n' to create one)."
+	}
+	return "No Story Bible notes found yet (press 'S' to create one)."
+}
+
+func noBibleMatchPrompt(st ViewState) string {
+	if isModalPreset(st) {
+		return "No Bible entities match this filter (press '/' to change)."
+	}
+	return "No Bible entities match this filter (press '/' or 'F' to change)."
 }
 
 func renderProgressStrip(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
@@ -734,9 +774,7 @@ func renderFooterContent(
 	right := renderFooterRight(pal, snap, st)
 	if st.QuickReview && st.View == ViewManuscript && !st.ShowFullHelp {
 		left := modePill + " " + pal.sectionHdr.Render("QUICK REVIEW") + " " +
-			pal.muted.Render(
-				"s:SLOW (skim) • u:CONFUSING (action) • y:CLUNKY (voice) • c:comment • R:resolve • X:clear • ,/.:tag nav • v:exit",
-			)
+			pal.muted.Render(quickReviewFooterHint(st))
 		return fullWidthRow(left, right, width)
 	}
 	pal.help.ShowAll = false
@@ -1034,7 +1072,7 @@ func renderManuscript(
 	if len(sv.Scene.Paragraphs) == 0 {
 		var sb strings.Builder
 		sb.WriteString(headerStr)
-		sb.WriteString(pal.muted.Render("  (empty scene — press 'E' or 'o' to start drafting)"))
+		sb.WriteString(pal.muted.Render(emptyScenePrompt(st)))
 		if drawer != "" {
 			sb.WriteByte('\n')
 			sb.WriteString(drawer)
@@ -1100,7 +1138,7 @@ func renderZenManuscript(
 		return centerColumnBlock(renderEditorCard(pal, st, colWidth, innerHeight), colWidth, width)
 	}
 	if len(sv.Scene.Paragraphs) == 0 {
-		empty := pal.muted.Render("  (empty scene — press 'E' or 'o' to start drafting)")
+		empty := pal.muted.Render(emptyScenePrompt(st))
 		return centerColumnBlock(empty, colWidth, width)
 	}
 	vp, _, _, leftPad, sideAnnotations := buildManuscriptViewport(pal, sv, st, width, colWidth, innerHeight, 0, 0)
@@ -1152,7 +1190,7 @@ func renderManuscriptHeader(
 		lines = append(lines, renderAttrSceneBanner(pal, sv.AttrSummary))
 	}
 	if HasLayer(st.Layers, LayerTags) || st.QuickReview {
-		if reviewBanner := renderSceneReviewBanner(pal, sv, st.QuickReview); reviewBanner != "" {
+		if reviewBanner := renderSceneReviewBanner(pal, sv, st); reviewBanner != "" {
 			lines = append(lines, reviewBanner)
 		}
 	}
@@ -1160,10 +1198,10 @@ func renderManuscriptHeader(
 	return card + "\n", countLines(card)
 }
 
-func renderSceneReviewBanner(pal studioPalette, sv SceneViewData, quickReview bool) string {
+func renderSceneReviewBanner(pal studioPalette, sv SceneViewData, st ViewState) string {
 	counts := sceneReviewTagCounts(sv)
 	total := counts[core.ReviewTagSlow] + counts[core.ReviewTagConfusing] + counts[core.ReviewTagClunky]
-	if !quickReview && total == 0 {
+	if !st.QuickReview && total == 0 {
 		return ""
 	}
 	var parts []string
@@ -1177,10 +1215,18 @@ func renderSceneReviewBanner(pal studioPalette, sv SceneViewData, quickReview bo
 		summary = strings.Join(parts, " • ")
 	}
 	prefix := "Review Tags: "
-	if quickReview {
+	if st.QuickReview {
 		prefix = "Quick Review [ON]: "
 	}
-	return pal.muted.Render(prefix + summary + "  (v:toggle • ,/.:jump)")
+	navHint := "  (v:toggle • ,/.:jump)"
+	if isModalPreset(st) {
+		if st.QuickReview {
+			navHint = "  (v:toggle • n/p:jump)"
+		} else {
+			navHint = "  (v:toggle • Space c n/p:jump)"
+		}
+	}
+	return pal.muted.Render(prefix + summary + navHint)
 }
 
 func sceneReviewTagCounts(sv SceneViewData) map[core.ReviewTag]int {
@@ -1282,7 +1328,7 @@ func renderManuscriptDrawers(pal studioPalette, snap *DataSnapshot, st ViewState
 		if len(sv.Scene.Paragraphs) > 0 {
 			pCursor = clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
 		}
-		if ent := strings.TrimRight(renderEntityDrawer(pal, snap, sIdx, pCursor, colWidth), "\n"); ent != "" {
+		if ent := strings.TrimRight(renderEntityDrawer(pal, snap, st, sIdx, pCursor, colWidth), "\n"); ent != "" {
 			sections = append(sections, ent)
 		}
 	}
@@ -1760,13 +1806,17 @@ func styleMentionSurface(pal studioPalette, surface string, nt core.NoteType, bo
 	return st.Render(surface)
 }
 
-func renderEntityDrawer(pal studioPalette, snap *DataSnapshot, sceneIdx, paraIdx, colWidth int) string {
+func renderEntityDrawer(pal studioPalette, snap *DataSnapshot, st ViewState, sceneIdx, paraIdx, colWidth int) string {
 	entities := snap.EntitiesInParagraph(sceneIdx, paraIdx)
 	if len(entities) == 0 {
 		return ""
 	}
+	hdr := "Entities in active paragraph (press Enter or 'i' to inspect):"
+	if isModalPreset(st) {
+		hdr = "Entities in active paragraph (press Enter to inspect):"
+	}
 	var lines []string
-	lines = append(lines, pal.sectionHdr.Render("Entities in active paragraph (press Enter or 'i' to inspect):"))
+	lines = append(lines, pal.sectionHdr.Render(hdr))
 	for _, n := range entities {
 		snippet := truncateRunes(strings.ReplaceAll(strings.TrimSpace(n.Body), "\n", " "), noteSnippetMaxChars)
 		line := fmt.Sprintf("• [%s] %s (%s)", n.Type, n.Title, n.ID)
@@ -1886,12 +1936,12 @@ func renderBible(pal studioPalette, snap *DataSnapshot, st ViewState, colWidth, 
 		return renderEditorCard(pal, st, colWidth, innerHeight)
 	}
 	if snap == nil || len(snap.Notes) == 0 {
-		return pal.muted.Render("No Story Bible notes found yet (press 'S' to create one).")
+		return pal.muted.Render(emptyBiblePrompt(st))
 	}
 	filtered := snap.FilterNoteIndices(st.BibleFilter)
 	selectorBlock, activeNote, hasActive := renderBibleSelector(pal, snap, st, filtered)
 	if !hasActive {
-		msg := pal.muted.Render("  No Bible entities match this filter (press '/' or 'F' to change).")
+		msg := pal.muted.Render("  " + noBibleMatchPrompt(st))
 		return selectorBlock + "\n" + msg
 	}
 
@@ -1928,8 +1978,12 @@ func renderBibleSelector(
 	if strings.TrimSpace(st.BibleFilter) != "" {
 		filterBadge = pal.selectedRow.Render(fmt.Sprintf("  filter=%q", st.BibleFilter))
 	}
+	bibleHints := "  •  [/ or F] filter  [S] new  [E] edit"
+	if isModalPreset(st) {
+		bibleHints = "  •  [/] filter  [Space n n] new  [i] edit"
+	}
 	hdr := pal.sectionHdr.Render(fmt.Sprintf("Story Bible (%d matched / %d total)", len(filtered), len(snap.Notes))) +
-		filterBadge + pal.muted.Render("  •  [/ or F] filter  [S] new  [E] edit")
+		filterBadge + pal.muted.Render(bibleHints)
 
 	var sb strings.Builder
 	sb.WriteString(hdr)
@@ -2028,7 +2082,13 @@ func buildBibleFormLines(
 			pal.muted.Render("   Ctx: ")+renderFormSlot(pal, ctxVal, "scene-only titles…", 0),
 	)
 
-	cardLines = append(cardLines, "", pal.sectionHdr.Render("Form Fields (press E to edit):"))
+	formHdr := "Form Fields (press E to edit):"
+	emptyNotes := "  (no notes yet — press E to draft)"
+	if isModalPreset(st) {
+		formHdr = "Form Fields (press i to edit):"
+		emptyNotes = "  (no notes yet — press i to draft)"
+	}
+	cardLines = append(cardLines, "", pal.sectionHdr.Render(formHdr))
 	cardLines = append(cardLines, formatBibleArchetypeFormRows(pal, n, contentWidth)...)
 
 	cardLines = append(cardLines, "", pal.sectionHdr.Render("Notes:"))
@@ -2036,7 +2096,7 @@ func buildBibleFormLines(
 		renderedBody := pal.prose.Width(contentWidth).Render(body)
 		cardLines = append(cardLines, strings.Split(renderedBody, "\n")...)
 	} else {
-		cardLines = append(cardLines, pal.muted.Render("  (no notes yet — press E to draft)"))
+		cardLines = append(cardLines, pal.muted.Render(emptyNotes))
 	}
 
 	cardLines = append(cardLines, buildBibleLinksSection(pal, snap, st, n, contentWidth)...)

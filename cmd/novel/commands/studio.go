@@ -433,9 +433,13 @@ func runStudioKeysExport(w io.Writer) error {
 }
 
 func runStudioKeysMigrate(w io.Writer) error {
-	preset, err := studio.ParseKeymapPreset(studioKeysMigratePreset)
-	if err != nil {
-		return err
+	preset := ""
+	if strings.TrimSpace(studioKeysMigratePreset) != "" {
+		var err error
+		preset, err = studio.ParseKeymapPreset(studioKeysMigratePreset)
+		if err != nil {
+			return err
+		}
 	}
 	targetPath, err := resolveStudioMigrateTarget()
 	if err != nil {
@@ -540,10 +544,14 @@ func resolveStudioKeysPreset(override, configured string) (string, error) {
 }
 
 func resolveStudioMigrateTarget() (string, error) {
+	hasFile := strings.TrimSpace(studioKeysMigrateFile) != ""
 	if studioKeysMigrateLocal && studioKeysMigrateGlobal {
 		return "", errors.New("cannot combine --local and --global")
 	}
-	if strings.TrimSpace(studioKeysMigrateFile) != "" {
+	if hasFile && (studioKeysMigrateLocal || studioKeysMigrateGlobal) {
+		return "", errors.New("cannot combine --file with --local or --global")
+	}
+	if hasFile {
 		return filepath.Abs(studioKeysMigrateFile)
 	}
 	if studioKeysMigrateGlobal {
@@ -650,8 +658,8 @@ func init() {
 		"Preview migration changes without writing files",
 	)
 	studioKeysMigrateCmd.Flags().StringVar(
-		&studioKeysMigratePreset, "preset", studio.KeymapPresetModal,
-		"Target keymap preset: modal or classic",
+		&studioKeysMigratePreset, "preset", "",
+		"Target keymap preset: modal or classic (default: preserve existing preset, or modal if unset)",
 	)
 	studioKeysMigrateCmd.Flags().StringVar(
 		&studioKeysMigrateFile, "file", "",

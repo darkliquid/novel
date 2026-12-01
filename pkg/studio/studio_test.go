@@ -2505,8 +2505,146 @@ func TestCommandPaletteEditLeaseSafetyAndModeSync(t *testing.T) {
 		t.Fatalf("missing 2:Bible tab in row0: %q", row0)
 	}
 	m.Update(tea.MouseClickMsg{X: bibleTabX + 1, Y: 0, Button: tea.MouseLeft})
-	if m.State().View != studio.ViewBible || m.State().Mode != studio.ModeNormal {
-		t.Fatalf("expected clicking 2:Bible from ModeReview to sync ModeNormal, got view=%s mode=%v",
-			m.State().View, m.State().Mode)
+	if m.State().View != studio.ViewBible || m.State().Mode != studio.ModeNormal || m.State().QuickReview {
+		t.Fatalf("expected clicking 2:Bible from ModeReview to clear QuickReview and sync ModeNormal, "+
+			"got view=%s mode=%v review=%v", m.State().View, m.State().Mode, m.State().QuickReview)
+	}
+}
+
+func TestModalAndClassicUIHintsAcrossSurfaces(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Wide Manuscript frame: modal shows i:Edit & Enter to inspect (no E:Edit or 'i' to inspect).
+	modalMS := ansi.Strip(studio.RenderFrame(snap, studio.ViewState{
+		View:         studio.ViewManuscript,
+		KeymapPreset: studio.KeymapPresetModal,
+		SceneIdx:     0,
+		ParaIdx:      0,
+		Layers:       []studio.DisplayLayer{studio.LayerEntities},
+		Width:        170,
+		Height:       32,
+	}))
+	for _, want := range []string{"i:Edit", "Space:Menus", "Ctrl+P:Palette", "Enter to inspect"} {
+		if !strings.Contains(modalMS, want) {
+			t.Fatalf("expected modal manuscript frame to contain %q:\n%s", want, modalMS)
+		}
+	}
+	for _, forbid := range []string{"E:Edit", "'i' to inspect"} {
+		if strings.Contains(modalMS, forbid) {
+			t.Fatalf("expected modal manuscript frame NOT to contain %q:\n%s", forbid, modalMS)
+		}
+	}
+
+	// Classic Manuscript frame preserves classic hints.
+	classicMS := ansi.Strip(studio.RenderFrame(snap, studio.ViewState{
+		View:         studio.ViewManuscript,
+		KeymapPreset: studio.KeymapPresetClassic,
+		SceneIdx:     0,
+		ParaIdx:      0,
+		Layers:       []studio.DisplayLayer{studio.LayerEntities},
+		Width:        170,
+		Height:       32,
+	}))
+	for _, want := range []string{"E:Edit", "press Enter or 'i' to inspect"} {
+		if !strings.Contains(classicMS, want) {
+			t.Fatalf("expected classic manuscript frame to contain %q:\n%s", want, classicMS)
+		}
+	}
+
+	// 2. QuickReview footer & Bible/Outline hints reflect preset accurately.
+	modalRev := ansi.Strip(studio.RenderFrame(snap, studio.ViewState{
+		View:         studio.ViewManuscript,
+		KeymapPreset: studio.KeymapPresetModal,
+		QuickReview:  true,
+		Width:        160,
+		Height:       30,
+	}))
+	for _, want := range []string{"r:resolve", "x:clear", "n/p:tag nav", "Esc/v:exit"} {
+		if !strings.Contains(modalRev, want) {
+			t.Fatalf("expected modal QuickReview footer to contain %q:\n%s", want, modalRev)
+		}
+	}
+	classicRev := ansi.Strip(studio.RenderFrame(snap, studio.ViewState{
+		View:         studio.ViewManuscript,
+		KeymapPreset: studio.KeymapPresetClassic,
+		QuickReview:  true,
+		Width:        160,
+		Height:       30,
+	}))
+	for _, want := range []string{"R:resolve", "X:clear", ",/.:tag nav", "v:exit"} {
+		if !strings.Contains(classicRev, want) {
+			t.Fatalf("expected classic QuickReview footer to contain %q:\n%s", want, classicRev)
+		}
+	}
+
+	modalBible := ansi.Strip(studio.RenderFrame(snap, studio.ViewState{
+		View:         studio.ViewBible,
+		KeymapPreset: studio.KeymapPresetModal,
+		Width:        140,
+		Height:       30,
+	}))
+	for _, want := range []string{"/:filter • Space n n:new • i:edit", "Form Fields (press i to edit):"} {
+		if !strings.Contains(modalBible, want) {
+			t.Fatalf("expected modal Bible frame to contain %q:\n%s", want, modalBible)
+		}
+	}
+	modalOutline := ansi.Strip(studio.RenderFrame(snap, studio.ViewState{
+		View:         studio.ViewOutline,
+		KeymapPreset: studio.KeymapPresetModal,
+		Width:        140,
+		Height:       30,
+	}))
+	if !strings.Contains(modalOutline, "i:edit sheet") || strings.Contains(modalOutline, "E:edit sheet") {
+		t.Fatalf("expected modal Outline frame to show i:edit sheet, not E:edit sheet:\n%s", modalOutline)
+	}
+}
+
+func TestQuickReviewClearedWhenLeavingManuscriptAndReenteredFromBible(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  140,
+		Height: 30,
+	})
+
+	// Enter Quick Review in Manuscript mode.
+	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	if !m.State().QuickReview || m.State().Mode != studio.ModeReview {
+		t.Fatalf("expected QuickReview=true and ModeReview, got review=%v mode=%v",
+			m.State().QuickReview, m.State().Mode)
+	}
+	if !strings.Contains(m.State().StatusBanner, "r:resolve") ||
+		!strings.Contains(m.State().StatusBanner, "Esc/v:exit") {
+		t.Fatalf("expected modal quick review status banner, got %q", m.State().StatusBanner)
+	}
+
+	// Switch to Bible via colon command (:bible): QuickReview must clear and Mode must be ModeNormal.
+	if !m.ExecuteJump(":bible") {
+		t.Fatal("expected :bible command to succeed")
+	}
+	if m.State().View != studio.ViewBible || m.State().QuickReview || m.State().Mode != studio.ModeNormal {
+		t.Fatalf("expected :bible to clear QuickReview and set ModeNormal, got view=%s review=%v mode=%v",
+			m.State().View, m.State().QuickReview, m.State().Mode)
+	}
+	bibleFrame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	if strings.Contains(bibleFrame, "[v:REVIEW]") {
+		t.Fatalf("expected [v:REVIEW] pill cleared in Bible view:\n%s", bibleFrame)
+	}
+
+	// Pressing 'v' from Bible returns to Manuscript and turns Quick Review ON cleanly.
+	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	if m.State().View != studio.ViewManuscript || !m.State().QuickReview || m.State().Mode != studio.ModeReview {
+		t.Fatalf("expected 'v' from Bible to enter Manuscript QuickReview, got view=%s review=%v mode=%v",
+			m.State().View, m.State().QuickReview, m.State().Mode)
 	}
 }

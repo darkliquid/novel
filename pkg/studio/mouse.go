@@ -204,7 +204,7 @@ func subBarLayerPillBounds(pal studioPalette, st ViewState) []xHitSpan {
 		x += w + 1
 	}
 	revPill := pal.layerOff.Render(" v:review ")
-	if st.QuickReview {
+	if st.QuickReview && st.View == ViewManuscript {
 		revPill = pal.reviewActive.Render("[v:REVIEW]")
 	}
 	rw := lipgloss.Width(revPill)
@@ -303,10 +303,7 @@ func (m *Model) handleTopBarRowClick(x int, pal studioPalette, width int) bool {
 	modes := []ViewMode{ViewManuscript, ViewBible, ViewOutline, ViewStats, ViewSearch}
 	for i, sp := range tabSpans {
 		if sp.contains(x) {
-			m.state.View = modes[i]
-			if modes[i] == ViewStats && m.snap != nil {
-				m.snap.EnsureStats()
-			}
+			m.setView(modes[i])
 			return true
 		}
 	}
@@ -348,11 +345,18 @@ func (m *Model) handleSubBarRowClick(x int, pal studioPalette) bool {
 func (m *Model) toggleQuickReviewMode() {
 	if m.state.View != ViewManuscript {
 		m.state.View = ViewManuscript
+		m.state.QuickReview = true
+	} else {
+		m.state.QuickReview = !m.state.QuickReview
 	}
-	m.state.QuickReview = !m.state.QuickReview
 	if m.state.QuickReview {
 		m.state.Layers = EnsureLayer(EnsureLayer(m.state.Layers, LayerTags), LayerComments)
-		m.state.StatusBanner = "quick review ON (s:SLOW  u:CONFUSING  y:CLUNKY  c:comment  R:resolve  X:clear)"
+		if isModalPreset(m.state) {
+			m.state.StatusBanner = "quick review ON (s:SLOW  u:CONFUSING  y:CLUNKY  c:comment  " +
+				"r:resolve  x:clear  n/p:tag nav  Esc/v:exit)"
+		} else {
+			m.state.StatusBanner = "quick review ON (s:SLOW  u:CONFUSING  y:CLUNKY  c:comment  R:resolve  X:clear)"
+		}
 	} else {
 		m.state.StatusBanner = "quick review OFF"
 	}

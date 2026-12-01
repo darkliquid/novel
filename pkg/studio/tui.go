@@ -835,15 +835,30 @@ func movementForActionID(id string) (int, moveScope, bool) {
 	}
 }
 
-func (m *Model) switchView(v ViewMode) {
+func (m *Model) setView(v ViewMode) {
 	m.state.View = v
+	if v != ViewManuscript {
+		m.state.QuickReview = false
+	}
+	if v == ViewStats && m.snap != nil {
+		m.snap.EnsureStats()
+	}
+	m.syncMode()
+}
+
+func (m *Model) switchView(v ViewMode) {
+	m.setView(v)
 	m.afterViewChange()
 }
 
 func (m *Model) afterViewChange() {
+	if m.state.View != ViewManuscript {
+		m.state.QuickReview = false
+	}
 	if m.state.View == ViewStats && m.snap != nil {
 		m.snap.EnsureStats()
 	}
+	m.syncMode()
 	m.keepManuscriptCursorVisible()
 	m.broadcastFocus()
 }
@@ -871,7 +886,7 @@ func (m *Model) beginJumpPrompt() tea.Cmd {
 }
 
 func (m *Model) beginSearchPrompt() tea.Cmd {
-	m.state.View = ViewSearch
+	m.setView(ViewSearch)
 	m.searchInput.SetValue(m.state.SearchQuery)
 	cmd := m.searchInput.Focus()
 	m.syncSearchState()
@@ -879,7 +894,7 @@ func (m *Model) beginSearchPrompt() tea.Cmd {
 }
 
 func (m *Model) beginBibleFilterPrompt() tea.Cmd {
-	m.state.View = ViewBible
+	m.setView(ViewBible)
 	m.bibleFilterInput.SetValue(m.state.BibleFilter)
 	cmd := m.bibleFilterInput.Focus()
 	m.syncBibleFilterState()
@@ -1033,27 +1048,18 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 		m.activateCurrentItem(true)
 	case key.Matches(msg, m.keys.NextView):
 		m.cycleView(1)
-		if m.state.View == ViewStats && m.snap != nil {
-			m.snap.EnsureStats()
-		}
 	case key.Matches(msg, m.keys.PrevView):
 		m.cycleView(-1)
-		if m.state.View == ViewStats && m.snap != nil {
-			m.snap.EnsureStats()
-		}
 	case key.Matches(msg, m.keys.View1):
-		m.state.View = ViewManuscript
+		m.setView(ViewManuscript)
 	case key.Matches(msg, m.keys.View2):
-		m.state.View = ViewBible
+		m.setView(ViewBible)
 	case key.Matches(msg, m.keys.View3):
-		m.state.View = ViewOutline
+		m.setView(ViewOutline)
 	case key.Matches(msg, m.keys.View4):
-		m.state.View = ViewStats
-		if m.snap != nil {
-			m.snap.EnsureStats()
-		}
+		m.setView(ViewStats)
 	case key.Matches(msg, m.keys.View5):
-		m.state.View = ViewSearch
+		m.setView(ViewSearch)
 	case key.Matches(msg, m.keys.ToggleEntity, m.keys.ToggleAttr, m.keys.ToggleComment, m.keys.ToggleTags, m.keys.ToggleLint):
 		m.toggleLayerKey(msg)
 	case m.isMovementKey(msg):
@@ -1592,7 +1598,7 @@ func (m *Model) applySceneJumpQuery(q string) bool {
 		return true
 	case "corkboard":
 		m.state.OutlineCorkboard = !m.state.OutlineCorkboard
-		m.state.View = ViewOutline
+		m.setView(ViewOutline)
 		return true
 	}
 	if strings.Contains(q, ".") && m.jumpChapterSceneDot(q) {
@@ -1740,14 +1746,14 @@ func (m *Model) activateCurrentItem(switchToBible bool) {
 		if idx := m.snap.FindNoteIndex(ents[0].ID); idx >= 0 {
 			m.state.NoteIdx = idx
 			if switchToBible {
-				m.state.View = ViewBible
+				m.setView(ViewBible)
 			}
 		}
 	case ViewOutline:
 		if len(m.snap.Scenes) > 0 {
 			m.state.SceneIdx = clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
 			m.state.ParaIdx = 0
-			m.state.View = ViewManuscript
+			m.setView(ViewManuscript)
 		}
 	case ViewSearch:
 		hits := m.snap.SearchLocal(m.state.SearchQuery)
@@ -1758,10 +1764,10 @@ func (m *Model) activateCurrentItem(switchToBible bool) {
 		if h.Kind == "scene" && h.SceneIdx >= 0 {
 			m.state.SceneIdx = h.SceneIdx
 			m.state.ParaIdx = h.ParaIdx
-			m.state.View = ViewManuscript
+			m.setView(ViewManuscript)
 		} else if h.Kind == searchKindNote && h.NoteIdx >= 0 {
 			m.state.NoteIdx = h.NoteIdx
-			m.state.View = ViewBible
+			m.setView(ViewBible)
 		}
 	case ViewBible:
 		if len(m.snap.Notes) == 0 {
@@ -1836,7 +1842,7 @@ func (m *Model) cycleView(delta int) {
 		}
 	}
 	next := (idx + delta + len(order)) % len(order)
-	m.state.View = order[next]
+	m.setView(order[next])
 }
 
 // ApplyFocus applies an external FocusState (from MCP or a sibling studio pane) to this pane.
@@ -1899,7 +1905,11 @@ func (m *Model) applyNoteAndOverlayFocus(st FocusState) {
 		}
 	}
 	m.state.ZenMode = st.ZenMode
-	m.state.QuickReview = st.QuickReview
+	if m.state.View == ViewManuscript {
+		m.state.QuickReview = st.QuickReview
+	} else {
+		m.state.QuickReview = false
+	}
 	m.state.HighlightText = st.HighlightText
 	if st.SearchQuery != "" {
 		m.state.SearchQuery = st.SearchQuery

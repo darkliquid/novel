@@ -65,7 +65,7 @@ func resetStudioCLIFlags(t *testing.T) {
 	studioKeysMigrateLocal = false
 	studioKeysMigrateGlobal = false
 	studioKeysMigrateDryRun = false
-	studioKeysMigratePreset = studio.KeymapPresetModal
+	studioKeysMigratePreset = ""
 	studioKeysMigrateFile = ""
 }
 
@@ -464,5 +464,76 @@ func TestStudioKeymapFlagValidationAndOnceRender(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Keymap Once") {
 		t.Fatalf("expected rendered studio frame to include project title")
+	}
+}
+
+func TestStudioKeysMigratePreservesClassicPresetWhenOmittedAndRejectsFileConflicts(t *testing.T) {
+	resetStudioCLIFlags(t)
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "classic-config.json")
+	origJSON := `{
+  "studio": {
+    "keymapPreset": "classic",
+    "keybindings": {
+      "edit": ["f9"],
+      "jump": ["ctrl+g"]
+    }
+  }
+}
+`
+	if err := os.WriteFile(cfgPath, []byte(origJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&errBuf)
+	t.Cleanup(func() {
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+	})
+
+	// Omitting --preset preserves existing "classic" preset while renaming legacy action IDs.
+	rootCmd.SetArgs([]string{"studio", "keys", "migrate", "--file", cfgPath})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("studio keys migrate --file failed: %v\nstderr=%s", err, errBuf.String())
+	}
+	migratedRaw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]any
+	if err := json.Unmarshal(migratedRaw, &root); err != nil {
+		t.Fatal(err)
+	}
+	studioObj, _ := root["studio"].(map[string]any)
+	if studioObj["keymapPreset"] != studio.KeymapPresetClassic {
+		t.Fatalf("expected keymapPreset=%q preserved when --preset omitted, got %+v",
+			studio.KeymapPresetClassic, studioObj)
+	}
+	kbObj, _ := studioObj["keybindings"].(map[string]any)
+	if _, hasLegacy := kbObj["edit"]; hasLegacy {
+		t.Fatalf("expected legacy 'edit' removed after migration: %+v", kbObj)
+	}
+	if _, hasInsert := kbObj["insert"]; !hasInsert {
+		t.Fatalf("expected canonical 'insert' present after migration: %+v", kbObj)
+	}
+	if _, hasCommand := kbObj["command"]; !hasCommand {
+		t.Fatalf("expected canonical 'command' present after migration: %+v", kbObj)
+	}
+
+	// Combining --file with --local or --global must be rejected.
+	resetStudioCLIFlags(t)
+	studioKeysMigrateFile = cfgPath
+	studioKeysMigrateLocal = true
+	if _, err := resolveStudioMigrateTarget(); err == nil {
+		t.Fatal("expected error when combining --file and --local")
+	}
+	studioKeysMigrateLocal = false
+	studioKeysMigrateGlobal = true
+	if _, err := resolveStudioMigrateTarget(); err == nil {
+		t.Fatal("expected error when combining --file and --global")
 	}
 }
