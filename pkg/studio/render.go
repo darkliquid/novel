@@ -81,7 +81,24 @@ const (
 	cheatsheetMaxSubKeys       = 9
 	cheatsheetLeaderRowCap     = 4
 	onboardingTipPartsCap      = 4
+	modifiedPillText           = "[MODIFIED]"
 )
+
+type topBarTab struct {
+	mode  ViewMode
+	label string
+}
+
+func topBarTabs() []topBarTab {
+	return []topBarTab{
+		{ViewManuscript, "1:Manuscript"},
+		{ViewBible, "2:Bible"},
+		{ViewOutline, "3:Outline"},
+		{ViewStats, "4:Stats"},
+		{ViewSearch, "5:Search"},
+		{ViewReference, "6:Ref"},
+	}
+}
 
 // ViewState captures the interactive viewport and overlay configuration of one studio pane.
 type ViewState struct {
@@ -99,6 +116,21 @@ type ViewState struct {
 	ParaIdx            int
 	ScrollOffset       int
 	ManualScroll       bool
+	FocusPane          PaneSide
+	SplitOpen          bool
+	RefTab             RefTab
+	RefBaseline        BaselineRef
+	RefDiff            bool
+	RefAutoSync        bool
+	RefScrollOffset    int
+	RefManualScroll    bool
+	RefFeedbackIdx     int
+	RefResolved        ResolvedBaseline
+	RefActiveDarlings  []core.Darling
+	RefOtherDarlings   []core.Darling
+	DraftPaused        bool
+	EditorDirty        bool
+	EditorLivePlain    string
 	NoteIdx            int
 	BibleLinkIdx       int
 	BibleScrollOffset  int
@@ -432,10 +464,51 @@ func renderViewBody(
 	case ViewSearch:
 		return renderSearchSplit(pal, snap, st, width, colWidth, innerHeight)
 	case ViewReference:
-		return ""
+		refPane, _, _, _ := renderReferencePane(
+			pal, snap, refOptsFromState(snap, st, true), width, innerHeight,
+		)
+		return refPane
 	default:
 		return ""
 	}
+}
+
+func refOptsFromState(snap *DataSnapshot, st ViewState, focused bool) RefPaneRenderOpts {
+	resolved := st.RefResolved
+	if !resolved.HasScene && !resolved.IsBridge && resolved.Label == "" && snap != nil {
+		resolved = ResolveBaselineScene(snap.Project, snap, st.RefBaseline, st.SceneIdx, nil, nil)
+	}
+	activeDarlings := st.RefActiveDarlings
+	otherDarlings := st.RefOtherDarlings
+	if st.RefTab == RefTabContext && len(activeDarlings) == 0 && len(otherDarlings) == 0 &&
+		snap != nil && snap.Project != nil {
+		if sv, ok := activeSceneFromSnapshot(snap, st.SceneIdx); ok {
+			activeDarlings, otherDarlings = LoadChapterDarlings(snap.Project, sv.ChapterID)
+		}
+	}
+	return RefPaneRenderOpts{
+		Tab:            st.RefTab,
+		Resolved:       resolved,
+		LivePlain:      activeLivePlain(snap, st),
+		DiffEnabled:    st.RefDiff,
+		AutoSync:       st.RefAutoSync,
+		ScrollOffset:   st.RefScrollOffset,
+		FeedbackIdx:    st.RefFeedbackIdx,
+		Focused:        focused,
+		SceneIdx:       st.SceneIdx,
+		ActiveDarlings: activeDarlings,
+		OtherDarlings:  otherDarlings,
+	}
+}
+
+func activeLivePlain(snap *DataSnapshot, st ViewState) string {
+	if (st.EditMode != EditNone || st.DraftPaused) && st.EditorLivePlain != "" {
+		return st.EditorLivePlain
+	}
+	if sv, ok := activeSceneFromSnapshot(snap, st.SceneIdx); ok {
+		return sceneBaselinePlain(sv.Scene)
+	}
+	return ""
 }
 
 func renderCanvasDivider(_ studioPalette, width int) string {
@@ -494,20 +567,8 @@ func centerColumnBlock(block string, colWidth, termWidth int) string {
 }
 
 func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewState, width int) string {
-	tabs := []struct {
-		mode  ViewMode
-		label string
-	}{
-		{ViewManuscript, "1:Manuscript"},
-		{ViewBible, "2:Bible"},
-		{ViewOutline, "3:Outline"},
-		{ViewStats, "4:Stats"},
-		{ViewSearch, "5:Search"},
-	}
-	titleLimit := titleMaxRunes
-	if width > 0 && width < wideProgressThreshold {
-		titleLimit = max(titleMinRunes, titleMaxRunes-(wideProgressThreshold-width)/bibleColSplitDivisor)
-	}
+	tabs := topBarTabs()
+	titleLimit := topBarTitleLimit(width)
 	var leftParts []string
 	leftParts = append(leftParts, pal.brand.Render("✦ STUDIO"), pal.header.Render(truncateRunes(title, titleLimit)))
 	for _, t := range tabs {
@@ -535,6 +596,11 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 		width,
 	)
 
+	layerLine := renderSubBar(pal, st, width)
+	return topLine + "\n" + layerLine
+}
+
+func renderSubBar(pal studioPalette, st ViewState, width int) string {
 	layerDefs := []struct {
 		layer DisplayLayer
 		key   string
@@ -567,12 +633,28 @@ func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewSt
 	if st.LastSource != "" {
 		layerLeft += "  " + pal.muted.Render("via "+st.LastSource)
 	}
-	navHint := ""
-	if availHint := width - lipgloss.Width(layerLeft) - proseGutterWidth; availHint > titleMaxRunes {
-		navHint = pal.muted.Render(ansi.Truncate(subBarNavHint(st), availHint, "…"))
+
+	rightSub := ""
+	if st.View == ViewManuscript && st.SplitOpen {
+		if width >= minSplitWidth {
+			rightSub = pal.layerOn.Render("[split]")
+		} else {
+			rightSub = pal.tagSlow.Render("[split paused: <100c]")
+		}
 	}
-	layerLine := paintSurfaceRow(fullWidthRow(layerLeft, navHint, width), pal.colors.BgSubBar, width)
-	return topLine + "\n" + layerLine
+	reserveW := proseGutterWidth
+	if rightSub != "" {
+		reserveW += lipgloss.Width(rightSub) + proseGutterWidth
+	}
+	if availHint := width - lipgloss.Width(layerLeft) - reserveW; availHint > titleMaxRunes {
+		hint := pal.muted.Render(ansi.Truncate(subBarNavHint(st), availHint, "…"))
+		if rightSub != "" {
+			rightSub = hint + "  " + rightSub
+		} else {
+			rightSub = hint
+		}
+	}
+	return paintSurfaceRow(fullWidthRow(layerLeft, rightSub, width), pal.colors.BgSubBar, width)
 }
 
 func isModalPreset(st ViewState) bool {
@@ -769,6 +851,9 @@ func renderFooterContent(
 			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
 		}
 		return fullWidthRow(left, pal.muted.Render(rightText), width)
+	}
+	if st.DraftPaused && st.EditorDirty {
+		modePill = modePill + " " + pal.tagSlow.Render(modifiedPillText)
 	}
 	if row, ok := renderFooterInputPrompt(pal, st, modePill, width); ok {
 		return row
@@ -1064,6 +1149,11 @@ func renderManuscript(
 	if st.ZenMode {
 		return renderZenManuscript(pal, sv, st, width, colWidth, innerHeight)
 	}
+	if st.SplitOpen {
+		if leftW, rightW, ok := SplitRewriteWidths(width); ok {
+			return renderSplitManuscript(pal, snap, sv, st, sIdx, leftW, rightW, innerHeight)
+		}
+	}
 	headerStr, headerLines := renderManuscriptHeader(pal, sv, st, colWidth)
 	if isManuscriptEditMode(st.EditMode) {
 		return renderContextualManuscriptEditor(pal, snap, sv, st, width, colWidth, innerHeight)
@@ -1130,6 +1220,222 @@ func renderManuscript(
 	return joinHorizontalPanels(pal, spine, mainCol)
 }
 
+func renderSplitManuscript(
+	pal studioPalette,
+	snap *DataSnapshot,
+	sv SceneViewData,
+	st ViewState,
+	sIdx, leftW, rightW, innerHeight int,
+) string {
+	leftPane, _, _, _ := renderReferencePane(
+		pal, snap, refOptsFromState(snap, st, st.FocusPane == PaneLeft), leftW, innerHeight,
+	)
+	rightPane := renderSplitRightPane(pal, snap, sv, st, sIdx, rightW, innerHeight)
+	gutter := renderSplitGutter(pal, innerHeight)
+	return lipgloss.JoinHorizontal(lipgloss.Top, leftPane, gutter, rightPane)
+}
+
+func renderSplitGutter(pal studioPalette, height int) string {
+	if height <= 0 {
+		return ""
+	}
+	row := paintSurfaceRow("", pal.colors.BgCanvas, splitGutterWidth)
+	rows := make([]string, height)
+	for i := range rows {
+		rows[i] = row
+	}
+	return strings.Join(rows, "\n")
+}
+
+func renderSplitRightHeader(pal studioPalette, sv SceneViewData, st ViewState, width int) string {
+	pill := pal.layerOff.Render("○ LIVE")
+	if st.FocusPane == PaneRight {
+		pill = pal.brand.Render("◉ LIVE")
+	}
+	leftParts := []string{pill}
+	if st.EditorDirty {
+		leftParts = append(leftParts, pal.tagSlow.Render(modifiedPillText))
+	}
+	sceneLbl := fmt.Sprintf("Ch %d.%d", sv.ChapterNum, sv.Scene.SceneInChap)
+	if title := strings.TrimSpace(sv.Scene.Title); title != "" {
+		sceneLbl += " · " + title
+	}
+	row := fullWidthRow(strings.Join(leftParts, " "), pal.muted.Render(sceneLbl), width)
+	return paintSurfaceRow(row, pal.colors.BgBar, width)
+}
+
+func renderSplitRightPane(
+	pal studioPalette,
+	snap *DataSnapshot,
+	sv SceneViewData,
+	st ViewState,
+	sIdx, rightW, innerHeight int,
+) string {
+	headerRow := renderSplitRightHeader(pal, sv, st, rightW)
+	rightBodyH := max(1, innerHeight-1)
+	rightColW := resolveColumnWidth(rightW, st.ColumnWidth)
+
+	var bodyContent string
+	if isManuscriptEditMode(st.EditMode) {
+		bodyContent = renderSplitRightEditor(pal, sv, st, rightW, rightColW, rightBodyH)
+	} else {
+		bodyContent = renderSplitRightProse(pal, snap, sv, st, sIdx, rightW, rightColW, rightBodyH)
+	}
+	return headerRow + "\n" + normalizeBlockGeometry(bodyContent, rightW, rightBodyH)
+}
+
+func renderSplitRightEditor(
+	pal studioPalette,
+	sv SceneViewData,
+	st ViewState,
+	rightW, rightColW, rightBodyH int,
+) string {
+	headerStr, headerLines := renderManuscriptHeader(pal, sv, st, rightColW)
+	availH := max(1, rightBodyH-headerLines)
+
+	var parts []string
+	parts = append(parts, centerColumnBlock(strings.TrimRight(headerStr, "\n"), rightColW, rightW))
+
+	pIdx := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
+	showContext := st.EditMode == EditParagraph && rightBodyH >= minEditorContextLines && len(sv.Scene.Paragraphs) > 0
+	var prevLine, nextLine string
+	if showContext && pIdx > 0 {
+		prevTxt := truncateRunes(sv.Scene.Paragraphs[pIdx-1].PlainText, rightColW*bibleColSplitDivisor)
+		prevLine = pal.muted.Width(rightColW).Render(fmt.Sprintf("  %d  %s", pIdx, prevTxt))
+	}
+	if showContext && pIdx+1 < len(sv.Scene.Paragraphs) {
+		nextTxt := truncateRunes(sv.Scene.Paragraphs[pIdx+1].PlainText, rightColW*bibleColSplitDivisor)
+		nextLine = pal.muted.Width(rightColW).Render(fmt.Sprintf("  %d  %s", pIdx+actTwoID, nextTxt))
+	}
+
+	edH := max(1, availH-countLines(prevLine)-countLines(nextLine))
+	if prevLine != "" {
+		parts = append(parts, centerColumnBlock(prevLine, rightColW, rightW))
+	}
+	parts = append(parts, centerColumnBlock(renderEditorCard(pal, st, rightColW, edH), rightColW, rightW))
+	if nextLine != "" {
+		parts = append(parts, centerColumnBlock(nextLine, rightColW, rightW))
+	}
+	return strings.Join(parts, "\n")
+}
+
+func renderSplitRightProse(
+	pal studioPalette,
+	snap *DataSnapshot,
+	sv SceneViewData,
+	st ViewState,
+	sIdx, rightW, rightColW, rightBodyH int,
+) string {
+	headerStr, headerLines := renderManuscriptHeader(pal, sv, st, rightColW)
+	drawer := renderManuscriptDrawers(pal, snap, st, sIdx, rightColW)
+	drawerLines := countLines(drawer)
+	if drawerLines > 0 && headerLines+minProseViewportLines+drawerLines > rightBodyH {
+		drawer = ""
+		drawerLines = 0
+	}
+
+	if len(sv.Scene.Paragraphs) == 0 {
+		var sb strings.Builder
+		sb.WriteString(headerStr)
+		sb.WriteString(pal.muted.Render(emptyScenePrompt(st)))
+		if drawer != "" {
+			sb.WriteByte('\n')
+			sb.WriteString(drawer)
+		}
+		return centerColumnBlock(sb.String(), rightColW, rightW)
+	}
+
+	leftPad, rightMargin, sideAnnotations := splitRightMarginLayout(rightW, rightColW, st)
+	vp, totalLines, availLines := buildManuscriptViewportWithLayout(
+		pal, sv, st, rightColW, rightBodyH, headerLines, drawerLines, rightMargin, sideAnnotations,
+	)
+	pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
+	vpView := attachViewportScrollbar(
+		pal, vp.View(), vp.Width(), totalLines, vp.YOffset(), availLines, pCursor, len(sv.Scene.Paragraphs),
+	)
+
+	alignCol := func(block string) string {
+		if sideAnnotations {
+			return indentBlock(block, leftPad)
+		}
+		return centerColumnBlock(block, rightColW, rightW)
+	}
+
+	var sb strings.Builder
+	sb.WriteString(alignCol(strings.TrimRight(headerStr, "\n")))
+	sb.WriteByte('\n')
+	if sideAnnotations {
+		sb.WriteString(indentBlock(vpView, leftPad))
+	} else {
+		sb.WriteString(centerColumnBlock(vpView, rightColW, rightW))
+	}
+	if totalLines > availLines {
+		pct := math.Round(vp.ScrollPercent() * pctFactor)
+		scrollLine := pal.muted.Render(fmt.Sprintf(
+			"── ¶ %d/%d  •  lines %d-%d of %d (%.0f%%) ──",
+			pCursor+1, len(sv.Scene.Paragraphs), vp.YOffset()+1, min(totalLines, vp.YOffset()+availLines),
+			totalLines, pct,
+		))
+		sb.WriteByte('\n')
+		sb.WriteString(alignCol(scrollLine))
+	}
+	if drawer != "" {
+		sb.WriteByte('\n')
+		sb.WriteString(alignCol(drawer))
+	}
+	return sb.String()
+}
+
+func splitRightMarginLayout(rightW, colWidth int, st ViewState) (int, int, bool) {
+	if rightW <= colWidth+1 {
+		return 0, 0, false
+	}
+	slack := rightW - colWidth
+	showSide := showTagsInState(st) || showCommentsInState(st) ||
+		(!st.ZenMode && HasLayer(st.Layers, LayerAttribution))
+	minNeeded := minSideTagMargin + proseGutterWidth
+	if !showSide || slack < minNeeded {
+		return 0, 0, false
+	}
+	leftPad := slack / bibleColSplitDivisor
+	rightMargin := slack - leftPad
+	if rightMargin < minNeeded {
+		rightMargin = min(slack, minNeeded+scrollbarGutter)
+		leftPad = slack - rightMargin
+	}
+	return leftPad, rightMargin, true
+}
+
+func normalizeBlockGeometry(block string, width, height int) string {
+	if width <= 0 {
+		width = 1
+	}
+	if height <= 0 {
+		height = 1
+	}
+	var rawLines []string
+	if block != "" {
+		rawLines = strings.Split(block, "\n")
+	}
+	out := make([]string, height)
+	blank := strings.Repeat(" ", width)
+	for i := range height {
+		if i >= len(rawLines) {
+			out[i] = blank
+			continue
+		}
+		line := rawLines[i]
+		if lipgloss.Width(line) > width {
+			line = ansi.Truncate(line, width, "…")
+		}
+		if pad := width - lipgloss.Width(line); pad > 0 {
+			line += strings.Repeat(" ", pad)
+		}
+		out[i] = line
+	}
+	return strings.Join(out, "\n")
+}
+
 func renderZenManuscript(
 	pal studioPalette,
 	sv SceneViewData,
@@ -1177,6 +1483,9 @@ func renderManuscriptHeader(
 		sv.ChapterNum, sv.ChapterTitle, sv.ChapterNum, sv.Scene.SceneInChap, sv.Scene.GlobalNum,
 		sceneTitle, sv.Scene.WordCount,
 	))
+	if st.DraftPaused && st.EditorDirty && !st.SplitOpen {
+		line1 += " " + pal.tagSlow.Render(modifiedPillText)
+	}
 	var lines []string
 	lines = append(lines, line1)
 	if sv.Sheet.POV != "" || sv.Sheet.Status != "" || sv.BeatID != "" {
@@ -1277,6 +1586,19 @@ func buildManuscriptViewport(
 	width, colWidth, innerHeight, headerLines, drawerLines int,
 ) (viewport.Model, int, int, int, bool) {
 	leftPad, rightMargin, sideAnnotations := manuscriptMarginLayout(width, colWidth, st)
+	vp, totalLines, availLines := buildManuscriptViewportWithLayout(
+		pal, sv, st, colWidth, innerHeight, headerLines, drawerLines, rightMargin, sideAnnotations,
+	)
+	return vp, totalLines, availLines, leftPad, sideAnnotations
+}
+
+func buildManuscriptViewportWithLayout(
+	pal studioPalette,
+	sv SceneViewData,
+	st ViewState,
+	colWidth, innerHeight, headerLines, drawerLines, rightMargin int,
+	sideAnnotations bool,
+) (viewport.Model, int, int) {
 	proseWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
 	if !st.ZenMode && !sideAnnotations {
 		proseWidth = max(minProseWidth-proseGutterWidth-scrollbarGutter, proseWidth-scrollbarGutter)
@@ -1306,7 +1628,7 @@ func buildManuscriptViewport(
 		yOffset = centeredManuscriptOffset(activeStart, activeEnd, availLines, len(allLines))
 	}
 	vp.SetYOffset(yOffset)
-	return vp, len(allLines), availLines, leftPad, sideAnnotations
+	return vp, len(allLines), availLines
 }
 
 func centeredManuscriptOffset(activeStart, activeEnd, availLines, totalLines int) int {
@@ -1479,12 +1801,28 @@ func ComputeManuscriptScrollOffset(snap *DataSnapshot, st ViewState) int {
 	if len(sv.Scene.Paragraphs) == 0 {
 		return 0
 	}
+	st.ManualScroll = false
+	if st.SplitOpen && !st.ZenMode {
+		if _, rightW, ok := SplitRewriteWidths(width); ok {
+			rightColW := resolveColumnWidth(rightW, st.ColumnWidth)
+			rightBodyH := max(1, innerHeight-1)
+			_, headerLines := renderManuscriptHeader(pal, sv, st, rightColW)
+			drawerLines := countLines(renderManuscriptDrawers(pal, snap, st, sIdx, rightColW))
+			if drawerLines > 0 && headerLines+minProseViewportLines+drawerLines > rightBodyH {
+				drawerLines = 0
+			}
+			_, rightMargin, sideAnnotations := splitRightMarginLayout(rightW, rightColW, st)
+			vp, _, _ := buildManuscriptViewportWithLayout(
+				pal, sv, st, rightColW, rightBodyH, headerLines, drawerLines, rightMargin, sideAnnotations,
+			)
+			return vp.YOffset()
+		}
+	}
 	var headerLines, drawerLines int
 	if !st.ZenMode {
 		_, headerLines = renderManuscriptHeader(pal, sv, st, colWidth)
 		drawerLines = countLines(renderManuscriptDrawers(pal, snap, st, sIdx, colWidth))
 	}
-	st.ManualScroll = false
 	vp, _, _, _, _ := buildManuscriptViewport(
 		pal, sv, st, width, colWidth, innerHeight, headerLines, drawerLines,
 	)

@@ -9,6 +9,7 @@ import (
 	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
@@ -706,6 +707,256 @@ func TestRenderReferencePaneAllTabsAndBridge(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestRenderSplitNarrowStandardUltrawideAndStandalone(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+
+	baseScene := makeTestScene(ch1, 1, 1, "Arrival", []string{
+		"The old brass lantern trembled in the sudden northern gale outside Blackwood Station.",
+		"Julian stood quietly beside the iron gate with his ledger tucked beneath his arm.",
+		"A distant train whistle echoed across the darkened valley.",
+	})
+	if _, err := proj.SaveChapter(ch1, []core.Scene{baseScene}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "draft1"); err != nil {
+		t.Fatal(err)
+	}
+
+	liveScene := makeTestScene(ch1, 1, 1, "Arrival", []string{
+		"The lantern flared in the bitter wind outside Blackwood Station.",
+		"Julian waited beside the iron gate with his leather ledger.",
+		"A train whistle echoed across the valley.",
+	})
+	if _, err := proj.SaveChapter(ch1, []core.Scene{liveScene}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := comments.AddComment(proj, core.Comment{
+		TargetID:     liveScene.ID,
+		Scope:        core.ScopeParagraph,
+		SceneNum:     1,
+		ParagraphIdx: 0,
+		Kind:         core.KindReviewTag,
+		Tag:          core.ReviewTagSlow,
+		Author:       "Clara",
+		Body:         "Opening drags slightly.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := comments.AddComment(proj, core.Comment{
+		TargetID:     liveScene.ID,
+		Scope:        core.ScopeParagraph,
+		SceneNum:     1,
+		ParagraphIdx: 0,
+		Kind:         "comment",
+		Author:       "Editor",
+		Body:         "Sharpen lantern image.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("narrow 80x28 falls back to single pane with split paused pill", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+			Width:       80,
+			Height:      28,
+		})
+		assertFrameBounds(t, frame, 80, 28)
+		plain := ansi.Strip(frame)
+		if !strings.Contains(plain, "split paused: <100c") {
+			t.Fatalf("expected narrow fallback pill 'split paused: <100c' in:\n%s", plain)
+		}
+		if strings.Contains(plain, "1·Prose") || strings.Contains(plain, "◉ REF") || strings.Contains(plain, "○ REF") {
+			t.Fatalf("expected single pane (no reference pane chrome) at 80 cols:\n%s", plain)
+		}
+		if !strings.Contains(plain, "The lantern flared") {
+			t.Fatalf("expected live manuscript prose in narrow fallback:\n%s", plain)
+		}
+	})
+
+	t.Run("standard 130x36 renders 50/50 split suppresses spine and shows modified/zen", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			SpineOpen:   true,
+			RefDiff:     true,
+			RefAutoSync: true,
+			DraftPaused: true,
+			EditorDirty: true,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+			Width:       130,
+			Height:      36,
+		})
+		assertFrameBounds(t, frame, 130, 36)
+		plain := ansi.Strip(frame)
+		for _, want := range []string{
+			"[split]",
+			"1·Prose",
+			"2·Feedback",
+			"3·Context",
+			"REF",
+			"◉ LIVE",
+			"[MODIFIED]",
+			"[DIFF]",
+			"[SYNC]",
+			"old brass lantern",
+			"The lantern flared",
+		} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("standard split missing %q in:\n%s", want, plain)
+			}
+		}
+		if strings.Contains(plain, "SPINE") {
+			t.Fatalf("expected Spine rail to be auto-suppressed when Split is open:\n%s", plain)
+		}
+
+		// Live editor inside Split mode renders in right pane while left pane diffs against EditorLivePlain.
+		editFrame := RenderFrame(snap, ViewState{
+			View:            ViewManuscript,
+			SplitOpen:       true,
+			RefDiff:         true,
+			EditMode:        EditParagraph,
+			EditorTitle:     "Paragraph 1",
+			EditorView:      "Editing live draft text",
+			EditorDirty:     true,
+			EditorLivePlain: "Completely fresh opening sentence.",
+			Layers:          DefaultLayers(),
+			ColumnWidth:     ColWidth80,
+			Width:           130,
+			Height:          36,
+		})
+		assertFrameBounds(t, editFrame, 130, 36)
+		editPlain := ansi.Strip(editFrame)
+		for _, want := range []string{"1·Prose", "Editing live draft text", "[MODIFIED]", "[DIFF]"} {
+			if !strings.Contains(editPlain, want) {
+				t.Fatalf("split live-editor missing %q in:\n%s", want, editPlain)
+			}
+		}
+
+		// Zen mode temporarily hides Split.
+		zenFrame := RenderFrame(snap, ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			ZenMode:     true,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+			Width:       130,
+			Height:      36,
+		})
+		zenPlain := ansi.Strip(zenFrame)
+		if strings.Contains(zenPlain, "1·Prose") || strings.Contains(zenPlain, "◉ LIVE") {
+			t.Fatalf("expected Zen mode to temporarily hide Split:\n%s", zenPlain)
+		}
+	})
+
+	t.Run("ultrawide 200x40 renders right-pane outer margin alongside paragraphs", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			FocusPane:   PaneLeft,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+			Width:       200,
+			Height:      40,
+		})
+		assertFrameBounds(t, frame, 200, 40)
+		plain := ansi.Strip(frame)
+		for _, want := range []string{"◉ REF", "○ LIVE", "¶1", "old brass lantern", "The lantern flared"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("ultrawide split missing %q in:\n%s", want, plain)
+			}
+		}
+
+		leftW, rightW, ok := SplitRewriteWidths(200)
+		if !ok || leftW != 99 || rightW != 99 {
+			t.Fatalf("SplitRewriteWidths(200) = (%d, %d, %v), want (99, 99, true)", leftW, rightW, ok)
+		}
+
+		// Verify SLOW review tag and comment appear in the right pane's outer margin
+		// alongside paragraph 0 (to the right of the 80c prose column, not stacked below it).
+		foundSlowInMargin := false
+		foundCommentInMargin := false
+		foundRefOnLeft := false
+		rightPaneStart := leftW + splitGutterWidth
+		marginColThreshold := rightPaneStart + ColWidth80
+		for line := range strings.SplitSeq(plain, "\n") {
+			runes := []rune(line)
+			if len(runes) < rightPaneStart {
+				continue
+			}
+			leftHalf := string(runes[:leftW])
+			if strings.Contains(leftHalf, "old brass lantern") {
+				foundRefOnLeft = true
+			}
+			if len(runes) <= marginColThreshold {
+				continue
+			}
+			proseSlice := string(runes[rightPaneStart:marginColThreshold])
+			marginSlice := string(runes[marginColThreshold:])
+			if strings.Contains(proseSlice, "The lantern flared") && strings.Contains(marginSlice, "SLOW") {
+				foundSlowInMargin = true
+			}
+			if strings.Contains(marginSlice, "COMMENT") || strings.Contains(marginSlice, "Editor") ||
+				strings.Contains(marginSlice, "Sharpen") {
+				foundCommentInMargin = true
+			}
+		}
+		if !foundRefOnLeft {
+			t.Fatalf("expected baseline reference prose in left half of 200-col split:\n%s", plain)
+		}
+		if !foundSlowInMargin {
+			t.Fatalf("expected SLOW tag pill in right-pane outer margin alongside paragraph 0:\n%s", plain)
+		}
+		if !foundCommentInMargin {
+			t.Fatalf("expected paragraph 0 comment in right-pane outer margin:\n%s", plain)
+		}
+	})
+
+	t.Run("standalone 100x32 ViewReference renders full-width reference pane", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:   ViewReference,
+			Width:  100,
+			Height: 32,
+		})
+		assertFrameBounds(t, frame, 100, 32)
+		plain := ansi.Strip(frame)
+		for _, want := range []string{"◉ REF", "1·Prose", "2·Feedback", "3·Context", "old brass lantern"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("standalone ViewReference missing %q in:\n%s", want, plain)
+			}
+		}
+	})
+}
+
+func assertFrameBounds(t *testing.T, frame string, maxW, maxH int) {
+	t.Helper()
+	lines := strings.Split(frame, "\n")
+	if len(lines) > maxH {
+		t.Fatalf("frame height = %d, want <= %d", len(lines), maxH)
+	}
+	for i, line := range lines {
+		if w := lipgloss.Width(line); w > maxW {
+			t.Fatalf("line %d visual width = %d, want <= %d (plain=%q)", i, w, maxW, ansi.Strip(line))
+		}
+	}
 }
 
 func assertPaneGeometry(t *testing.T, rendered string, wantW, wantH, gotAvail int) {

@@ -12,7 +12,7 @@ import (
 
 const (
 	scrollbarGutter         = 2
-	topChromeTabCount       = 5
+	topChromeTabCount       = 6
 	statsBodyHeaderLines    = 2
 	panelPadTopRows         = 1
 	bibleHeaderRowIdx       = 4
@@ -139,16 +139,7 @@ func topBarInteractiveBounds(
 	st ViewState,
 	width int,
 ) ([]xHitSpan, xHitSpan, xHitSpan) {
-	tabs := []struct {
-		mode  ViewMode
-		label string
-	}{
-		{ViewManuscript, "1:Manuscript"},
-		{ViewBible, "2:Bible"},
-		{ViewOutline, "3:Outline"},
-		{ViewStats, "4:Stats"},
-		{ViewSearch, "5:Search"},
-	}
+	tabs := topBarTabs()
 	prefixW := lipgloss.Width(pal.brand.Render("✦ STUDIO")) + 1 +
 		lipgloss.Width(pal.header.Render(truncateRunes(title, topBarTitleLimit(width)))) + 1
 	x := prefixW
@@ -300,10 +291,10 @@ func (m *Model) handleTopBarRowClick(x int, pal studioPalette, width int) bool {
 		title = m.snap.Project.Manifest.Title
 	}
 	tabSpans, colSpan, followSpan := topBarInteractiveBounds(pal, title, m.snap, m.state, width)
-	modes := []ViewMode{ViewManuscript, ViewBible, ViewOutline, ViewStats, ViewSearch}
+	tabs := topBarTabs()
 	for i, sp := range tabSpans {
 		if sp.contains(x) {
-			m.setView(modes[i])
+			m.setView(tabs[i].mode)
 			return true
 		}
 	}
