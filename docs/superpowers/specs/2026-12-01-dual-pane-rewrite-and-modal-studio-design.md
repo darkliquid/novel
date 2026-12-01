@@ -133,7 +133,14 @@ Extends the existing Quick-Jump parser (`start`, `end`, `ch2`, `2.1`, `#5`, `act
 - `:w` — Save active rewrite draft
 - `:q!` — Discard active rewrite draft
 
-### 3.6 Mouse Support
+### 3.6 Full Configurability (`studio.keybindings`)
+Every single binding in the strict modal system — `NORMAL` motions, pane focus, mode entry, `REVIEW` tags, `INSERT` save/format, `command_palette`, the `leader` key itself, and every action in the Action Registry — is editable and assignable via `studio.keybindings` in `.novel.json` (project) or `~/.config/novel/config.json` (global), with the sane default set above applied automatically whenever no config entry exists:
+- **Unified format:** Each action ID maps to a list of key or sequence strings (e.g., `"toggle_split": ["<leader> r s"]`, `"command_palette": ["ctrl+p", "<leader> <leader>"]`, `"leader": ["space"]`).
+- **`<leader>` expansion:** Sequences written with `<leader>` resolve automatically against the configured `leader` key — so setting `"leader": [","]` rebinds the entire Which-Key tree to `,` in one line.
+- **Free promotion & demotion:** Any leader action can be assigned a direct top-level key (e.g., `"toggle_split": ["D"]`), and any direct key can be moved into a leader sequence (or disabled with `[]`).
+- **Dynamic UI sync:** Both the **Which-Key leader tree** and the **Command Palette** shortcut column are built dynamically from the resolved keymap at startup, so on-screen hints always match the user's config. `DefaultKeybindings()` exports the full canonical action-ID map with defaults.
+
+### 3.7 Mouse Support
 All mouse actions remain first-class:
 - Clicking inside the Left or Right pane switches pane focus immediately (and clicking the right editor pane while a draft is open resumes `INSERT`).
 - Clicking the Reference Pane's `1·Prose` / `2·Feedback` / `3·Context` header tabs switches tabs directly.
@@ -263,7 +270,7 @@ On `Ctrl+S` (in `INSERT`) or `Space b w` / `:w` (in `NORMAL`):
 1. **Unit Tests (`pkg/studio/`):**
    - `diff_test.go`: `DiffWords` exact keep/remove tokens, punctuation/spacing preservation, word delta & change percentage, empty baseline/live edge cases; `AlignParagraph` exact match, split-paragraph match, rewritten proportional fallback.
    - `rewrite_test.go`: `BaselineRef` resolution (`auto` → latest snapshot, `auto` → `pre-edit` fallback when no snapshots, pinned snapshot prefix matching, missing snapshot fallback); New-Scene Bridge Context (mid-chapter, chapter-start cross-chapter tail, chapter-end cross-chapter head, single-scene book); lazy cache hit/invalidation; `darlings.json` archival and loading.
-   - `whichkey_test.go`: Strict modal transitions (`NORMAL` ↔ `INSERT` ↔ `REVIEW` ↔ `COMMAND`), `Space` leader tree navigation & cancellation, fuzzy **Command Palette** (`Ctrl+P` from `NORMAL`/`INSERT`/`REVIEW`, fuzzy scoring & dynamic snapshot/theme entries, `Esc` restoring prior mode & unsaved buffer), `:` command parsing, custom `studio.keybindings` leader overrides, pause-without-discarding (`Esc` → `NORMAL` → `Ctrl+H` → `Ctrl+L` → `i`), dirty-buffer guards on scene switch/quit/empty clean-sheet.
+   - `whichkey_test.go`: Strict modal transitions (`NORMAL` ↔ `INSERT` ↔ `REVIEW` ↔ `COMMAND`), `Space` leader tree navigation & cancellation, fuzzy **Command Palette** (`Ctrl+P` from `NORMAL`/`INSERT`/`REVIEW`, fuzzy scoring & dynamic snapshot/theme entries, `Esc` restoring prior mode & unsaved buffer), `:` command parsing, custom `studio.keybindings` overrides (`<leader>` remapping, promoting a leader action to a direct key, disabling with `[]`, dynamic Which-Key & Palette hint sync), pause-without-discarding (`Esc` → `NORMAL` → `Ctrl+H` → `Ctrl+L` → `i`), dirty-buffer guards on scene switch/quit/empty clean-sheet.
    - `studio_test.go`: Full-scene & clean-sheet save pipeline (lease acquisition, `SaveChapterVersion`, `SaveChapter`, `attribution.RecordDiff`, `ViewReference` Follow sync on `.novel/studio-state.json` updates, mouse focus & tab clicks).
    - `layouts_test.go`: Verify `PresetRewrite` output for `tmux`, `zellij`, and `herdr`.
 2. **Non-Interactive `--once` Visual Verification:**
