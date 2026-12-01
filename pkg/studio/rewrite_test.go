@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/lock"
@@ -1376,6 +1377,195 @@ func typeEditorText(m *Model, text string) {
 			continue
 		}
 		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+}
+
+func TestSceneRewriteReviewRegressions(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	if _, err := proj.SaveChapter(ch1, []core.Scene{
+		makeTestScene(ch1, 1, 1, "Arrival", []string{"Clara stepped onto the frosted platform."}),
+		makeTestScene(ch1, 1, 2, "Departure", []string{"The iron bell rang twice across the yard."}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ch2, err := proj.CreateChapter("Second Chapter", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proj.SaveChapter(ch2, []core.Scene{
+		makeTestScene(ch2, 2, 1, "Harbor", []string{"Salt mist clung to the quay."}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	if _, err := bible.UpsertNote(proj, g, core.Note{
+		Type:  core.NoteTypeCharacter,
+		Title: "Clara",
+		Body:  "Clockmaker of Blackwood.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  130,
+		Height: 36,
+	})
+	lockMgr := lock.NewManager(proj.Root)
+	hasLease := func(res string) bool {
+		leases, lErr := lockMgr.ListLeases(t.Context())
+		if lErr != nil {
+			t.Fatalf("ListLeases: %v", lErr)
+		}
+		for _, l := range leases {
+			if l.Resource == res {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. Syntax-only "***" in EditSceneClean and empty EditScene are rejected before writing versions or deleting scenes.
+	m.beginSceneRewrite(true)
+	typeEditorText(m, "***")
+	if m.commitSceneRewrite() {
+		t.Fatal("expected syntax-only '***' in EditSceneClean to be rejected")
+	}
+	if !strings.Contains(m.State().StatusBanner, "no prose paragraphs") {
+		t.Fatalf("unexpected banner for '***' clean-sheet: %q", m.State().StatusBanner)
+	}
+	m.discardSceneRewrite()
+
+	m.beginSceneRewrite(false)
+	m.editor.SetValue("   \n\n  ")
+	if m.commitSceneRewrite() {
+		t.Fatal("expected empty EditScene buffer to be rejected")
+	}
+	if !strings.Contains(m.State().StatusBanner, "no prose paragraphs") {
+		t.Fatalf("unexpected banner for empty EditScene: %q", m.State().StatusBanner)
+	}
+	if ver, vErr := snapshot.LatestChapterVersion(proj, ch1); vErr != nil || ver != "" {
+		t.Fatalf("expected zero .novel/versions/%s files after rejected commits, got (%q, %v)", ch1, ver, vErr)
+	}
+	chCheck, err := proj.LoadChapter(ch1, 1)
+	if err != nil || len(chCheck.Scenes) != 2 {
+		t.Fatalf("expected 2 intact scenes on disk after rejected commits, got %d (err=%v)", len(chCheck.Scenes), err)
+	}
+	m.discardSceneRewrite()
+
+	// 2. Active edit blocks mouse input; paused draft allows mouse input (hasActiveModalInput() == false).
+	m.beginSceneRewrite(true)
+	if !m.hasActiveModalInput() {
+		t.Fatal("expected hasActiveModalInput()=true while actively editing scene rewrite")
+	}
+	typeEditorText(m, "Fresh paused draft prose.")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.State().DraftPaused || m.hasActiveModalInput() {
+		t.Fatalf("expected hasActiveModalInput()=false while DraftPaused, got paused=%v modal=%v",
+			m.State().DraftPaused, m.hasActiveModalInput())
+	}
+
+	// 3. Ctrl+P running a normal action (view_bible) while DraftPaused preserves buffer, DraftPaused, and lease.
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	if !m.State().PaletteOpen {
+		t.Fatal("expected Ctrl+P to open palette while DraftPaused")
+	}
+	for _, r := range "view_bible" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().View != ViewBible || !m.State().DraftPaused || m.State().EditMode != EditSceneClean ||
+		!m.State().EditorDirty || !hasLease(ch1) {
+		t.Fatalf(
+			"expected palette view_bible while DraftPaused to preserve draft+lease, "+
+				"got view=%s paused=%v edit=%v dirty=%v lease=%v",
+			m.State().View, m.State().DraftPaused, m.State().EditMode, m.State().EditorDirty, hasLease(ch1),
+		)
+	}
+	if m.editor.Focused() {
+		t.Fatal("expected editor to remain blurred after palette action while DraftPaused")
+	}
+
+	// 4. Opening Bible form or SceneSheet form while dirty-paused is guarded (does not lock out input or drop draft).
+	m.beginBibleNoteEditWithFocus(false)
+	if m.State().EditMode != EditSceneClean || !m.State().DraftPaused ||
+		!strings.Contains(m.State().StatusBanner, "before editing forms") {
+		t.Fatalf("expected dirty-paused Bible form guard, got edit=%v paused=%v banner=%q",
+			m.State().EditMode, m.State().DraftPaused, m.State().StatusBanner)
+	}
+	m.beginSceneSheetEdit()
+	if m.State().EditMode != EditSceneClean || !m.State().DraftPaused ||
+		!strings.Contains(m.State().StatusBanner, "before editing forms") {
+		t.Fatalf("expected dirty-paused SceneSheet form guard, got edit=%v paused=%v banner=%q",
+			m.State().EditMode, m.State().DraftPaused, m.State().StatusBanner)
+	}
+
+	// 5. Attempting to start rewrite on another scene or insert paragraph while dirty-paused is guarded;
+	// resumeSceneRewrite() restores ViewManuscript + original draftSceneID.
+	m.state.SceneIdx = 1
+	m.beginSceneRewrite(false)
+	if m.State().EditMode != EditSceneClean || !m.State().DraftPaused ||
+		!strings.Contains(m.State().StatusBanner, ":w to save or :q! to discard first") {
+		t.Fatalf("expected dirty-paused clobber guard on different scene, got edit=%v paused=%v banner=%q",
+			m.State().EditMode, m.State().DraftPaused, m.State().StatusBanner)
+	}
+	m.beginManuscriptEdit(EditInsertBelow)
+	if m.State().EditMode != EditSceneClean || !m.State().DraftPaused ||
+		!strings.Contains(m.State().StatusBanner, ":w to save or :q! to discard first") {
+		t.Fatalf("expected dirty-paused clobber guard on EditInsertBelow, got edit=%v paused=%v banner=%q",
+			m.State().EditMode, m.State().DraftPaused, m.State().StatusBanner)
+	}
+	if cmd := m.resumeSceneRewrite(); cmd == nil {
+		t.Fatal("expected resumeSceneRewrite() to return focus cmd")
+	}
+	if m.State().View != ViewManuscript || m.State().SceneIdx != 0 ||
+		m.State().DraftPaused || m.State().Mode != ModeInsert {
+		t.Fatalf(
+			"expected resumeSceneRewrite to restore ViewManuscript & scene 0, got view=%s idx=%d paused=%v mode=%v",
+			m.State().View, m.State().SceneIdx, m.State().DraftPaused, m.State().Mode,
+		)
+	}
+
+	// 6. Lease acquisition atomicity: failing to acquire ch2 lease preserves ch1 lease.
+	if _, lErr := lockMgr.AcquireLease(t.Context(), ch2, "other-agent", editorLeaseTTL); lErr != nil {
+		t.Fatal(lErr)
+	}
+	if m.acquireEditLease(ch2) {
+		t.Fatal("expected acquireEditLease(ch2) to fail when held by another owner")
+	}
+	if !hasLease(ch1) || m.activeLeaseResource != ch1 {
+		t.Fatalf("expected failed acquireEditLease(ch2) to keep ch1 lease intact, got active=%q lease=%v",
+			m.activeLeaseResource, hasLease(ch1))
+	}
+	m.discardSceneRewrite()
+
+	// 7. Clean (unmodified) paused rewrite cleanly discards when opening Bible form, leaving DraftPaused==false.
+	m.beginSceneRewrite(true)
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.State().DraftPaused || m.State().EditorDirty {
+		t.Fatalf("expected clean paused draft, got paused=%v dirty=%v", m.State().DraftPaused, m.State().EditorDirty)
+	}
+	m.state.View = ViewBible
+	m.beginBibleNoteEditWithFocus(false)
+	if m.State().EditMode != EditBibleNote || m.State().DraftPaused ||
+		effectiveStudioMode(m.State()) != ModeInsert {
+		t.Fatalf("expected clean paused draft to open Bible form cleanly, got edit=%v paused=%v mode=%v",
+			m.State().EditMode, m.State().DraftPaused, effectiveStudioMode(m.State()))
+	}
+	// Esc closes the Bible form (proving form input is NOT locked out).
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().EditMode != EditNone {
+		t.Fatalf("expected Esc to close Bible form, got edit=%v", m.State().EditMode)
 	}
 }
 

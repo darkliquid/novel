@@ -275,7 +275,7 @@ func (m *Model) handlePaletteMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.C
 }
 
 func (m *Model) hasActiveModalInput() bool {
-	return m.state.EditMode != EditNone || m.state.PromptMode != PromptNone ||
+	return (m.state.EditMode != EditNone && !m.state.DraftPaused) || m.state.PromptMode != PromptNone ||
 		m.bibleFilterInput.Focused() || m.searchInput.Focused() || m.jumpInput.Focused()
 }
 

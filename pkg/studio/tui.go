@@ -366,15 +366,7 @@ func (m *Model) cancelActiveEdit() {
 	m.releaseEditLease()
 	m.bibleForm = nil
 	m.sceneSheetForm = nil
-	m.editorOriginal = ""
-	m.draftSceneID = ""
-	m.confirmEscSingle = false
-	m.state.EditMode = EditNone
-	m.state.DraftPaused = false
-	m.state.EditorDirty = false
-	m.state.HasEditorLivePlain = false
-	m.state.EditorLivePlain = ""
-	m.state.EditorView = ""
+	m.clearManuscriptEditorState()
 }
 
 func isSafeDuringEdit(actionID string, editMode EditKind) bool {
@@ -404,7 +396,8 @@ func (m *Model) closeCommandPalette(restoreFocus bool) tea.Cmd {
 	m.state.PaletteEntries = nil
 	m.state.Mode = m.palettePrevMode
 	m.syncMode()
-	if restoreFocus && m.state.Mode == ModeInsert && isManuscriptEditMode(m.state.EditMode) {
+	if restoreFocus && m.state.Mode == ModeInsert && m.state.EditMode != EditNone &&
+		!m.state.DraftPaused && isManuscriptEditMode(m.state.EditMode) {
 		cmd := m.editor.Focus()
 		m.state.EditorView = m.editor.View()
 		return cmd
@@ -425,13 +418,14 @@ func (m *Model) runSelectedPaletteEntry() tea.Cmd {
 	}
 	idx := clampIndex(m.state.PaletteIdx, len(m.state.PaletteEntries))
 	entry := m.state.PaletteEntries[idx]
-	if m.state.EditMode != EditNone && !isSafeDuringEdit(entry.ActionID, m.state.EditMode) {
+	if m.state.EditMode != EditNone && !m.state.DraftPaused && !isSafeDuringEdit(entry.ActionID, m.state.EditMode) {
 		m.cancelActiveEdit()
 	}
 	m.closeCommandPalette(false)
 	actionCmd := m.executeActionID(entry.ActionID)
 	m.syncMode()
-	if m.state.Mode == ModeInsert && isManuscriptEditMode(m.state.EditMode) && !m.editor.Focused() {
+	if m.state.Mode == ModeInsert && !m.state.DraftPaused &&
+		isManuscriptEditMode(m.state.EditMode) && !m.editor.Focused() {
 		focusCmd := m.editor.Focus()
 		m.state.EditorView = m.editor.View()
 		return tea.Batch(actionCmd, focusCmd)
@@ -1008,6 +1002,9 @@ func (m *Model) toggleZenMode() {
 		m.state.StatusBanner = fmt.Sprintf("zen mode ON (press %s to restore chrome)", zenKey)
 	} else {
 		m.state.StatusBanner = "zen mode OFF"
+	}
+	if m.state.EditMode != EditNone {
+		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
 	}
 	m.keepManuscriptCursorVisible()
 	m.broadcastFocus()

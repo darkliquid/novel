@@ -46,16 +46,19 @@ const (
 )
 
 const (
-	editorLeaseTTL       = 5 * time.Minute
-	editorLockTimeout    = 2 * time.Second
-	editorMinHeight      = 6
-	editorHeightReserve  = 14
-	editorCardChrome     = 6
-	promptInputPad       = 38
-	cleanSheetHolder     = "Clean-sheet rewrite — Draft 1 is on the left. Esc to browse left pane, Ctrl+S to save."
-	rewritePausedBanner  = "rewrite paused — i:resume  Space b w / :w:save  Space b x / :q!:discard"
-	dirtySingleEscBanner = "Unsaved changes — press Esc again to discard, Ctrl+S to save"
-	emptyCleanSaveBanner = "Clean-sheet buffer is empty — write prose first or :q! to cancel"
+	editorLeaseTTL                = 5 * time.Minute
+	editorLockTimeout             = 2 * time.Second
+	editorMinHeight               = 6
+	editorHeightReserve           = 14
+	editorCardChrome              = 6
+	promptInputPad                = 38
+	cleanSheetHolder              = "Clean-sheet rewrite — Draft 1 is on the left. Esc to browse left pane, Ctrl+S to save."
+	rewritePausedBanner           = "rewrite paused — i:resume  Space b w / :w:save  Space b x / :q!:discard"
+	dirtySingleEscBanner          = "Unsaved changes — press Esc again to discard, Ctrl+S to save"
+	emptyCleanSaveBanner          = "Clean-sheet buffer is empty — write prose first or :q! to cancel"
+	emptySceneProseBanner         = "Scene buffer has no prose paragraphs — write prose first or :q! to cancel"
+	pausedDraftFormGuardBanner    = "Unsaved rewrite — :w to save or :q! to discard before editing forms"
+	pausedDraftClobberGuardBanner = "Unsaved rewrite — :w to save or :q! to discard first"
 )
 
 func isSceneRewriteMode(k EditKind) bool {
@@ -114,9 +117,7 @@ func (m *Model) acquireEditLease(resource string) bool {
 	if m.projectRoot == "" || m.snap == nil || m.snap.Project == nil {
 		return true
 	}
-	if m.activeLeaseResource != "" && m.activeLeaseResource != resource {
-		m.releaseEditLease()
-	}
+	prevRes, prevTok := m.activeLeaseResource, m.activeLeaseToken
 	mgr := lock.NewManager(m.projectRoot)
 	if _, err := mgr.CheckExternalLocks(); err != nil {
 		m.state.StatusBanner = err.Error()
@@ -132,6 +133,9 @@ func (m *Model) acquireEditLease(resource string) bool {
 	}
 	m.activeLeaseResource = resource
 	m.activeLeaseToken = lease.Token
+	if prevRes != "" && prevRes != resource {
+		_ = mgr.ReleaseLease(ctx, prevRes, prevTok)
+	}
 	return true
 }
 
@@ -174,8 +178,15 @@ func (m *Model) beginManuscriptEdit(kind EditKind) tea.Cmd {
 	if m.snap == nil || len(m.snap.Scenes) == 0 {
 		return nil
 	}
-	if m.state.DraftPaused && isSceneRewriteMode(m.state.EditMode) && kind == EditParagraph {
-		return m.resumeSceneRewrite()
+	if m.state.DraftPaused && isSceneRewriteMode(m.state.EditMode) {
+		if kind == EditParagraph {
+			return m.resumeSceneRewrite()
+		}
+		if m.state.EditorDirty {
+			m.state.StatusBanner = pausedDraftClobberGuardBanner
+			return nil
+		}
+		m.discardSceneRewrite()
 	}
 	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	sv := m.snap.Scenes[sIdx]
@@ -224,15 +235,21 @@ func (m *Model) beginSceneRewrite(clean bool) tea.Cmd {
 	}
 	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	sv := m.snap.Scenes[sIdx]
-	if m.state.DraftPaused && isSceneRewriteMode(m.state.EditMode) && m.draftSceneID == sv.Scene.ID {
-		if !clean || m.state.EditorDirty {
-			return m.resumeSceneRewrite()
+	if m.state.DraftPaused && isSceneRewriteMode(m.state.EditMode) {
+		if m.draftSceneID == sv.Scene.ID {
+			if !clean || m.state.EditorDirty {
+				return m.resumeSceneRewrite()
+			}
+		} else if m.state.EditorDirty {
+			m.state.StatusBanner = pausedDraftClobberGuardBanner
+			return nil
 		}
 	}
 	if !m.acquireEditLease(sv.ChapterID) {
 		return nil
 	}
 	m.capturePreEditChapter(sv.ChapterID)
+	m.state.View = ViewManuscript
 	if m.state.Width >= minSplitWidth {
 		m.state.SplitOpen = true
 		m.state.SpineOpen = false
@@ -293,12 +310,21 @@ func (m *Model) resumeSceneRewrite() tea.Cmd {
 	if !isSceneRewriteMode(m.state.EditMode) {
 		return nil
 	}
+	m.state.View = ViewManuscript
+	if m.snap != nil && m.draftSceneID != "" {
+		if idx := m.snap.FindSceneIndex(m.draftSceneID); idx >= 0 {
+			m.state.SceneIdx = idx
+			m.state.OutlineIdx = idx
+		}
+	}
+	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
 	cmd := m.editor.Focus()
 	m.state.DraftPaused = false
 	m.state.FocusPane = PaneRight
 	m.state.Mode = ModeInsert
 	m.state.EditorView = m.editor.View()
 	m.state.StatusBanner = ""
+	m.refreshRefBaseline()
 	return cmd
 }
 
@@ -315,8 +341,18 @@ func (m *Model) discardSceneRewrite() {
 }
 
 func (m *Model) commitSceneRewrite() bool {
-	if m.state.EditMode == EditSceneClean && strings.TrimSpace(m.editor.Value()) == "" {
+	rawVal := m.editor.Value()
+	if m.state.EditMode == EditSceneClean && strings.TrimSpace(rawVal) == "" {
 		m.state.StatusBanner = emptyCleanSaveBanner
+		return false
+	}
+	parsedParas, err := storage.ParseMarkdownParagraphs(rawVal)
+	if err != nil {
+		m.state.StatusBanner = "parse failed: " + err.Error()
+		return false
+	}
+	if len(parsedParas) == 0 {
+		m.state.StatusBanner = emptySceneProseBanner
 		return false
 	}
 	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
@@ -334,19 +370,14 @@ func (m *Model) commitSceneRewrite() bool {
 		m.state.StatusBanner = "open failed: " + err.Error()
 		return false
 	}
-	m.ensureSessionSnapshot(proj)
-	_, _ = snapshot.SaveChapterVersion(proj, sv.ChapterID, "studio-rewrite")
-
-	parsedParas, err := storage.ParseMarkdownParagraphs(m.editor.Value())
-	if err != nil {
-		m.state.StatusBanner = "parse failed: " + err.Error()
-		return false
-	}
 	ch, scenes, scenePos, ok := loadChapterAndScenePos(proj, sv.ChapterID, sv.Scene.SceneInChap)
 	if !ok {
 		m.state.StatusBanner = "scene not found on disk"
 		return false
 	}
+	m.ensureSessionSnapshot(proj)
+	_, _ = snapshot.SaveChapterVersion(proj, sv.ChapterID, "studio-rewrite")
+
 	beforePlain := ch.Scenes[scenePos].PlainText
 	ch.Scenes[scenePos].Paragraphs = parsedParas
 	ch.Scenes[scenePos].PlainText = joinParagraphsPlain(parsedParas)
@@ -430,6 +461,9 @@ func (m *Model) capturePreEditChapter(chapterID string) {
 		}
 		sc := sv.Scene
 		sc.Paragraphs = slices.Clone(sv.Scene.Paragraphs)
+		for i := range sc.Paragraphs {
+			sc.Paragraphs[i].EntityRefs = slices.Clone(sc.Paragraphs[i].EntityRefs)
+		}
 		scenes = append(scenes, sc)
 	}
 	if len(scenes) > 0 {
@@ -540,12 +574,27 @@ func (m *Model) archiveActiveParagraphDarling() {
 	m.state.StatusBanner = fmt.Sprintf("Archived ¶%d to darlings.json", pIdx+1)
 }
 
+func (m *Model) guardOrClearPausedDraftForForm() bool {
+	if !m.state.DraftPaused || !isSceneRewriteMode(m.state.EditMode) {
+		return true
+	}
+	if m.state.EditorDirty {
+		m.state.StatusBanner = pausedDraftFormGuardBanner
+		return false
+	}
+	m.discardSceneRewrite()
+	return true
+}
+
 func (m *Model) beginBibleNoteEdit() tea.Cmd {
 	return m.beginBibleNoteEditWithFocus(false)
 }
 
 func (m *Model) beginBibleNoteEditWithFocus(focusBody bool) tea.Cmd {
 	if m.snap == nil || len(m.snap.Notes) == 0 {
+		return nil
+	}
+	if !m.guardOrClearPausedDraftForForm() {
 		return nil
 	}
 	nIdx := clampIndex(m.state.NoteIdx, len(m.snap.Notes))
@@ -555,10 +604,12 @@ func (m *Model) beginBibleNoteEditWithFocus(focusBody bool) tea.Cmd {
 	}
 	editSt := m.state
 	editSt.EditMode = EditBibleNote
+	editSt.DraftPaused = false
 	w, h := formDimensionsForState(m.snap, editSt)
 	m.bibleForm = newBibleFormState(n, w, h, focusBody)
 	m.sceneSheetForm = nil
 	m.state.EditMode = EditBibleNote
+	m.state.DraftPaused = false
 	m.state.EditorTitle = fmt.Sprintf("Editing Note Form: %s (%s)", n.Title, n.ID)
 	m.state.EditorView = m.bibleForm.form.View()
 	return nil
@@ -568,6 +619,9 @@ func (m *Model) beginSceneSheetEdit() tea.Cmd {
 	if m.snap == nil || len(m.snap.Scenes) == 0 {
 		return nil
 	}
+	if !m.guardOrClearPausedDraftForForm() {
+		return nil
+	}
 	sIdx := clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
 	sv := m.snap.Scenes[sIdx]
 	if !m.acquireEditLease(sv.ChapterID) {
@@ -575,10 +629,12 @@ func (m *Model) beginSceneSheetEdit() tea.Cmd {
 	}
 	editSt := m.state
 	editSt.EditMode = EditSceneSheet
+	editSt.DraftPaused = false
 	w, h := formDimensionsForState(m.snap, editSt)
 	m.sceneSheetForm = newSceneSheetFormState(sv, w, h)
 	m.bibleForm = nil
 	m.state.EditMode = EditSceneSheet
+	m.state.DraftPaused = false
 	m.state.EditorTitle = fmt.Sprintf("Editing Scene Sheet Form: %s", sv.Scene.ID)
 	m.state.EditorView = m.sceneSheetForm.form.View()
 	return nil
