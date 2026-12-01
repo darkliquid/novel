@@ -26,7 +26,7 @@ func resetStudioCLIFlags(t *testing.T) {
 	origFollow := studioFollow
 	origListPreset := studioKeysListPreset
 	origExportPreset := studioKeysExportPreset
-	origMigProj := studioKeysMigrateProject
+	origMigLocal := studioKeysMigrateLocal
 	origMigGlobal := studioKeysMigrateGlobal
 	origMigDry := studioKeysMigrateDryRun
 	origMigPreset := studioKeysMigratePreset
@@ -44,7 +44,7 @@ func resetStudioCLIFlags(t *testing.T) {
 		studioFollow = origFollow
 		studioKeysListPreset = origListPreset
 		studioKeysExportPreset = origExportPreset
-		studioKeysMigrateProject = origMigProj
+		studioKeysMigrateLocal = origMigLocal
 		studioKeysMigrateGlobal = origMigGlobal
 		studioKeysMigrateDryRun = origMigDry
 		studioKeysMigratePreset = origMigPreset
@@ -62,7 +62,7 @@ func resetStudioCLIFlags(t *testing.T) {
 	studioFollow = true
 	studioKeysListPreset = ""
 	studioKeysExportPreset = studio.KeymapPresetModal
-	studioKeysMigrateProject = false
+	studioKeysMigrateLocal = false
 	studioKeysMigrateGlobal = false
 	studioKeysMigrateDryRun = false
 	studioKeysMigratePreset = studio.KeymapPresetModal
@@ -342,16 +342,94 @@ func TestStudioKeysMigrateDryRunWriteBackupAndJSON(t *testing.T) {
 	}
 
 	// 4. Error handling for conflicting flags and invalid preset.
-	studioKeysMigrateProject = true
+	studioKeysMigrateLocal = true
 	studioKeysMigrateGlobal = true
 	if err := runStudioKeysMigrate(&out); err == nil {
-		t.Fatalf("expected error when combining --project and --global")
+		t.Fatalf("expected error when combining --local and --global")
 	}
-	studioKeysMigrateProject = false
+	studioKeysMigrateLocal = false
 	studioKeysMigrateGlobal = false
 	studioKeysMigratePreset = "invalid"
 	if err := runStudioKeysMigrate(&out); err == nil {
 		t.Fatalf("expected error for invalid migrate --preset")
+	}
+}
+
+func TestStudioKeysMigrateCobraFlagsNoProjectShadowing(t *testing.T) {
+	resetStudioCLIFlags(t)
+
+	projDir := filepath.Join(t.TempDir(), "cobra-migrate-novel")
+	proj, err := storage.InitProject(projDir, "Cobra Migrate", "Author", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projCfgPath := storage.ProjectConfigPath(proj.Root)
+	projCfg := `{
+  "studio": {
+    "keybindings": {
+      "edit": ["f9"]
+    }
+  }
+}
+`
+	if err := os.WriteFile(projCfgPath, []byte(projCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	globalCfgPath := filepath.Join(t.TempDir(), "global-config.json")
+	globalCfg := `{
+  "studio": {
+    "keybindings": {
+      "jump": ["ctrl+g"]
+    }
+  }
+}
+`
+	if err := os.WriteFile(globalCfgPath, []byte(globalCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NOVEL_USER_CONFIG", globalCfgPath)
+	t.Setenv("NOVEL_PROJECT", "")
+
+	var out, errBuf bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&errBuf)
+	t.Cleanup(func() {
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+	})
+
+	// 1. novel -p <dir> studio keys migrate --local --dry-run parses -p without shadowing.
+	rootCmd.SetArgs([]string{"-p", proj.Root, "studio", "keys", "migrate", "--local", "--dry-run"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("rootCmd execute (-p <dir> studio keys migrate --local --dry-run) failed: %v\nstderr=%s",
+			err, errBuf.String())
+	}
+	localOut := out.String()
+	for _, want := range []string{"Dry-run", projCfgPath, "edit -> insert"} {
+		if !strings.Contains(localOut, want) {
+			t.Fatalf("expected %q in --local dry-run output:\n%s", want, localOut)
+		}
+	}
+
+	// 2. novel studio keys migrate --global --dry-run targets NOVEL_USER_CONFIG.
+	studioKeysMigrateLocal = false
+	studioKeysMigrateGlobal = false
+	studioKeysMigrateDryRun = false
+	flagProject = "."
+	out.Reset()
+	errBuf.Reset()
+	rootCmd.SetArgs([]string{"studio", "keys", "migrate", "--global", "--dry-run"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("rootCmd execute (studio keys migrate --global --dry-run) failed: %v\nstderr=%s",
+			err, errBuf.String())
+	}
+	globalOut := out.String()
+	for _, want := range []string{"Dry-run", globalCfgPath, "jump -> command"} {
+		if !strings.Contains(globalOut, want) {
+			t.Fatalf("expected %q in --global dry-run output:\n%s", want, globalOut)
+		}
 	}
 }
 

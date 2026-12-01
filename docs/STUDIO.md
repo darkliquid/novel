@@ -75,7 +75,7 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | **`Space l c`** | `:comments` | `comments` *(default ON)* | [`comments`](../pkg/comments/comments.go) | Displays anchored todos, continuity notes, and `⚠ SYNC_CONFLICT` warnings alongside their paragraph in the right margin (or inline when narrow). |
 | **`Space l t`** | `:tags` | `tags` *(default ON)* | [`comments`](../pkg/comments/review.go) | Toggles paragraph review tags (`SLOW`, `CONFUSING`, `CLUNKY`) in the right margin (or inline when narrow). |
 | **`Space l l`** | `:lint` | `lint` *(default OFF)* | [`AnalyzeNative`](../pkg/lint/native.go) | On-demand fiction diagnostics (filter words/1k, `-ly` adverbs/1k, crutch words, AI-tell pattern hits). |
-| **`v`** / **`Space c v`** | `:review` | `quick review` | [`comments`](../pkg/comments/review.go) | Enters **`REVIEW`** mode for single-key paragraph tagging (`s`/`u`/`y`) and comments (`c`). |
+| **`v`** / **`Space c v`** | — *(use `v`, `Space c v`, or `Ctrl+P`)* | `quick review` | [`comments`](../pkg/comments/review.go) | Enters **`REVIEW`** mode for single-key paragraph tagging (`s`/`u`/`y`) and comments (`c`). |
 | **`Space l z`** | `:zen` | `zen` | Manuscript View | **Zen Mode** — strips all bars, progress strips, cards, drawers, and overlay layers to show only centered manuscript prose (when paired with `REVIEW` mode, review tags and comments remain visible). |
 
 ---
@@ -138,7 +138,7 @@ Press **`Ctrl+P`** from **any view and any mode**—including `NORMAL`, `REVIEW`
 
 Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jumps and named commands:
 
-- **Navigation & Review Jumps:** `start`, `end`, `ch2` (or `c2`), `2.1` (chapter.scene), `#5` (or `5` / `s5`), `act2` (or `a2`), `p8` (or `¶8`, `:8`), `tag` / `next-tag`, `prev-tag`, `slow`, `confusing`, `clunky`.
+- **Navigation & Review Jumps:** `start`, `end`, `ch2` (or `c2`), `2.1` (chapter.scene), `#5` (or `5` / `s5`), `act2` (or `a2`), `p8` (or `¶8`, `:8`), `tag` / `next-tag` / `review` (next tagged ¶), `prev-tag`, `slow`, `confusing`, `clunky`.
 - **Views & Layout Commands:** `:manuscript`, `:bible`, `:outline`, `:stats`, `:search`, `:corkboard`, `:entities`, `:attribution`, `:comments`, `:tags`, `:lint`, `:zen`, `:spine` (or `:toc`), `:width`, `:follow`.
 - **Actions & Themes:** `:comment`, `:resolve`, `:new-scene`, `:new-note`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
 
@@ -203,14 +203,14 @@ novel studio keys export --preset modal
 novel studio keys export --preset classic
 
 # Migrate legacy keybinding IDs (edit->insert, jump->command, toggle_review->enter_review, new_item->new_scene)
-novel studio keys migrate --dry-run                 # preview without writing
-novel studio keys migrate --project                 # migrate <project>/.novel.json (creates .bak)
-novel studio keys migrate --global                  # migrate ~/.config/novel/config.json (creates .bak)
-novel studio keys migrate --file ./custom.json      # migrate an explicit config file
-novel studio keys migrate --preset classic --json   # set preset and emit structured JSON report
+novel studio keys migrate --dry-run                      # preview without writing
+novel -p ./my-book studio keys migrate --local           # migrate <project>/.novel.json (creates .bak)
+novel studio keys migrate --global                       # migrate ~/.config/novel/config.json (creates .bak)
+novel studio keys migrate --file ./custom.json           # migrate an explicit config file
+novel studio keys migrate --preset classic --json        # set preset and emit structured JSON report
 ```
 
-`novel studio keys migrate` preserves all sibling/unknown config fields, writes a `.bak` backup before modifying the file, renames legacy action IDs to canonical IDs, and warns about any direct custom keys that collide with modal `NORMAL` core keys.
+Pass the global `-p <dir>` / `--project <dir>` flag as usual to target a project directory from outside it. `novel studio keys migrate` preserves all sibling/unknown config fields, writes a `.bak` backup before modifying the file, renames legacy action IDs to canonical IDs, and warns about any direct custom keys that collide with modal `NORMAL` core keys.
 
 ### Themes
 

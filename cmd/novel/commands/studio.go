@@ -24,34 +24,34 @@ const (
 )
 
 var (
-	studioScene              string
-	studioNote               string
-	studioPara               int
-	studioLayers             string
-	studioFollow             bool
-	studioOnce               bool
-	studioWidth              int
-	studioHeight             int
-	studioColWidth           string
-	studioKeymap             string
-	studioFocusView          string
-	studioFocusCh            string
-	studioFocusScene         string
-	studioFocusPara          int
-	studioFocusNote          string
-	studioFocusLayers        string
-	studioHighlight          string
-	studioSearch             string
-	studioPreset             string
-	studioAgent              string
-	studioOutputFile         string
-	studioKeysListPreset     string
-	studioKeysExportPreset   string
-	studioKeysMigrateProject bool
-	studioKeysMigrateGlobal  bool
-	studioKeysMigrateDryRun  bool
-	studioKeysMigratePreset  string
-	studioKeysMigrateFile    string
+	studioScene             string
+	studioNote              string
+	studioPara              int
+	studioLayers            string
+	studioFollow            bool
+	studioOnce              bool
+	studioWidth             int
+	studioHeight            int
+	studioColWidth          string
+	studioKeymap            string
+	studioFocusView         string
+	studioFocusCh           string
+	studioFocusScene        string
+	studioFocusPara         int
+	studioFocusNote         string
+	studioFocusLayers       string
+	studioHighlight         string
+	studioSearch            string
+	studioPreset            string
+	studioAgent             string
+	studioOutputFile        string
+	studioKeysListPreset    string
+	studioKeysExportPreset  string
+	studioKeysMigrateLocal  bool
+	studioKeysMigrateGlobal bool
+	studioKeysMigrateDryRun bool
+	studioKeysMigratePreset string
+	studioKeysMigrateFile   string
 )
 
 var studioCmd = &cobra.Command{
@@ -540,8 +540,8 @@ func resolveStudioKeysPreset(override, configured string) (string, error) {
 }
 
 func resolveStudioMigrateTarget() (string, error) {
-	if studioKeysMigrateProject && studioKeysMigrateGlobal {
-		return "", errors.New("cannot combine --project and --global")
+	if studioKeysMigrateLocal && studioKeysMigrateGlobal {
+		return "", errors.New("cannot combine --local and --global")
 	}
 	if strings.TrimSpace(studioKeysMigrateFile) != "" {
 		return filepath.Abs(studioKeysMigrateFile)
@@ -555,7 +555,7 @@ func resolveStudioMigrateTarget() (string, error) {
 	}
 	if proj, err := openProj(); err == nil {
 		return storage.ProjectConfigPath(proj.Root), nil
-	} else if studioKeysMigrateProject {
+	} else if studioKeysMigrateLocal {
 		return "", err
 	}
 	up := storage.UserConfigPath()
@@ -638,8 +638,8 @@ func init() {
 		"Keymap preset to export: modal or classic",
 	)
 	studioKeysMigrateCmd.Flags().BoolVar(
-		&studioKeysMigrateProject, "project", false,
-		"Migrate project config (<project>/.novel.json)",
+		&studioKeysMigrateLocal, "local", false,
+		"Migrate local project config (<project>/.novel.json)",
 	)
 	studioKeysMigrateCmd.Flags().BoolVar(
 		&studioKeysMigrateGlobal, "global", false,
