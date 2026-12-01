@@ -90,25 +90,25 @@ type PaletteEntry struct {
 
 // MigrationRename records one legacy keybinding action ID rewritten to its canonical ID.
 type MigrationRename struct {
-	From string
-	To   string
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // MigrationCollision records a custom direct key that collides with a modal NORMAL core key.
 type MigrationCollision struct {
-	ActionID      string
-	Key           string
-	ConflictsWith string
+	ActionID      string `json:"actionId"`
+	Key           string `json:"key"`
+	ConflictsWith string `json:"conflictsWith"`
 }
 
 // MigrationReport summarizes keybinding renames, modal collisions, and backup paths.
 type MigrationReport struct {
-	ConfigPath string
-	BackupPath string
-	Preset     string
-	Renamed    []MigrationRename
-	Collisions []MigrationCollision
-	Changed    bool
+	ConfigPath string               `json:"configPath"`
+	BackupPath string               `json:"backupPath,omitempty"`
+	Preset     string               `json:"preset"`
+	Renamed    []MigrationRename    `json:"renamed,omitempty"`
+	Collisions []MigrationCollision `json:"collisions,omitempty"`
+	Changed    bool                 `json:"changed"`
 }
 
 type scoredPaletteEntry struct {

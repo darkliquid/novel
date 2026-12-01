@@ -126,6 +126,17 @@ type ActionSpec struct {
 	ClassicDef   []string
 }
 
+// KeybindingEntry describes one resolved studio action binding for CLI inspection and JSON output.
+type KeybindingEntry struct {
+	ID         string   `json:"id"`
+	Category   string   `json:"category"`
+	Title      string   `json:"title"`
+	Bindings   []string `json:"bindings"`
+	Display    string   `json:"display"`
+	Command    string   `json:"command"`
+	Overridden bool     `json:"overridden"`
+}
+
 type resolvedSequence struct {
 	tokens     []string
 	actionID   string
@@ -649,6 +660,29 @@ func DefaultKeybindingsForPreset(preset string) map[string][]string {
 		}
 	}
 	return out
+}
+
+// ResolveKeybindingList resolves all canonical studio actions for the requested preset and
+// user overrides, returning display-formatted entries in canonical order.
+func ResolveKeybindingList(preset string, overrides map[string][]string) []KeybindingEntry {
+	km := NewKeyMapWithPreset(preset, overrides)
+	resolvedOverrides, _ := normalizeKeyOverrides(overrides)
+	actions := CanonicalActions()
+	entries := make([]KeybindingEntry, 0, len(actions))
+	for _, sp := range actions {
+		bindings := km.BindingsFor(sp.ID)
+		_, isOverridden := resolvedOverrides[sp.ID]
+		entries = append(entries, KeybindingEntry{
+			ID:         sp.ID,
+			Category:   sp.Category,
+			Title:      sp.Title,
+			Bindings:   bindings,
+			Display:    formatBindingsDisplay(bindings),
+			Command:    sp.Command,
+			Overridden: isOverridden,
+		})
+	}
+	return entries
 }
 
 // NewKeyMap builds a studioKeyMap applying overrides onto the default modal preset.
@@ -1278,6 +1312,19 @@ func isFunctionKeyToken(lower string) bool {
 		}
 	}
 	return true
+}
+
+func formatBindingsDisplay(bindings []string) string {
+	if len(bindings) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(bindings))
+	for _, b := range bindings {
+		if formatted := formatSequenceDisplay(strings.Fields(b)); formatted != "" {
+			parts = append(parts, formatted)
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 func formatSequenceDisplay(tokens []string) string {
