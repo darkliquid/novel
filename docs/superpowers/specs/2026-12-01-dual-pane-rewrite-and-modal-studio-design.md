@@ -16,7 +16,7 @@ Rewriting a first draft into a second draft inside `novel studio` currently hits
 This design solves both together by:
 - Introducing a **shared Reference Pane component** that runs either as the **left half of `ViewManuscript`** (in-view Dual-Pane Split) or as a **standalone multiplexer pane** (`novel studio reference`) synced via `.novel/studio-state.json`.
 - Adding **Full-Scene (`EditScene`) and Clean-Sheet (`EditSceneClean`) rewrite modes** with live word-diffing, semantic paragraph alignment, new-scene bridge context, curated `darlings.json` archival, and safe pre-edit versioning.
-- Overhauling `novel studio` into a **strict modal editor** (`NORMAL` / `INSERT` / `REVIEW` / `COMMAND`) with explicit **Left/Right pane focus** and a self-discoverable **`Space` Which-Key leader bar**, retiring cluttered top-level toggles and eliminating all `Alt+` chords.
+- Overhauling `novel studio` into a **strict modal editor** (`NORMAL` / `INSERT` / `REVIEW` / `COMMAND`) with explicit **Left/Right pane focus**, a self-discoverable **`Space` Which-Key leader bar**, and a **fuzzy-searchable Command Palette (`Ctrl+P` from any view/mode, or `Space Space` in `NORMAL`)**, retiring cluttered top-level toggles and eliminating all `Alt+` chords.
 
 ### Non-Goals
 - Native desktop GUI (`novel-gui`) — deferred until rewrite and review workflows are battle-tested in `novel studio`.
@@ -31,7 +31,7 @@ This design solves both together by:
 All new code remains pure-Go (`CGO_ENABLED=0`), uses official Charm v2 widgets (`bubbletea/v2`, `lipgloss/v2`, `bubbles/v2`), avoids mutable package globals, and adheres to `.golangci.yml` limits.
 
 ### New Files (`pkg/studio/`)
-- **`pkg/studio/whichkey.go`** — Strict modal state (`StudioMode`), `Space` leader prefix state machine, live bottom Which-Key hint renderer, and `:` command parser/dispatcher.
+- **`pkg/studio/whichkey.go`** — Strict modal state (`StudioMode`), unified **Action Registry** (shared by Which-Key, Command Palette, and `:` commands), `Space` leader prefix state machine, live bottom Which-Key hint renderer, fuzzy **Command Palette** (`Ctrl+P` / `Space Space`), and `:` command parser/dispatcher.
 - **`pkg/studio/diff.go`** — Pure-Go LCS word-token diff (`DiffWords`), change/word-delta calculation, and local-window Jaccard paragraph alignment (`AlignParagraph`).
 - **`pkg/studio/rewrite.go`** — Reusable Reference Pane (`RefPaneState`, `BaselineRef`, lazy cached baseline chapter loader, new-scene bridge context builder, `renderReferencePane`, chapter darlings loader, and rewrite helper methods).
 
@@ -56,7 +56,7 @@ The left edge of the bottom status bar always displays a theme-colored mode pill
 | **`NORMAL`** | Default browsing, navigation, pane focus, leader menus, and inspection | Default / `Esc` | `i`, `o`, `O`, `v`, `:`, `/`, `Space` |
 | **`INSERT`** | Typing in a prose editor (paragraph, full-scene, clean-sheet) or editing a `huh` form | `i`, `o`, `O`, `Space r w`, `Space r c` | `Esc` → `NORMAL`; `Ctrl+S` saves |
 | **`REVIEW`** | Fast single-key paragraph tagging (`s` SLOW, `u` CONFUSING, `y` CLUNKY, `c` comment, `r` resolve, `x` clear, `n`/`p` next/prev tag, `j`/`k` move) | `v` / `Space c v` | `Esc` / `v` → `NORMAL` |
-| **`COMMAND`** | Unified command/jump prompt (`:`) and search input (`/`) | `:` or `/` | `Enter` runs / `Esc` cancels → `NORMAL` |
+| **`COMMAND`** | Unified command/jump prompt (`:`), fuzzy **Command Palette** (`Ctrl+P` / `Space Space`), and search input (`/`) | `:`, `Ctrl+P`, `Space Space`, or `/` | `Enter` runs / `Esc` restores prior mode |
 
 #### Pause-Without-Discarding (`INSERT` → `NORMAL` During Rewrites)
 - In **Full-Scene (`EditScene`)** and **Clean-Sheet (`EditSceneClean`)** modes, pressing `Esc` drops from `INSERT` to `NORMAL` **without closing or discarding the open draft buffer**.
@@ -85,7 +85,8 @@ Consistent across every view, with **zero `Alt+` chords**:
 | `v` | Enter `REVIEW` mode |
 | `Enter` | Inspect hovered entity / follow link / open selected chapter or hit |
 | `:` / `/` | Enter `COMMAND` prompt / Search input |
-| `Space` | Open **Which-Key** leader menu |
+| `Ctrl+P` | Open fuzzy **Command Palette** *(works from ANY view and ANY mode, including `INSERT` and `REVIEW`)* |
+| `Space` | Open **Which-Key** leader menu (`Space Space` also opens Command Palette) |
 | `?` | Toggle full keybinding help overlay |
 | `q` | Quit (guarded if unsaved rewrite buffer exists) |
 
@@ -106,6 +107,7 @@ Pressing `Space` in `NORMAL` enters a lightweight leader state (`LeaderRoot` →
 
 | Prefix | Group | Sub-keys & Actions |
 | :--- | :--- | :--- |
+| `Space Space` | **Palette** | Open fuzzy Command Palette |
 | `Space r` | **Rewrite** | `s` toggle split · `w` full-scene rewrite · `c` clean-sheet rewrite · `d` toggle diff · `y` toggle auto-sync · `b` cycle baseline · `k` stash active ¶ to `darlings.json` · `1`/`2`/`3` ref tabs |
 | `Space v` | **Views** | `m` Manuscript · `b` Story Bible · `o` Outline · `s` Stats · `f` Search · `r` Reference |
 | `Space l` | **Layers** | `e` entities · `a` attribution · `c` comments · `t` tags · `l` lint · `z` zen · `s` spine rail · `w` cycle width · `+`/`-` widen/narrow · `f` follow |
@@ -113,8 +115,15 @@ Pressing `Space` in `NORMAL` enters a lightweight leader state (`LeaderRoot` →
 | `Space n` | **New** | `s` new scene · `n` new Story Bible note |
 | `Space b` | **Buffer** | `w` save draft · `x` discard draft · `r` reload from disk |
 
-### 3.4 Unified `:` Command Bar
-Extends the existing Quick-Jump parser (`start`, `end`, `ch2`, `2.1`, `#5`, `act2`, `p8`, `slow`, `confusing`, `clunky`, `zen`, `theme:<name>`) with explicit rewrite & buffer commands:
+### 3.4 Fuzzy Command Palette & Unified Action Registry (`Ctrl+P` / `Space Space`)
+Every studio action is declared once in a single **Action Registry** (`ActionSpec{ID, Category, Title, Keywords, Shortcut, Command, Available, Run}`), ensuring zero drift between Which-Key hints, the Command Palette, and `:` commands:
+- **Global access from ANY view and ANY mode:** Pressing `Ctrl+P` (in `NORMAL`, `INSERT`, or `REVIEW`) — or `Space Space` in `NORMAL` — opens a centered, surface-styled **Command Palette** card without losing editor state or unsaved prose.
+- **Fuzzy matching & ranking:** Pure-Go fuzzy subsequence scorer over `Category + Title + Keywords` (preferring word-boundary & contiguous matches). Displays each matching action with its category pill, title, and right-aligned shortcut hint (reflecting any user `studio.keybindings` overrides).
+- **Dynamic entries:** In addition to static studio actions, the palette dynamically includes theme presets (`Theme: Catppuccin`, `Theme: Nord`, …) and available snapshots (`Compare Snapshot: <name>`) so you can fuzzy-find a snapshot or theme without typing syntax.
+- **Navigation & dismissal:** Live `textinput.Model` query, `↓`/`↑` (or `Ctrl+J`/`Ctrl+K`, `Ctrl+N`/`Ctrl+P`) to move selection, `Enter` to execute (restoring prior mode unless the action itself changes mode, e.g. entering `INSERT` or `REVIEW`), `Esc` to dismiss cleanly back to your exact prior mode/cursor. Mouse click executes a row; mouse wheel scrolls the list.
+
+### 3.5 Unified `:` Command Bar
+Extends the existing Quick-Jump parser (`start`, `end`, `ch2`, `2.1`, `#5`, `act2`, `p8`, `slow`, `confusing`, `clunky`, `zen`, `theme:<name>`) with explicit rewrite & buffer commands backed by the same Action Registry:
 - `:split` / `:nosplit` — Enable/disable Dual-Pane Split
 - `:rewrite` — Start Full-Scene Rewrite (`EditScene`)
 - `:clean` — Start Clean-Sheet Rewrite (`EditSceneClean`)
@@ -124,10 +133,11 @@ Extends the existing Quick-Jump parser (`start`, `end`, `ch2`, `2.1`, `#5`, `act
 - `:w` — Save active rewrite draft
 - `:q!` — Discard active rewrite draft
 
-### 3.5 Mouse Support
+### 3.6 Mouse Support
 All mouse actions remain first-class:
 - Clicking inside the Left or Right pane switches pane focus immediately (and clicking the right editor pane while a draft is open resumes `INSERT`).
 - Clicking the Reference Pane's `1·Prose` / `2·Feedback` / `3·Context` header tabs switches tabs directly.
+- Clicking any row in the Command Palette executes that action; wheel scrolling scrolls the palette list.
 - Mouse wheel scrolls whichever pane the cursor is over independently (scrolling over the left pane pauses auto-sync for that scene without touching right-pane scroll).
 
 ---
@@ -253,7 +263,7 @@ On `Ctrl+S` (in `INSERT`) or `Space b w` / `:w` (in `NORMAL`):
 1. **Unit Tests (`pkg/studio/`):**
    - `diff_test.go`: `DiffWords` exact keep/remove tokens, punctuation/spacing preservation, word delta & change percentage, empty baseline/live edge cases; `AlignParagraph` exact match, split-paragraph match, rewritten proportional fallback.
    - `rewrite_test.go`: `BaselineRef` resolution (`auto` → latest snapshot, `auto` → `pre-edit` fallback when no snapshots, pinned snapshot prefix matching, missing snapshot fallback); New-Scene Bridge Context (mid-chapter, chapter-start cross-chapter tail, chapter-end cross-chapter head, single-scene book); lazy cache hit/invalidation; `darlings.json` archival and loading.
-   - `whichkey_test.go`: Strict modal transitions (`NORMAL` ↔ `INSERT` ↔ `REVIEW` ↔ `COMMAND`), `Space` leader tree navigation & cancellation, `:` command parsing, custom `studio.keybindings` leader overrides, pause-without-discarding (`Esc` → `NORMAL` → `Ctrl+H` → `Ctrl+L` → `i`), dirty-buffer guards on scene switch/quit/empty clean-sheet.
+   - `whichkey_test.go`: Strict modal transitions (`NORMAL` ↔ `INSERT` ↔ `REVIEW` ↔ `COMMAND`), `Space` leader tree navigation & cancellation, fuzzy **Command Palette** (`Ctrl+P` from `NORMAL`/`INSERT`/`REVIEW`, fuzzy scoring & dynamic snapshot/theme entries, `Esc` restoring prior mode & unsaved buffer), `:` command parsing, custom `studio.keybindings` leader overrides, pause-without-discarding (`Esc` → `NORMAL` → `Ctrl+H` → `Ctrl+L` → `i`), dirty-buffer guards on scene switch/quit/empty clean-sheet.
    - `studio_test.go`: Full-scene & clean-sheet save pipeline (lease acquisition, `SaveChapterVersion`, `SaveChapter`, `attribution.RecordDiff`, `ViewReference` Follow sync on `.novel/studio-state.json` updates, mouse focus & tab clicks).
    - `layouts_test.go`: Verify `PresetRewrite` output for `tmux`, `zellij`, and `herdr`.
 2. **Non-Interactive `--once` Visual Verification:**
