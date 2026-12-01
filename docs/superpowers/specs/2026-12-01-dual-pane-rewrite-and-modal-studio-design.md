@@ -41,7 +41,8 @@ All new code remains pure-Go (`CGO_ENABLED=0`), uses official Charm v2 widgets (
 - **`pkg/studio/editor.go`** — Add `EditScene` and `EditSceneClean`, pause-without-discarding (`Esc` → `NORMAL` with persistent draft buffer), empty clean-sheet guard, `SaveChapterVersion` on save, and `darlings.json` archival.
 - **`pkg/studio/render.go`, `pkg/studio/tui.go`, `pkg/studio/mouse.go`, `pkg/studio/snapshot.go`** — Embed `renderReferencePane` in Split `ViewManuscript` and full-width `ViewReference`, width-driven right-pane outer margin, independent `refViewport`, Follow sync for `ViewReference`, mode pill + Which-Key bar rendering, and mouse click/wheel routing across both panes.
 - **`pkg/studio/layouts.go`** — Add `PresetRewrite = "rewrite"` (3-pane: Agent + Reference + Manuscript) for `herdr`, `tmux`, and `zellij`.
-- **`cmd/novel/commands/studio.go`** — Accept `reference` view argument, add `--compare <auto|pre-edit|snapshot>` and `--diff` flags, and expose `--preset rewrite`.
+- **`pkg/core/types.go`** — Add optional `KeymapPreset string` (`"modal"` default, `"classic"` opt-in) to `StudioConfig`.
+- **`cmd/novel/commands/studio.go`** — Accept `reference` view argument, add `--compare <auto|pre-edit|snapshot>`, `--diff`, and `--keymap <modal|classic>` flags, expose `--preset rewrite`, and add `novel studio keys [list|export|migrate]` subcommands.
 - **`docs/STUDIO.md`** — Document the strict modal interaction model, Which-Key menus, Dual-Pane Rewrite, and `novel studio reference`.
 
 ---
@@ -140,7 +141,18 @@ Every single binding in the strict modal system — `NORMAL` motions, pane focus
 - **Free promotion & demotion:** Any leader action can be assigned a direct top-level key (e.g., `"toggle_split": ["D"]`), and any direct key can be moved into a leader sequence (or disabled with `[]`).
 - **Dynamic UI sync:** Both the **Which-Key leader tree** and the **Command Palette** shortcut column are built dynamically from the resolved keymap at startup, so on-screen hints always match the user's config. `DefaultKeybindings()` exports the full canonical action-ID map with defaults.
 
-### 3.7 Mouse Support
+### 3.7 Config Migration, Classic Preset & Onboarding
+Because switching from flat shortcuts to the strict modal scheme is a breaking interaction change for existing users, `novel` ships built-in porting and learning aids:
+- **Opt-In Classic Preset (`studio.keymapPreset` / `--keymap`):** Defaults to `"modal"`, but users can set `"keymapPreset": "classic"` in `.novel.json` or `~/.config/novel/config.json` (or pass `--keymap classic`) to retain the classic flat defaults (`e/a/c/t/l/E/J/1-5/...`) while still getting Dual-Pane Rewrite, the fuzzy Command Palette (`Ctrl+P`), and `:` commands.
+- **Automatic Action-ID Aliasing:** Existing `studio.keybindings` overrides continue to work without silent breakage — legacy action IDs (such as `"edit"` → `"insert"`, `"jump"` → `"command"`) resolve via an explicit alias table, and any conflict against new modal bindings displays a non-blocking startup notice pointing to `novel studio keys migrate`.
+- **Built-In CLI Migration & Inspection (`novel studio keys`):**
+  - `novel studio keys list` — Lists every canonical action ID, its active resolved binding (marking overrides vs. defaults), and its Command Palette label.
+  - `novel studio keys export [--preset modal|classic]` — Emits a ready-to-edit JSON `studio.keybindings` template.
+  - `novel studio keys migrate [--project | --global] [--dry-run] [--preset modal|classic]` — Reads the target config, writes a `.bak` backup atomically, rewrites legacy action IDs to canonical IDs, reports any key collisions with the new modal core, and optionally pins `keymapPreset`.
+- **Gentle Retired-Key Hints (In-App Muscle-Memory Retraining):** In `"modal"` `NORMAL` mode, pressing an unbound key that belonged to the classic scheme (e.g., `e`, `a`, `c`, `t`, `l`, `w`, `f`, `E`, `J`, `T`, `1`–`5` outside Reference Pane) does not fail silently — it displays a concise status-bar pointer to the new location (e.g., `Entities moved to Space l e (or Ctrl+P · :entities)`). If the user explicitly rebound that key in config, their binding runs normally with no hint.
+- **Upgraded `?` Cheatsheet & One-Time Tip:** The `?` overlay groups bindings by mode (`NORMAL` / `INSERT` / `REVIEW` / `COMMAND`) and `Space` leader groups with a compact *"Moved from Classic"* quick-reference footer. Interactive startup shows a subtle dismissible tip (`Space = menus · Ctrl+P = palette · i = edit · ? = help`) until the user invokes one of them (never rendered in `--once` mode).
+
+### 3.8 Mouse Support
 All mouse actions remain first-class:
 - Clicking inside the Left or Right pane switches pane focus immediately (and clicking the right editor pane while a draft is open resumes `INSERT`).
 - Clicking the Reference Pane's `1·Prose` / `2·Feedback` / `3·Context` header tabs switches tabs directly.
@@ -255,6 +267,11 @@ On `Ctrl+S` (in `INSERT`) or `Space b w` / `:w` (in `NORMAL`):
 - New flags on `novel studio`:
   - `--compare <auto|pre-edit|latest|snapshot>` — Sets baseline ref; on `manuscript` also starts with Dual-Pane Split enabled.
   - `--diff` — Starts with Reference Pane word-level diff enabled.
+  - `--keymap <modal|classic>` — Overrides `studio.keymapPreset` for this invocation.
+- New subcommand group `novel studio keys`:
+  - `novel studio keys list` — Print active resolved keymap and overrides.
+  - `novel studio keys export [--preset modal|classic]` — Print starter `studio.keybindings` JSON.
+  - `novel studio keys migrate [--project | --global] [--dry-run] [--preset modal|classic]` — Port legacy configs cleanly with `.bak` backup and collision report.
 
 ### `pkg/studio/layouts.go`
 - New preset **`rewrite`** (`novel studio layout <herdr|tmux|zellij> --preset rewrite`):
@@ -270,7 +287,7 @@ On `Ctrl+S` (in `INSERT`) or `Space b w` / `:w` (in `NORMAL`):
 1. **Unit Tests (`pkg/studio/`):**
    - `diff_test.go`: `DiffWords` exact keep/remove tokens, punctuation/spacing preservation, word delta & change percentage, empty baseline/live edge cases; `AlignParagraph` exact match, split-paragraph match, rewritten proportional fallback.
    - `rewrite_test.go`: `BaselineRef` resolution (`auto` → latest snapshot, `auto` → `pre-edit` fallback when no snapshots, pinned snapshot prefix matching, missing snapshot fallback); New-Scene Bridge Context (mid-chapter, chapter-start cross-chapter tail, chapter-end cross-chapter head, single-scene book); lazy cache hit/invalidation; `darlings.json` archival and loading.
-   - `whichkey_test.go`: Strict modal transitions (`NORMAL` ↔ `INSERT` ↔ `REVIEW` ↔ `COMMAND`), `Space` leader tree navigation & cancellation, fuzzy **Command Palette** (`Ctrl+P` from `NORMAL`/`INSERT`/`REVIEW`, fuzzy scoring & dynamic snapshot/theme entries, `Esc` restoring prior mode & unsaved buffer), `:` command parsing, custom `studio.keybindings` overrides (`<leader>` remapping, promoting a leader action to a direct key, disabling with `[]`, dynamic Which-Key & Palette hint sync), pause-without-discarding (`Esc` → `NORMAL` → `Ctrl+H` → `Ctrl+L` → `i`), dirty-buffer guards on scene switch/quit/empty clean-sheet.
+   - `whichkey_test.go`: Strict modal transitions (`NORMAL` ↔ `INSERT` ↔ `REVIEW` ↔ `COMMAND`), `Space` leader tree navigation & cancellation, fuzzy **Command Palette** (`Ctrl+P` from `NORMAL`/`INSERT`/`REVIEW`, fuzzy scoring & dynamic snapshot/theme entries, `Esc` restoring prior mode & unsaved buffer), `:` command parsing, custom `studio.keybindings` overrides (`<leader>` remapping, promoting a leader action to a direct key, disabling with `[]`, dynamic Which-Key & Palette hint sync), `"classic"` preset & legacy action-ID aliasing, retired-key status hints (suppressed when rebound), `novel studio keys migrate` dry-run/write/`.bak` backup/collision reporting, pause-without-discarding (`Esc` → `NORMAL` → `Ctrl+H` → `Ctrl+L` → `i`), dirty-buffer guards on scene switch/quit/empty clean-sheet.
    - `studio_test.go`: Full-scene & clean-sheet save pipeline (lease acquisition, `SaveChapterVersion`, `SaveChapter`, `attribution.RecordDiff`, `ViewReference` Follow sync on `.novel/studio-state.json` updates, mouse focus & tab clicks).
    - `layouts_test.go`: Verify `PresetRewrite` output for `tmux`, `zellij`, and `herdr`.
 2. **Non-Interactive `--once` Visual Verification:**
