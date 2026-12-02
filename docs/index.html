@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>novel — Plain-Folder Literary Studio, Craft Engine &amp; MCP Server</title>
-  <meta name="description" content="A pure-Go, zero-CGO plain-folder novel repository, focused single-view terminal studio, NEO-styled EPUB/omnibus publisher, KOReader annotation sync, deterministic craft analyzer, and optional 40-tool Model Context Protocol server.">
+  <title>novel — Plain-Folder Literary Studio, Forensic Craft Engine &amp; MCP Server</title>
+  <meta name="description" content="A pure-Go, zero-CGO plain-folder novel repository, strict modal &amp; dual-pane rewrite terminal studio, deterministic multi-language forensic audit engine, NEO-styled EPUB/omnibus publisher, KOReader annotation sync, and optional 41-tool MCP server with 8 agent skills.">
   <style>
     :root {
       color-scheme: light dark;
@@ -306,6 +306,19 @@
     }
     .meter-fill { display: block; height: 100%; }
 
+    .mode-pill {
+      display: inline-block;
+      padding: 0.08rem 0.45rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .pill-normal { background: var(--accent); color: var(--accent-ink); }
+    .pill-insert { background: var(--accent-3); color: var(--accent-ink); }
+    .pill-review { background: var(--accent-warn); color: var(--accent-ink); }
+    .pill-command { background: var(--accent-purple); color: var(--accent-ink); }
+
     .masthead-title-row {
       display: grid;
       grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
@@ -334,7 +347,7 @@
       font-family: var(--font-ui);
       font-size: 1.05rem;
       color: var(--fg-muted);
-      max-width: 62ch;
+      max-width: 64ch;
     }
 
     .colophon-box {
@@ -342,20 +355,20 @@
       background: var(--bg-card);
       padding: 0.85rem 1rem;
       font-family: var(--font-mono);
-      font-size: 0.78rem;
-      line-height: 1.5;
+      font-size: 0.77rem;
+      line-height: 1.55;
     }
     .colophon-box strong { color: var(--accent); }
 
     .folio-nav {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.35rem 1.25rem;
+      gap: 0.35rem 1.15rem;
       padding-top: 0.85rem;
       margin-top: 1rem;
       border-top: 1px solid var(--bd-subtle);
       font-family: var(--font-mono);
-      font-size: 0.8rem;
+      font-size: 0.79rem;
     }
     .folio-nav a {
       text-decoration: none;
@@ -437,6 +450,7 @@
     .tag-human { color: var(--accent-3); background: color-mix(in oklab, var(--bg-page) 84%, var(--accent-3) 16%); }
     .tag-ai { color: var(--accent-2); background: color-mix(in oklab, var(--bg-page) 84%, var(--accent-2) 16%); }
     .tag-conflict { color: var(--accent-conflict); background: color-mix(in oklab, var(--bg-page) 84%, var(--accent-conflict) 16%); }
+    .tag-purple { color: var(--accent-purple); background: color-mix(in oklab, var(--bg-page) 84%, var(--accent-purple) 16%); }
 
     /* Hero Specimen + Sunken Terminal Frame */
     .hero-grid {
@@ -449,7 +463,7 @@
     }
 
     .manifesto-lead {
-      font-size: 1.22rem;
+      font-size: 1.2rem;
       line-height: 1.55;
       margin: 0 0 1.25rem;
     }
@@ -492,6 +506,7 @@
       color: var(--fg-main);
       border: 1px solid var(--bd-strong);
     }
+    .btn-secondary:hover { background: var(--tint-hover); }
 
     .terminal-plate {
       background: var(--terminal-bg);
@@ -528,7 +543,7 @@
 
     .pillars-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
       gap: 1.25rem;
       margin-top: 1.5rem;
     }
@@ -536,11 +551,12 @@
       background: var(--bg-card);
       border-top: 3px solid var(--bd-strong);
       padding: 1.05rem 1.1rem;
+      min-width: 0;
     }
     .pillar-card h3 {
       margin: 0 0 0.45rem;
       font-family: var(--font-mono);
-      font-size: 0.88rem;
+      font-size: 0.86rem;
       color: var(--accent);
     }
     .pillar-card p {
@@ -550,21 +566,107 @@
       color: var(--fg-muted);
     }
 
-    /* Semantic Tabs */
+    .dossiers-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+      gap: 1.1rem;
+      margin: 1.25rem 0;
+    }
+    .dossier-card {
+      background: var(--bg-card);
+      border: 1px solid var(--bd-subtle);
+      border-left: 3px solid var(--accent-2);
+      padding: 0.9rem 1rem;
+      min-width: 0;
+    }
+    .dossier-card h4 {
+      margin: 0 0 0.35rem;
+      font-family: var(--font-mono);
+      font-size: 0.84rem;
+      color: var(--fg-main);
+    }
+    .dossier-card p {
+      margin: 0;
+      font-family: var(--font-ui);
+      font-size: 0.88rem;
+      color: var(--fg-muted);
+    }
+
+    .step-list {
+      margin: 0.75rem 0 1.1rem;
+      padding-left: 1.25rem;
+      font-family: var(--font-ui);
+      font-size: 0.94rem;
+    }
+    .step-list li { margin-bottom: 0.45rem; }
+
+    .callout-note {
+      background: var(--bg-card);
+      border: 1px solid var(--bd-strong);
+      border-left: 4px solid var(--accent-3);
+      padding: 0.85rem 1rem;
+      margin: 1rem 0;
+      font-family: var(--font-ui);
+      font-size: 0.92rem;
+    }
+    .callout-note strong { font-family: var(--font-mono); font-size: 0.84rem; color: var(--accent-3); }
+
+    /* Semantic Single-Row Scrollable Tabs */
+    @property --fade-start {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
+    @property --fade-end {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
+
+    .tabs {
+      margin-top: 1.25rem;
+      min-width: 0;
+    }
+
     .tabs-bar {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       gap: 0.25rem;
+      max-width: 100%;
+      overflow-x: auto;
+      scroll-snap-type: inline proximity;
+      scroll-padding-inline: 2.5rem;
+      scrollbar-width: none;
       border-bottom: 2px solid var(--bd-subtle);
       margin-bottom: 1.25rem;
+      --fade-size: 2.5rem;
+      mask:
+        linear-gradient(black, black) no-clip subtract,
+        linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+        linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+      animation: tab-reveal-start linear both, tab-hide-end linear both;
+      animation-timeline: scroll(self inline);
+      animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
     }
+    .tabs-bar::-webkit-scrollbar { display: none; }
+
+    @keyframes tab-reveal-start {
+      to { --fade-start: var(--fade-size); }
+    }
+    @keyframes tab-hide-end {
+      from { --fade-end: var(--fade-size); }
+    }
+
     .tabs-bar [role="tab"] {
       position: relative;
+      flex: none;
+      scroll-snap-align: start;
+      white-space: nowrap;
       background: transparent;
       border: 0;
       padding: 0.65rem 1rem;
       font-family: var(--font-mono);
-      font-size: 0.82rem;
+      font-size: 0.81rem;
       font-weight: 600;
       color: var(--fg-muted);
       cursor: pointer;
@@ -578,7 +680,7 @@
       content: "";
       position: absolute;
       inset-inline: 0;
-      inset-block-end: -2px;
+      inset-block-end: 0;
       border-block-end: 3px solid var(--accent);
     }
 
@@ -586,9 +688,14 @@
 
     .split-panel {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
       gap: 1.75rem;
       align-items: start;
+    }
+
+    .config-panel-body {
+      display: grid;
+      gap: 1.25rem;
     }
 
     .code-block {
@@ -597,15 +704,116 @@
       border: 1px solid var(--bd-subtle);
       padding: 1rem 1.1rem;
       font-family: var(--font-mono);
-      font-size: 0.8rem;
+      font-size: 0.79rem;
       line-height: 1.55;
+      max-width: 100%;
       overflow-x: auto;
       margin: 0;
     }
 
+    /* Copy Button (Invoker Commands + Accessible Live Region) */
+    .copyable {
+      display: flex;
+      align-items: start;
+      gap: 0.45rem;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .copyable > pre,
+    .copyable > .install-strip {
+      flex: 1;
+      min-inline-size: 0;
+    }
+    .copyable .copy {
+      position: relative;
+      flex: none;
+      order: 1;
+      display: inline-flex;
+      align-items: center;
+    }
+    .copy-button {
+      min-inline-size: 28px;
+      min-block-size: 28px;
+      padding: 0.28rem 0.45rem;
+      border: 1px solid var(--bd-strong);
+      background: var(--bg-card);
+      color: var(--fg-main);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .copy-button:hover { background: var(--tint-hover); border-color: var(--accent); }
+    .copy-button .copy-icon::before { content: "⧉"; font-size: 0.92rem; line-height: 1; }
+    .copy-button[data-copied] { border-color: var(--accent-3); color: var(--accent-3); }
+    .copy-button[data-copied] .copy-icon::before { content: "✓"; font-weight: 700; }
+    .copy-button[data-failed] { border-color: var(--accent-conflict); color: var(--accent-conflict); }
+    .copy-button[data-failed] .copy-icon::before { content: "!"; font-weight: 700; }
+
+    .copy-tip {
+      position: absolute;
+      inset-inline-end: calc(100% + 0.4rem);
+      inset-block-start: 50%;
+      transform: translateY(-50%);
+      padding: 0.16rem 0.45rem;
+      background: var(--bg-card);
+      border: 1px solid var(--bd-strong);
+      color: var(--fg-main);
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+    .copy-button[data-copied] + .copy-tip,
+    .copy-button[data-failed] + .copy-tip {
+      opacity: 1;
+    }
+    .copy-button[data-copied] + .copy-tip { border-color: var(--accent-3); color: var(--accent-3); }
+    .copy-button[data-failed] + .copy-tip { border-color: var(--accent-conflict); color: var(--accent-conflict); }
+
+    @media (hover: hover) {
+      .copyable {
+        display: block;
+        position: relative;
+      }
+      .copyable > pre.code-block,
+      .copyable > .install-strip {
+        padding-inline-end: 3.1rem;
+      }
+      .copyable .copy {
+        position: absolute;
+        inset-block-start: 0.45rem;
+        inset-inline-end: 0.45rem;
+        z-index: 2;
+      }
+      .copyable .copy-button {
+        opacity: 0;
+        transition: opacity 0.15s ease;
+      }
+      .copyable:hover .copy-button,
+      .copyable:focus-within .copy-button,
+      .copyable .copy-button:focus-visible,
+      .copyable .copy-button[data-copied],
+      .copyable .copy-button[data-failed] {
+        opacity: 1;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .copyable .copy-button,
+      .copy-tip {
+        transition: opacity 0.01ms linear;
+      }
+    }
+
     .specimen-gallery {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
       gap: 1.5rem;
       margin-top: 1.5rem;
     }
@@ -614,6 +822,7 @@
       background: var(--bg-card);
       display: flex;
       flex-direction: column;
+      min-width: 0;
     }
     .specimen-card img {
       display: block;
@@ -628,7 +837,7 @@
     .specimen-body h3 {
       margin: 0 0 0.35rem;
       font-family: var(--font-mono);
-      font-size: 0.88rem;
+      font-size: 0.87rem;
     }
     .specimen-body p {
       margin: 0;
@@ -663,7 +872,7 @@
 
     .sync-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
       gap: 1.5rem;
       margin: 1.25rem 0;
     }
@@ -671,17 +880,34 @@
       border: 1px solid var(--bd-strong);
       background: var(--bg-card);
       padding: 1.1rem;
+      min-width: 0;
     }
     .sync-box h3 {
       margin: 0 0 0.5rem;
       font-family: var(--font-mono);
-      font-size: 0.92rem;
+      font-size: 0.9rem;
       color: var(--accent);
+    }
+
+    .stemmer-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      margin: 0.75rem 0 1rem;
+    }
+    .stemmer-chip {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      padding: 0.14rem 0.48rem;
+      background: var(--bg-sunken);
+      border: 1px solid var(--bd-subtle);
+      color: var(--fg-main);
     }
 
     /* Responsive Tables */
     .table-wrapper {
-      overflow-x: auto;
+      overflow: auto;
+      max-inline-size: 100%;
       container-type: inline-size;
       border: 1px solid var(--bd-strong);
       background: var(--bg-card);
@@ -689,80 +915,143 @@
     }
     table {
       width: 100%;
-      border-collapse: collapse;
+      border-collapse: separate;
+      border-spacing: 0;
       font-family: var(--font-ui);
-      font-size: 0.9rem;
+      font-size: 0.89rem;
+    }
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
     }
     thead th {
-      position: sticky;
-      top: 0;
       background: var(--bg-sunken);
       font-family: var(--font-mono);
-      font-size: 0.78rem;
+      font-size: 0.77rem;
       text-align: left;
-      padding: 0.7rem 0.85rem;
+      padding: 0.68rem 0.82rem;
       border-bottom: 2px solid var(--bd-strong);
     }
     tbody th, tbody td {
-      padding: 0.65rem 0.85rem;
+      padding: 0.62rem 0.82rem;
       border-bottom: 1px solid var(--bd-subtle);
       vertical-align: top;
       text-align: left;
     }
-    tbody th { font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background: var(--bg-card);
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      white-space: nowrap;
+    }
 
     @container (width < 600px) {
-      table, thead, tbody, tr, th, td { display: block; }
-      thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table, caption, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
       tbody tr {
         padding: 0.75rem 0.85rem;
         border-bottom: 2px solid var(--bd-strong);
       }
-      tbody th { white-space: normal; padding: 0 0 0.35rem; border: 0; color: var(--accent); }
+      tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        inset-inline-start: auto;
+        z-index: 2;
+        white-space: normal;
+        padding: 0.2rem 0 0.35rem;
+        border: 0;
+        color: var(--accent);
+      }
       tbody td {
-        display: grid;
-        grid-template-columns: 9.5rem 1fr;
-        gap: 0.6rem;
-        padding: 0.3rem 0;
+        display: block;
+        padding: 0.35rem 0;
         border: 0;
       }
       tbody td::before {
+        display: block;
         content: attr(data-label);
         font-family: var(--font-mono);
-        font-size: 0.76rem;
+        font-size: 0.71rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
         color: var(--fg-muted);
+        margin-bottom: 0.12rem;
       }
     }
 
-    /* Docs Accordions */
+    /* Non-Exclusive Reference Accordions */
+    .docs-header-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+    [command="--toggle-all"][aria-expanded="true"] .expand-lbl,
+    [command="--toggle-all"][aria-expanded="false"] .collapse-lbl {
+      display: none;
+    }
+
     .docs-stack {
       display: grid;
       gap: 0.75rem;
-      margin-top: 1.25rem;
     }
     details.doc-item {
       border: 1px solid var(--bd-strong);
       background: var(--bg-card);
     }
-    details.doc-item summary {
+    details.doc-item > summary {
       cursor: pointer;
       padding: 0.85rem 1rem;
       font-family: var(--font-mono);
-      font-size: 0.86rem;
+      font-size: 0.85rem;
       font-weight: 600;
       list-style: none;
       display: flex;
-      justify-content: space-between;
       align-items: center;
+      gap: 0.6rem;
     }
-    details.doc-item summary::after {
-      content: "+";
-      font-size: 1.1rem;
+    details.doc-item > summary::-webkit-details-marker { display: none; }
+    details.doc-item > summary::before {
+      content: "▾";
+      display: inline-block;
       color: var(--accent);
+      font-size: 1rem;
+      line-height: 1;
+      flex-shrink: 0;
+      rotate: -90deg;
     }
-    details.doc-item[open] summary { border-bottom: 1px solid var(--bd-subtle); }
-    details.doc-item[open] summary::after { content: "−"; }
-    .doc-panel { padding: 1rem 1.15rem; }
+    details.doc-item[open] > summary { border-bottom: 1px solid var(--bd-subtle); }
+    details.doc-item[open] > summary::before { rotate: 0deg; }
+
+    details.doc-item::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+    details.doc-item:not([open])::details-content {
+      block-size: 0;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      details.doc-item > summary::before {
+        transition: rotate 0.2s ease;
+      }
+      details.doc-item::details-content {
+        transition: block-size 0.25s ease, content-visibility 0.25s ease;
+        transition-behavior: allow-discrete;
+      }
+    }
+    .doc-panel { padding: 1rem 1.15rem; min-width: 0; }
+    .hero-grid > *,
+    .broadsheet-grid > *,
+    .split-panel > *,
+    .graphviz-grid > *,
+    .config-panel-body > * { min-width: 0; }
 
     footer.broadsheet-footer {
       padding: 2.25rem 0 3.5rem;
@@ -776,7 +1065,7 @@
     }
 
     @media (forced-colors: active) {
-      .terminal-plate, .pillar-card, .sync-box, .table-wrapper, details.doc-item {
+      .terminal-plate, .pillar-card, .dossier-card, .sync-box, .table-wrapper, details.doc-item, .copy-button {
         border: 1px solid CanvasText;
         box-shadow: none;
       }
@@ -791,7 +1080,7 @@
       .broadsheet-grid,
       .split-panel,
       .graphviz-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
       }
       .margin-rail {
         border-left: 0;
@@ -804,7 +1093,7 @@
 </head>
 <body>
   <div class="repo-bar">
-    <span><strong>✦ novel</strong> · Plain-Folder Manuscript Studio, Craft Engine &amp; Optional MCP Server</span>
+    <span><strong>✦ novel</strong> · Plain-Folder Literary Studio, Forensic Craft Engine &amp; Optional MCP Server</span>
     <span>
       <a href="https://github.com/darkliquid/novel">GitHub</a> ·
       <a href="https://github.com/darkliquid/novel/releases">Releases</a> ·
@@ -834,29 +1123,32 @@
         <div>
           <h1 class="wordmark"><span class="glyph" aria-hidden="true">✦</span>novel</h1>
           <p class="masthead-deck">
-            A local-first novel repository, focused single-view terminal studio, NEO-styled EPUB &amp; omnibus publisher, deterministic craft &amp; readability analyzer, and optional 40-tool MCP server — built around clean HTML/Markdown folders you will still own in thirty years.
+            A local-first novel repository, strict modal &amp; dual-pane rewrite terminal studio, offline multi-language forensic audit engine, NEO-styled EPUB &amp; omnibus publisher, KOReader sync, and optional 41-tool MCP server with 8 bundled agent skills — built around clean folders you will still own in thirty years.
           </p>
         </div>
         <aside class="colophon-box" aria-label="Technical colophon">
           <div><strong>STACK:</strong> Pure Go · <code>CGO_ENABLED=0</code></div>
-          <div><strong>TUI:</strong> Charm v2 (<code>bubbletea</code>, <code>lipgloss</code>)</div>
-          <div><strong>SEARCH:</strong> SQLite FTS5 WASM + 384-dim vectors + graph RRF</div>
-          <div><strong>COMPAT:</strong> NEO Editor · MondoWrite · EPUB / KOReader · DOT</div>
+          <div><strong>STUDIO:</strong> Charm v2 · Modal UX · <code>Ctrl+P</code> · Dual-Pane Rewrite</div>
+          <div><strong>FORENSIC:</strong> 17 ceilings · 6 dossiers · 19 Snowball stemmers · YAML packs</div>
+          <div><strong>COMPAT:</strong> NEO · MondoWrite · EPUB / KOReader · 41 MCP tools · 8 skills</div>
         </aside>
       </div>
 
       <nav class="folio-nav" aria-label="Primary sections">
         <a href="#why">§ I. Why It Exists</a>
-        <a href="#workflows">§ II. Three Modes (No AI / MCP Only / Multiplexer)</a>
-        <a href="#features">§ III. Studio Plates &amp; Graphviz</a>
-        <a href="#multi-author">§ IV. Multi-Author Sync</a>
-        <a href="#compatibility">§ V. EPUB, KOReader &amp; Compatibility</a>
-        <a href="#docs">§ VI. Reference, Config &amp; 40 MCP Tools</a>
+        <a href="#workflows">§ II. Workflows</a>
+        <a href="#features">§ III. Studio: Modal, Rewrite &amp; 12 Plates</a>
+        <a href="#forensic">§ IV. Forensic Audit, Clean &amp; Skills</a>
+        <a href="#config-formats">§ V. Config Formats &amp; Custom Rules</a>
+        <a href="#multi-author">§ VI. Multi-Author Sync</a>
+        <a href="#compatibility">§ VII. EPUB, KOReader &amp; Interop</a>
+        <a href="#docs">§ VIII. Reference &amp; 41 MCP Tools</a>
       </nav>
 
       <div class="studio-progress-strip" aria-label="4-level Studio progress strip">
+        <span class="mode-pill pill-normal">NORMAL</span>
         <span class="meter-group">Sc 1.1 <span class="meter-track"><span class="meter-fill" id="folio-progress-bar" style="width:12%; background:var(--accent);"></span></span></span>
-        <span class="meter-group">Ch 1/6 <span class="meter-track"><span class="meter-fill" style="width:43%; background:var(--accent-3);"></span></span></span>
+        <span class="meter-group">Ch 1/12 <span class="meter-track"><span class="meter-fill" style="width:43%; background:var(--accent-3);"></span></span></span>
         <span class="meter-group">Act I <span class="meter-track"><span class="meter-fill" style="width:33%; background:var(--accent-purple);"></span></span></span>
         <span>Folio Scroll: <strong id="folio-scroll-pct">0%</strong> · Derived palette: <strong id="active-preset-name">midnight</strong></span>
       </div>
@@ -867,32 +1159,41 @@
     <!-- Hero Specimen -->
     <section class="hero-grid" aria-label="Overview specimen">
       <div>
-        <div class="section-kicker">§ SPECIMEN PLATE · CENTERED PROSE, MARGINAL TELEMETRY</div>
+        <div class="section-kicker">§ SPECIMEN PLATE · CENTERED PROSE, MODAL CRAFT, ZERO LOCK-IN</div>
         <p class="manifesto-lead">
-          Proprietary writing apps bury chapters inside opaque databases. Text editors leave you blind to pacing, entity continuity, and structural turns. <strong>novel</strong> keeps chapters as clean <code>chapters/&lt;id&gt;.html</code> files ordered by <code>book.json</code>, then projects Story Bible links, 2D attribution, comments, and review tags strictly into outer margins.
+          Proprietary writing apps bury chapters inside opaque databases. Text editors leave you blind to pacing, entity continuity, and syntactic tics. <strong>novel</strong> keeps chapters as clean <code>chapters/&lt;id&gt;.html</code> files ordered by <code>book.json</code>, then projects Story Bible links, 2D attribution, comments, word-level revision diffs, and offline forensic prose audits strictly outside your prose.
         </p>
 
-        <div class="install-strip" aria-label="Installation command">
-          <div><span class="prompt">$ </span>go install github.com/darkliquid/novel/cmd/novel@latest</div>
-          <span class="cmd-note"># Prebuilt Linux / macOS / Windows static binaries on GitHub Releases · runs Studio TUI, CLI, or headless MCP</span>
+        <div class="copyable">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="install-cmd" aria-label="Copy go install command">
+              <span class="copy-icon" aria-hidden="true"></span>
+            </button>
+            <span class="copy-tip" role="status"></span>
+          </span>
+          <div class="install-strip" aria-label="Installation command">
+            <div><span class="prompt">$ </span><code id="install-cmd">CGO_ENABLED=0 go install github.com/darkliquid/novel/cmd/novel@latest</code></div>
+            <span class="cmd-note"># Prebuilt Linux / macOS / Windows static binaries on GitHub Releases · runs Studio TUI, CLI, or headless MCP</span>
+          </div>
         </div>
 
         <div class="cta-row">
           <a href="#workflows" class="btn-primary">Choose Your Mode (Zero AI &rarr; Full MCP)</a>
-          <a href="#features" class="btn-secondary">Inspect 11 Studio Plates + Graphviz</a>
+          <a href="#config-formats" class="btn-secondary">Config Formats &amp; Rule Packs</a>
+          <a href="#features" class="btn-secondary">12 Live Studio Plates</a>
         </div>
       </div>
 
       <figure class="terminal-plate">
         <figcaption class="plate-chrome">
-          <span><strong>novel studio</strong> · <em>The Ash Clock</em> (Ch 1.1 · Centered Scroll)</span>
-          <span>layers: [e] [c] [t] · col:80c</span>
+          <span><strong>novel studio</strong> · <em>The Ash Clock</em> (Ch 1.1 · Modal <code>NORMAL</code>)</span>
+          <span>1:Manuscript .. 6:Ref · col:80c</span>
         </figcaption>
         <div class="plate-media">
-          <img src="./assets/01-manuscript-centered.png" width="1428" height="708" alt="novel studio Manuscript view showing centered 80-column prose with active paragraph bar, scene header, entity highlights, 4-level progress strip, and scrollbar.">
+          <img src="./assets/01-manuscript-centered.png" width="1428" height="708" alt="novel studio Manuscript view showing the NORMAL mode pill, tabs 1:Manuscript through 6:Ref, centered 80-column prose with active paragraph bar, entity highlights, 4-level progress strip, and scrollbar.">
         </div>
         <div class="plate-caption">
-          Clean prose stays centered at <code>80c</code>/<code>120c</code>/<code>full</code>. Vertical navigation keeps the active paragraph centered like a typewriter while the 4-level progress strip tracks Scene, Chapter, Act, and Novel completion.
+          Clean prose stays centered at <code>80c</code>/<code>120c</code>/<code>full</code>. Strict modal navigation (<code>NORMAL</code> / <code>INSERT</code> / <code>REVIEW</code> / <code>COMMAND</code>) pairs ~15 universal keys with a dynamic <kbd>Space</kbd> Which-Key menu and global <kbd>Ctrl+P</kbd> Command Palette.
         </div>
       </figure>
     </section>
@@ -905,36 +1206,40 @@
       <div class="broadsheet-grid">
         <div>
           <p>
-            Most fiction tools force an artificial choice: trap manuscripts inside proprietary apps or cloud blobs, or scatter fragile <code>[[wiki]]</code> brackets and inline comments across draft prose. Meanwhile, AI writing tools often assume the author wants to hand over authorship rather than audit craft, track continuity, and stay firmly in command.
+            Most fiction tools force an artificial choice: trap manuscripts inside proprietary apps or cloud blobs, or scatter fragile <code>[[wiki]]</code> brackets and inline comments across draft prose. Meanwhile, AI writing tools often assume the author wants to hand over authorship rather than audit craft, verify continuity, and stay firmly in command.
           </p>
           <p>
-            <strong>novel</strong> inverts both assumptions. Your book is a durable local directory compatible with <strong>NEO Editor</strong> (<code>neo_html</code> default) or Markdown. Strip away every optional tool and you still hold ordinary human-readable chapters. Layer on <strong>Aho-Corasick gazetteer matching</strong> (with contextual aliases scoped to active scene POV/cast), <strong>12 outlining frameworks</strong> (<code>three-act</code>, <code>save-the-cat</code>, <code>heros-journey</code>, <code>story-circle</code>, etc.), <strong>hybrid FTS5 + 384-dim vector + 1-hop graph RAG</strong>, <strong>dialogue-masked native + embedded Vale prose linting</strong>, and <strong>multi-book Series sharing</strong> — all inside one zero-CGO static binary.
+            <strong>novel</strong> inverts both assumptions. Your book is a durable local directory compatible with <strong>NEO Editor</strong> (<code>neo_html</code> default) or Markdown, automatically sanitized of invisible UTF-8 watermarks and homoglyphs on save. Layer on <strong>Aho-Corasick gazetteer matching</strong>, <strong>12 outlining frameworks</strong>, <strong>hybrid FTS5 + 384-dim vector + 1-hop graph RAG</strong>, <strong>dual-pane snapshot rewrite diffs</strong>, <strong>offline multi-language forensic linting</strong>, and <strong>multi-book Series sharing</strong> — all inside one zero-CGO static binary.
           </p>
 
           <div class="pillars-grid">
             <article class="pillar-card">
               <h3>01 · PLAIN-FOLDER OWNERSHIP</h3>
-              <p>Chapters sit in <code>chapters/&lt;id&gt;.html</code> ordered by <code>book.json</code>. Notes live as YAML-frontmatter Markdown in <code>notes/&lt;type&gt;/&lt;id&gt;.md</code>.</p>
+              <p>Chapters live in <code>chapters/&lt;id&gt;.html</code> ordered by <code>book.json</code>. Notes sit as YAML-frontmatter Markdown in <code>notes/&lt;type&gt;/&lt;id&gt;.md</code>. Save-time UTF-8 sanitization keeps text clean.</p>
             </article>
             <article class="pillar-card">
               <h3>02 · ZERO INLINE SYNTAX</h3>
-              <p>An Aho-Corasick trie matches <code>aliases</code> &amp; <code>contextualAliases</code> on load—prose stays free of brackets or brittle link markup.</p>
+              <p>An Aho-Corasick trie matches <code>aliases</code> &amp; <code>contextualAliases</code> on load—prose stays free of brackets, attribution tags, or review markers.</p>
             </article>
             <article class="pillar-card">
-              <h3>03 · UNIX SINGLE-VIEW PANES</h3>
-              <p>Each <code>novel studio</code> process renders one view (<code>manuscript</code>, <code>bible</code>, <code>outline</code>, <code>stats</code>, <code>search</code>) synced over <code>.novel/studio-state.json</code>.</p>
+              <h3>03 · 6 UNIX SINGLE-VIEW PANES</h3>
+              <p>Each <code>novel studio</code> process renders one focused view (<code>manuscript</code>, <code>bible</code>, <code>outline</code>, <code>stats</code>, <code>search</code>, <code>reference</code>) synced atomically over <code>.novel/studio-state.json</code>.</p>
             </article>
             <article class="pillar-card">
               <h3>04 · AI STRICTLY OPTIONAL</h3>
-              <p>Run completely offline as a pure human editor, EPUB publisher &amp; analyzer, headless as a 40-tool MCP server, or side-by-side in a terminal multiplexer.</p>
+              <p>Work completely offline as a modal writer's studio, forensic craft auditor &amp; EPUB publisher, headless as a 41-tool MCP server + 8 skills, or side-by-side in a multiplexer.</p>
             </article>
           </div>
         </div>
 
         <aside class="margin-rail" aria-label="Editorial margin annotations">
           <div class="marginalia-item">
+            <span class="badge-tag tag-purple">FORENSIC GATE · PASS</span>
+            <div><code>novel lint forensic</code> audits 17 quantitative ceilings + 6 qualitative dossiers offline in milliseconds, with project overrides in <code>.novel/forensic.yaml</code>.</div>
+          </div>
+          <div class="marginalia-item">
             <span class="badge-tag tag-slow">LAYER [t] · SLOW</span>
-            <div>Review tags (<code>SLOW</code>, <code>CONFUSING</code>, <code>CLUNKY</code>) and KOReader imports anchor via <code>comments/comments.jsonl</code> and re-anchor across edits via SimHash.</div>
+            <div>Review tags (<code>SLOW</code>, <code>CONFUSING</code>, <code>CLUNKY</code>) and KOReader highlights anchor via <code>comments/comments.jsonl</code> and re-anchor across edits via SimHash.</div>
           </div>
           <div class="marginalia-item">
             <span class="badge-tag tag-human">[H:Clara] HUMAN</span>
@@ -942,7 +1247,7 @@
           </div>
           <div class="marginalia-item">
             <span class="badge-tag tag-ai">[AI:Julian] MCP</span>
-            <div>Connected agents respect <code>ask</code>, <code>comment-only</code>, or <code>autonomous</code> policies and <code>expectedHash</code> 3-way merges.</div>
+            <div>Connected agents respect <code>ask</code>, <code>comment-only</code>, or <code>autonomous</code> policies, <code>expectedHash</code> 3-way merges, and explicit MCP tool annotations.</div>
           </div>
           <div class="marginalia-item">
             <span class="badge-tag tag-conflict">⚠ SYNC_CONFLICT</span>
@@ -957,61 +1262,77 @@
       <div class="section-kicker">§ II · THREE COMPOSABLE DEPLOYMENTS</div>
       <h2 class="folio-heading">Editor only, MCP server only, or full Unix multiplexer workstation</h2>
 
-      <div class="tabs-bar" role="tablist" aria-label="Deployment workflows">
-        <button type="button" role="tab" id="tab-editor" aria-selected="true" tabindex="0">1. Editor &amp; TUI Only (Zero AI)</button>
-        <button type="button" role="tab" id="tab-mcp" aria-selected="false" tabindex="-1">2. MCP Server Only (Headless)</button>
-        <button type="button" role="tab" id="tab-mux" aria-selected="false" tabindex="-1">3. Multiplexer Studio (herdr / tmux / zellij)</button>
-      </div>
+      <div class="tabs" data-tabs>
+        <div class="tabs-bar" role="tablist" aria-label="Deployment workflows">
+          <button type="button" role="tab" id="tab-editor" aria-selected="true" tabindex="0">1. Editor &amp; TUI Only (Zero AI)</button>
+          <button type="button" role="tab" id="tab-mcp" aria-selected="false" tabindex="-1">2. MCP Server Only (Headless)</button>
+          <button type="button" role="tab" id="tab-mux" aria-selected="false" tabindex="-1">3. Multiplexer Studio (herdr / tmux / zellij)</button>
+        </div>
 
-      <div id="panel-editor" role="tabpanel" aria-labelledby="tab-editor" tabindex="0">
-        <div class="split-panel">
-          <div>
-            <h3 class="subhead">Pure distraction-free terminal craft — no LLM keys, no network</h3>
-            <p>
-              Use <strong>novel</strong> strictly as an offline literary studio, e-reader publisher, and deterministic craft workbench. You get centered typewriter scrolling, Zen mode (<kbd>z</kbd>), Quick Review triage (<kbd>v</kbd> with <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd> tags plus <kbd>c</kbd> comments &amp; <kbd>R</kbd> resolve), contextual inline editing (<kbd>E</kbd>) flanked by neighboring paragraphs and live Scene Sheet reference, 3-column Act Corkboard, snapshot trajectory comparisons, and instant regex/hybrid search.
-            </p>
-            <ul>
-              <li>Toggle only the margin layers you want: entities (<kbd>e</kbd>), attribution (<kbd>a</kbd>), comments (<kbd>c</kbd>), tags (<kbd>t</kbd>), prose lint (<kbd>l</kbd>).</li>
-              <li>Export NEO-styled EPUBs &amp; series omnibuses (drop caps, embedded fonts, composite covers) and sync back KOReader highlights/notes via <code>novel comment import</code>.</li>
-              <li>Every local Studio save snapshots first, acquires a cooperative lock, and records strictly <code>human</code> attribution.</li>
-            </ul>
-          </div>
-          <pre class="code-block"><code># Create or import an existing folder (NEO, MondoWrite, Markdown, EPUB)
+        <div id="panel-editor" role="tabpanel" aria-labelledby="tab-editor" tabindex="0">
+          <div class="split-panel">
+            <div>
+              <h3 class="subhead">Pure distraction-free terminal craft — no LLM keys, no network</h3>
+              <p>
+                Use <strong>novel</strong> strictly as an offline literary studio, e-reader publisher, and deterministic craft workbench. Strict modal controls give you centered typewriter scrolling, Zen mode (<kbd>Space l z</kbd>), Quick Review triage (<kbd>v</kbd> with <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd> tags plus <kbd>c</kbd> comments &amp; <kbd>r</kbd> resolve), in-place paragraph editing (<kbd>i</kbd>), <strong>Dual-Pane Full-Scene &amp; Clean-Sheet Rewrites</strong> (<kbd>Space r w</kbd> / <kbd>Space r c</kbd>) with word-level baseline diffs, a 3-column Act Corkboard, snapshot trends, and global <kbd>Ctrl+P</kbd> fuzzy search.
+              </p>
+              <ul>
+                <li>Toggle margin layers cleanly via <kbd>Space l</kbd>: entities (<kbd>e</kbd>), attribution (<kbd>a</kbd>), comments (<kbd>c</kbd>), tags (<kbd>t</kbd>), craft lint (<kbd>l</kbd>), or keep legacy single-key bindings with <code>--keymap classic</code>.</li>
+                <li>Run offline <code>novel lint forensic --fail-on fail</code> and <code>novel clean</code> to catch syntactic tics, weather monoculture, POV head-hops, and invisible UTF-8 anomalies before publishing.</li>
+                <li>Export NEO-styled EPUBs &amp; series omnibuses and sync back KOReader highlights/notes via <code>novel comment import</code>.</li>
+              </ul>
+            </div>
+            <div class="copyable">
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-workflow-editor" aria-label="Copy offline editor CLI commands">
+                  <span class="copy-icon" aria-hidden="true"></span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <pre class="code-block" tabindex="0"><code id="code-workflow-editor"># Create or import an existing folder (NEO, MondoWrite, Markdown, EPUB)
 $ novel init --title "The Ash Clock" --author "Clara" ./ash-clock
 $ novel import epub ./draft.epub ./ash-clock --derive-bible
 
-# Launch interactive Studio TUI directly (zero MCP / zero AI required)
+# Launch modal Studio directly, or open Dual-Pane Rewrite with live word diff
 $ novel studio -p ./ash-clock
+$ novel studio manuscript -p ./ash-clock --compare auto --diff
 
-# Export a styled EPUB for your e-reader, then sync KOReader review notes back
-$ novel export epub ./ash-clock.epub -p ./ash-clock --font garamond --drop-caps
-$ novel comment import ./ash-clock.epub -p ./ash-clock
-
-# Deterministic offline craft checks &amp; snapshot tracking
-$ novel stats -p ./ash-clock --granularity scene --format csv --out scenes.csv
+# Sanitize invisible UTF-8 anomalies &amp; run offline forensic audit gate
+$ novel clean --dry-run -p ./ash-clock
 $ novel lint -p ./ash-clock --scene 1
 $ novel lint forensic -p ./ash-clock --fail-on fail
-$ novel snapshot create -p ./ash-clock -m "Act I polish"</code></pre>
-        </div>
-      </div>
 
-      <div id="panel-mcp" role="tabpanel" aria-labelledby="tab-mcp" hidden="until-found">
-        <div class="split-panel">
-          <div>
-            <h3 class="subhead">Headless MCP stdio server — bring your own editor &amp; agent</h3>
-            <p>
-              Prefer Neovim, VS Code, or NEO Editor for writing while giving Antigravity, Claude Code, Codex CLI, Cursor, or Claude Desktop structured continuity superpowers? Run <code>novel mcp</code> standalone without opening Studio.
-            </p>
-            <p>
-              When launched from your workspace root (<code>pwd</code>), <code>novel mcp</code> discovers <code>book.json</code> and <code>.novel.json</code> upward automatically. Connect agents with <strong>41 MCP tools</strong> and export all <strong>8 bundled SOP skills</strong> (<code>novel-writer</code>, <code>novel-architect</code>, <code>novel-drafter</code>, <code>novel-dev-editor</code>, <code>novel-line-editor</code>, <code>novel-prose-hygiene</code>, <code>novel-voice-study</code>, <code>novel-atelier</code>), governed by 3 write policies:
-            </p>
-            <ul>
-              <li><code>ask</code> <em>(default)</em> — read &amp; analysis tools only; comments, review tags, and mutations blocked.</li>
-              <li><code>comment-only</code> — reads plus margin comments/todos and quick-review tags (<code>set_review_tag</code>); prose files stay read-only.</li>
-              <li><code>autonomous</code> — full drafting/editing with cooperative locks, pre-edit versions, darling archives, and <code>ai</code> ledger stamps.</li>
-            </ul>
+# Export styled EPUB for your e-reader, then sync KOReader notes back
+$ novel export epub ./ash-clock.epub -p ./ash-clock --font garamond --drop-caps
+$ novel comment import ./ash-clock.epub -p ./ash-clock</code></pre>
+            </div>
           </div>
-          <pre class="code-block"><code>// Global pwd-aware config (.mcp.json / ~/.gemini/antigravity/mcp_config.json / .cursor/mcp.json)
+        </div>
+
+        <div id="panel-mcp" role="tabpanel" aria-labelledby="tab-mcp" hidden="until-found">
+          <div class="split-panel">
+            <div>
+              <h3 class="subhead">Headless MCP stdio server — bring your own editor &amp; agent</h3>
+              <p>
+                Prefer Neovim, VS Code, or NEO Editor for writing while giving Antigravity, Claude Code, Codex CLI, Cursor, or Claude Desktop structured continuity superpowers? Run <code>novel mcp</code> standalone without opening Studio.
+              </p>
+              <p>
+                When launched from your workspace root (<code>pwd</code>), <code>novel mcp</code> discovers <code>book.json</code> and <code>.novel.json</code> upward automatically. Connect agents with <strong>41 annotated MCP tools</strong> (including read-only <code>forensic_lint</code>) and export all <strong>8 bundled SOP skills</strong> (<code>novel-writer</code>, <code>novel-architect</code>, <code>novel-drafter</code>, <code>novel-dev-editor</code>, <code>novel-line-editor</code>, <code>novel-prose-hygiene</code> with disclosed <code>references/forensic-audit-gate.md</code>, <code>novel-voice-study</code>, <code>novel-atelier</code>), governed by 3 write policies:
+              </p>
+              <ul>
+                <li><code>ask</code> <em>(default)</em> — read &amp; analysis tools only; comments, review tags, and mutations blocked.</li>
+                <li><code>comment-only</code> — reads plus margin comments/todos and quick-review tags (<code>set_review_tag</code>); prose files stay read-only.</li>
+                <li><code>autonomous</code> — full drafting/editing with cooperative locks, pre-edit versions, darling archives, automatic UTF-8 sanitization, and <code>ai</code> ledger stamps.</li>
+              </ul>
+            </div>
+            <div class="copyable">
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-workflow-mcp" aria-label="Copy MCP server config and skills commands">
+                  <span class="copy-icon" aria-hidden="true"></span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <pre class="code-block" tabindex="0"><code id="code-workflow-mcp">// Global pwd-aware config (.mcp.json / ~/.gemini/antigravity/mcp_config.json / .cursor/mcp.json)
 {
   "mcpServers": {
     "novel": {
@@ -1024,129 +1345,188 @@ $ novel snapshot create -p ./ash-clock -m "Act I polish"</code></pre>
 # Or launch with explicit project &amp; review-only policy
 $ novel mcp -p /path/to/ash-clock --policy comment-only
 
-# Export all 7 bundled agent skills for Claude Code, Codex, or Antigravity
-$ novel skills export .agents/skills    # (or .claude/skills)</code></pre>
-        </div>
-      </div>
-
-      <div id="panel-mux" role="tabpanel" aria-labelledby="tab-mux" hidden="until-found">
-        <div class="split-panel">
-          <div>
-            <h3 class="subhead">Coordinate Manuscript, Story Bible, Stats &amp; AI inside your multiplexer</h3>
-            <p>
-              Your multiplexer owns pane splits and the agent shell—<strong>novel</strong> never embeds a fragile PTY inside the TUI. Use <code>novel studio layout</code> to generate self-contained scripts and KDL files embedding your active binary path.
-            </p>
-            <p>
-              With <strong>Follow Mode</strong> (<kbd>f</kbd>, ON by default), MCP calls from your agent (<code>read_scene</code>, <code>write_scene</code>, <code>upsert_note</code>, <code>add_comment</code>, <code>studio_focus</code>) steer open Studio panes through <code>.novel/studio-state.json</code>, while moving your cursor in Studio reports live paragraph &amp; hovered-entity context back to <code>studio_status</code>.
-            </p>
-            <figure class="terminal-plate" style="margin-top: 1rem;">
-              <figcaption class="plate-chrome"><span>Animated <strong>novel studio</strong> tour across views</span><span><a href="./demo/studio-demo.gif">studio-demo.gif</a></span></figcaption>
-              <div class="plate-media">
-                <img src="./demo/studio-demo.gif" alt="Animated demonstration cycling through Manuscript centered scrolling, Spine, Layers, Zen review, Editor, Story Bible tree, Outline Corkboard, Stats, Search, and Gruvbox theme.">
-              </div>
-            </figure>
+# Export all 8 bundled agent skills (including disclosed references/ folders)
+$ novel skills export .agents/skills    # (or .claude/skills)
+$ novel skills show prose-hygiene --ref references/forensic-audit-gate.md</code></pre>
+            </div>
           </div>
-          <pre class="code-block"><code># Companion (2-pane: Agent + Manuscript)
+        </div>
+
+        <div id="panel-mux" role="tabpanel" aria-labelledby="tab-mux" hidden="until-found">
+          <div class="split-panel">
+            <div>
+              <h3 class="subhead">Coordinate Manuscript, Reference, Story Bible, Stats &amp; AI in your multiplexer</h3>
+              <p>
+                Your multiplexer owns pane splits and the agent shell—<strong>novel</strong> never embeds a fragile PTY inside the TUI. Use <code>novel studio layout</code> to generate self-contained scripts and KDL files embedding your active binary path, including the new 3-column <strong><code>rewrite</code></strong> preset (Agent + standalone Reference Pane with <code>--compare auto</code> + Manuscript).
+              </p>
+              <p>
+                With <strong>Follow Mode</strong> (<kbd>Space l f</kbd>, ON by default), MCP calls from your agent steer open Studio panes through <code>.novel/studio-state.json</code>, while moving your cursor in Studio syncs sibling <code>bible</code> and <code>reference</code> panes and reports live paragraph &amp; hovered-entity context back to <code>studio_status</code>.
+              </p>
+              <figure class="terminal-plate" style="margin-top: 1rem;">
+                <figcaption class="plate-chrome"><span>Animated <strong>novel studio</strong> tour across views</span><span><a href="./demo/studio-demo.gif">studio-demo.gif</a></span></figcaption>
+                <div class="plate-media">
+                  <img src="./demo/studio-demo.gif" alt="Animated demonstration cycling through Manuscript centered scrolling, Spine, Layers, Zen review, Editor, Story Bible tree, Outline Corkboard, Stats, Search, and Gruvbox theme.">
+                </div>
+              </figure>
+            </div>
+            <div class="copyable">
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-workflow-mux" aria-label="Copy multiplexer layout CLI commands">
+                  <span class="copy-icon" aria-hidden="true"></span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <pre class="code-block" tabindex="0"><code id="code-workflow-mux"># Companion (2-pane: Agent + Manuscript)
 $ novel studio layout tmux --preset companion --agent claude -o ./studio-tmux.sh
 
 # Writer's Room (3-pane: Agent + Manuscript + Story Bible)
 $ novel studio layout herdr --preset writers-room --agent codex -o ./studio-herdr.sh
 $ novel studio layout zellij --preset writers-room --agent claude -o ./studio-layout.kdl
 
+# Rewrite (3-column: Agent + Reference [--compare auto] + Manuscript)
+$ novel studio layout herdr --preset rewrite --agent claude -o ./studio-rewrite-herdr.sh
+$ novel studio layout tmux --preset rewrite --agent claude -o ./studio-rewrite-tmux.sh
+$ novel studio layout zellij --preset rewrite --agent claude -o ./studio-rewrite.kdl
+
 # Full Workstation (4-pane: Agent + Manuscript + Story Bible + Stats)
 $ novel studio layout tmux --preset full --agent shell -o ./studio-full.sh
 
-# Manual single-pane Follow coordination
+# Manual single-pane Follow coordination (6 views)
 $ novel studio manuscript
+$ novel studio reference --compare auto --diff
 $ novel studio bible
 $ novel studio stats</code></pre>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
     <!-- § III. Feature Breakdown & Plates -->
     <section id="features" class="folio-section">
-      <div class="section-kicker">§ III · VISUAL PLATES &amp; INSTRUMENTATION</div>
-      <h2 class="folio-heading">Every Studio surface, live captured + Graphviz entity export</h2>
+      <div class="section-kicker">§ III · MODAL STUDIO, DUAL-PANE REWRITE &amp; LIVE PLATES</div>
+      <h2 class="folio-heading">Strict modal UX, side-by-side revision diffs, and 12 live Studio surfaces</h2>
+
+      <div class="sync-grid">
+        <article class="sync-box">
+          <h3>STRICT MODAL UX · WHICH-KEY &amp; GLOBAL <code>Ctrl+P</code> PALETTE</h3>
+          <p style="margin: 0 0 0.65rem; font-size: 0.92rem; color: var(--fg-muted);">
+            A colored Mode Pill anchored on the footer (<span class="mode-pill pill-normal">NORMAL</span> <span class="mode-pill pill-insert">INSERT</span> <span class="mode-pill pill-review">REVIEW</span> <span class="mode-pill pill-command">COMMAND</span>) keeps every keystroke predictable across Linux, macOS, and Windows terminals with zero required <code>Alt+</code> chords.
+          </p>
+          <ul style="margin: 0; padding-left: 1.15rem; font-family: var(--font-ui); font-size: 0.9rem; color: var(--fg-muted);">
+            <li><strong>Dynamic <kbd>Space</kbd> Which-Key bar:</strong> Groups Views (<code>v</code>), Layers (<code>l</code>), Rewrite (<code>r</code>), Comments (<code>c</code>), New (<code>n</code>), and Buffer (<code>b</code>)—auto-updating when you remap <code>&lt;leader&gt;</code>.</li>
+            <li><strong>Global <kbd>Ctrl+P</kbd> Fuzzy Command Palette:</strong> Works from any view and any mode (safe inside <code>INSERT</code> without losing edits), showing live resolved keybinds, themes, and dynamic <code>Compare Snapshot: &lt;name&gt;</code> entries.</li>
+            <li><strong>Zero-friction migration:</strong> Retired single keys show unobtrusive onboarding hints; opt into legacy flat bindings anytime with <code>--keymap classic</code> or migrate configs via <code>novel studio keys migrate</code>.</li>
+          </ul>
+        </article>
+
+        <article class="sync-box">
+          <h3>DUAL-PANE REWRITE &amp; STANDALONE <code>reference</code> VIEW (<code>6:Ref</code>)</h3>
+          <p style="margin: 0 0 0.65rem; font-size: 0.92rem; color: var(--fg-muted);">
+            Revise beside any baseline snapshot or <code>pre-edit</code> version inside one wide terminal (<kbd>Space r s</kbd> / <code>:split</code> / <code>--compare auto --diff</code>) or as a dedicated Follow-synced multiplexer pane (<code>novel studio reference</code>).
+          </p>
+          <ul style="margin: 0; padding-left: 1.15rem; font-family: var(--font-ui); font-size: 0.9rem; color: var(--fg-muted);">
+            <li><strong>Full-Scene &amp; Clean-Sheet Rewrites (<kbd>Space r w</kbd> / <kbd>Space r c</kbd>):</strong> Edit the entire scene or redraft from a blank sheet; pressing <kbd>Esc</kbd> pauses without discarding (<code>[MODIFIED]</code>) so you can inspect feedback or the Bible before saving (<code>:w</code>) or discarding (<code>:q!</code>).</li>
+            <li><strong>3 Reference Sub-Tabs (<kbd>1</kbd>–<kbd>3</kbd>):</strong> <code>1·Prose</code> with pure-Go inline word-level <code>[DIFF]</code>, semantic paragraph <code>[SYNC]</code>, and new-scene Bridge Context; <code>2·Feedback</code> with direct comment resolve (<kbd>r</kbd>); <code>3·Context</code> with Scene Sheet + Curated Darlings (<kbd>Space r k</kbd>).</li>
+            <li><strong>Ultrawide outer margins:</strong> When the right pane exceeds <code>--column-width</code>, active attribution, comments, and review tags stay cleanly in the right outer margin.</li>
+          </ul>
+        </article>
+      </div>
 
       <div class="specimen-gallery">
         <article class="specimen-card">
-          <img src="./assets/02-manuscript-spine.png" width="1428" height="708" alt="Manuscript view with collapsible left Spine showing Chapters 1 to 12 and centered Scene 1.1 prose.">
+          <img src="./assets/02-manuscript-spine.png" width="1428" height="708" alt="Manuscript view with collapsible left Spine showing Chapters 1 to 12, NORMAL mode pill, and centered Scene 1.1 prose.">
           <div class="specimen-body">
-            <h3>1. Manuscript Spine &amp; Typewriter Viewport (<kbd>T</kbd>)</h3>
-            <p>Collapsible Chapter/Scene tree alongside centered prose. Keyboard and mouse wheel scrolling hold your active paragraph centered except at natural manuscript boundaries.</p>
+            <h3>1. Manuscript Spine &amp; Typewriter Scroll (<kbd>Space l s</kbd>)</h3>
+            <p>Collapsible Chapter/Scene tree alongside centered prose. Keyboard and mouse wheel scrolling hold your active paragraph centered except at natural scene boundaries.</p>
           </div>
         </article>
 
         <article class="specimen-card">
           <img src="./assets/03-manuscript-layers.png" width="1428" height="708" alt="Manuscript attribution layer showing [H:Clara] and [AI:Julian] pill badges plus [LINE EDIT] comment in outer margin.">
           <div class="specimen-body">
-            <h3>2. Toggleable Margin Layers (<kbd>e</kbd> <kbd>a</kbd> <kbd>c</kbd> <kbd>t</kbd> <kbd>l</kbd>)</h3>
-            <p>Overlay Story Bible highlights, 2D attribution badges (<code>[H:Clara]</code> / <code>[AI:Julian]</code>), inline editorial comments, and dialogue-masked Vale lint strictly in the margin rail.</p>
+            <h3>2. Toggleable Margin Layers (<kbd>Space l</kbd> + <kbd>e</kbd>/<kbd>a</kbd>/<kbd>c</kbd>/<kbd>t</kbd>/<kbd>l</kbd>)</h3>
+            <p>Overlay Story Bible highlights, 2D attribution badges (<code>[H:Clara]</code> / <code>[AI:Julian]</code>), inline editorial comments, and dialogue-masked craft lint strictly in the outer margin rail.</p>
           </div>
         </article>
 
         <article class="specimen-card">
           <img src="./assets/04-quick-review-zen.png" width="1428" height="708" alt="Zen plus Quick Review mode showing bare centered prose with yellow SLOW and coral CONFUSING right-margin review pills.">
           <div class="specimen-body">
-            <h3>3. Zen + Quick Review Pass (<kbd>z</kbd> + <kbd>v</kbd>)</h3>
-            <p>Strip bars, cards, and gauges to read pure rhythm at manuscript speed while firing single-key tags (<kbd>s</kbd> <code>SLOW</code>, <kbd>u</kbd> <code>CONFUSING</code>, <kbd>y</kbd> <code>CLUNKY</code>), adding comments (<kbd>c</kbd>) or resolving (<kbd>R</kbd>) with margin comments kept visible, and jumping with <kbd>.</kbd>/<kbd>,</kbd>.</p>
+            <h3>3. Zen + <code>REVIEW</code> Pass (<kbd>Space l z</kbd> + <kbd>v</kbd>)</h3>
+            <p>Strip bars, cards, and gauges to read pure rhythm while firing single-key tags (<kbd>s</kbd> <code>SLOW</code>, <kbd>u</kbd> <code>CONFUSING</code>, <kbd>y</kbd> <code>CLUNKY</code>), comments (<kbd>c</kbd>), resolves (<kbd>r</kbd>), and tag jumps (<kbd>n</kbd>/<kbd>p</kbd>).</p>
           </div>
         </article>
 
         <article class="specimen-card">
-          <img src="./assets/05-contextual-editor.png" width="1428" height="708" alt="Contextual in-place editor on paragraph 4 with Revision Reference right rail displaying Review Tags, Comments, Scene Sheet, and Entities Detected.">
+          <img src="./assets/05-contextual-editor.png" width="1428" height="708" alt="Contextual in-place editor in INSERT mode on paragraph 4 with Revision Reference right rail displaying Review Tags, Comments, Scene Sheet, and Entities Detected.">
           <div class="specimen-body">
-            <h3>4. Contextual In-Place Editor (<kbd>E</kbd> / <kbd>o</kbd> / <kbd>O</kbd>)</h3>
-            <p>Edit the active paragraph flanked by neighboring prose while the Revision Reference rail surfaces Scene Sheet goals, turns, active comments, tags, and detected entities.</p>
+            <h3>4. Contextual In-Place Editor (<kbd>i</kbd> / <kbd>o</kbd> / <kbd>O</kbd>)</h3>
+            <p>Enter <code>INSERT</code> mode to edit the active paragraph flanked by neighboring prose while the Revision Reference rail surfaces Scene Sheet goals, turns, active comments, tags, and detected entities.</p>
+          </div>
+        </article>
+
+        <article class="specimen-card">
+          <img src="./assets/12-modal-command-palette.png" width="1428" height="708" alt="Global Ctrl+P fuzzy Command Palette overlay filtering compare actions and dynamic Compare Snapshot targets with live resolved keybindings and COMMAND mode pill.">
+          <div class="specimen-body">
+            <h3>5. Global Fuzzy Command Palette (<kbd>Ctrl+P</kbd> / <kbd>Space Space</kbd>)</h3>
+            <p>Search every Studio action, live resolved keybinding, theme preset, and dynamic <code>Compare Snapshot:</code> target from any view or mode—safe even while editing in <code>INSERT</code> mode.</p>
+          </div>
+        </article>
+
+        <article class="specimen-card">
+          <img src="./assets/13-dual-pane-rewrite.png" width="1428" height="708" alt="Dual-Pane Rewrite split view with Left Reference Pane showing 1 Prose, 2 Feedback, 3 Context tabs, inline word-level DIFF and semantic SYNC badges alongside the live right Manuscript pane.">
+          <div class="specimen-body">
+            <h3>6. Dual-Pane Rewrite &amp; Word Diff (<kbd>Space r s</kbd>, <kbd>Space r d</kbd>)</h3>
+            <p>Compare baseline snapshots or <code>pre-edit</code> versions side-by-side with pure-Go inline word diffing (<code>[DIFF]</code>), semantic paragraph auto-sync (<code>[SYNC]</code>), feedback triage, and Curated Darlings.</p>
           </div>
         </article>
 
         <article class="specimen-card">
           <img src="./assets/06-story-bible-tree.png" width="1428" height="708" alt="Story Bible view showing entity list, Presence bar across Chapters 1-12, editable Form Fields, and expanded Relationship Graph Tree.">
           <div class="specimen-body">
-            <h3>5. Story Bible &amp; Graph Tree (<kbd>2</kbd>, <kbd>x</kbd>)</h3>
-            <p>Filter entities live (<kbd>/</kbd>/<kbd>F</kbd>), inspect chapter presence heat-bars, edit fields in-place with <kbd>E</kbd>, and walk expandable ASCII relationship branches (<kbd>Enter</kbd>/<kbd>B</kbd>).</p>
+            <h3>7. Story Bible &amp; Graph Tree (<kbd>Space v b</kbd>, <kbd>x</kbd>)</h3>
+            <p>Filter entities live (<kbd>/</kbd>), inspect chapter presence heat-bars, edit archetype slots in-place with <kbd>i</kbd>, and walk expandable ASCII relationship branches (<kbd>Enter</kbd>/<kbd>Backspace</kbd>).</p>
           </div>
         </article>
 
         <article class="specimen-card">
           <img src="./assets/07-outline-corkboard.png" width="1428" height="708" alt="Outline 3-column Act Corkboard showing Act I Setup, Act II Escalation, and Act III Climax scene cards with beat placement.">
           <div class="specimen-body">
-            <h3>6. Three-Act Corkboard &amp; Outliner (<kbd>3</kbd>, <kbd>m</kbd>)</h3>
-            <p>Toggle between split dramaturgy list and 3-column Act I / II / III Corkboard showing POV, scene polarity (<code>+</code>/<code>-</code>/<code>+/-</code>), word counts, and structural beats.</p>
+            <h3>8. Three-Act Corkboard &amp; Outliner (<kbd>Space v o</kbd>, <kbd>m</kbd>)</h3>
+            <p>Toggle between split dramaturgy list and 3-column Act I / II / III Corkboard showing POV, scene polarity (<code>+</code>/<code>-</code>/<code>+/-</code>), word counts, and structural beats across 12 frameworks.</p>
           </div>
         </article>
 
         <article class="specimen-card">
           <img src="./assets/08-stats-overview.png" width="1428" height="708" alt="Stats Overview panel displaying Readability metrics, scrollable Chapter Pacing bars, 2D Attribution breakdown table, and Review Health.">
           <div class="specimen-body">
-            <h3>7. Telemetry &amp; Attribution Dashboard (<kbd>4</kbd>)</h3>
-            <p>Flesch-Kincaid, ARI, Coleman-Liau, MATTR-100 lexical diversity, dialogue share, scrollable chapter pacing bars, and exact Author × Human/AI tables.</p>
+            <h3>9. Telemetry &amp; Attribution Dashboard (<kbd>Space v s</kbd>)</h3>
+            <p>Flesch-Kincaid, ARI, Coleman-Liau, MATTR-100 lexical diversity, dialogue share, scrollable chapter pacing bars (<kbd>x</kbd>), and exact Author &times; Human/AI tables.</p>
           </div>
         </article>
 
         <article class="specimen-card">
           <img src="./assets/09-stats-trends.png" width="1428" height="708" alt="Stats Trends and Snapshots sub-tab showing historical snapshot sparkline, baseline delta comparison, and per-chapter word and readability deltas.">
           <div class="specimen-body">
-            <h3>8. Snapshot Trends &amp; Deltas (<kbd>m</kbd> / <kbd>[ ]</kbd>)</h3>
-            <p>Compare historical baselines against your working tree: inspect growth sparklines, net words added, grade-level drift, and per-chapter deltas over time.</p>
+            <h3>10. Snapshot Trends &amp; Deltas (<kbd>m</kbd> / <kbd>[ ]</kbd>)</h3>
+            <p>Compare historical baselines against your working tree: inspect growth sparklines, net words added, grade-level drift, and per-chapter readability deltas over time.</p>
           </div>
         </article>
 
         <article class="specimen-card">
-          <img src="./assets/10-search-preview.png" width="1428" height="708" alt="Local Search view filtering 25 matches for query clock with split Passage Preview highlighting line 3 in context.">
+          <img src="./assets/10-search-preview.png" width="1428" height="708" alt="Local Search view filtering matches for query clock with split Passage Preview highlighting context.">
           <div class="specimen-body">
-            <h3>9. Instant Split-Preview Search (<kbd>5</kbd>)</h3>
+            <h3>11. Instant Split-Preview Search (<kbd>Space v f</kbd>, <kbd>/</kbd>)</h3>
             <p>Filter prose, tags, comments, and Story Bible records with surrounding context and press <kbd>Enter</kbd> to jump straight back to that exact paragraph in Manuscript view.</p>
           </div>
         </article>
 
         <article class="specimen-card">
-          <img src="./assets/11-theme-gruvbox.png" width="1428" height="708" alt="Gruvbox derived theme preset applied live inside Quick-Jump menu across surfaces and review badges.">
+          <img src="./assets/11-theme-gruvbox.png" width="1428" height="708" alt="Gruvbox derived theme preset applied live with the dynamic Space Which-Key leader bar visible above the NORMAL mode pill.">
           <div class="specimen-body">
-            <h3>10. Derived Seed Themes (<kbd>J</kbd> &rarr; <code>theme:</code>)</h3>
-            <p>Switch presets (<code>midnight</code>, <code>catppuccin</code>, <code>nord</code>, <code>gruvbox</code>, <code>tokyo-night</code>, <code>rose-pine</code>) live or set hex seed overrides—all surface elevations and WCAG contrast badges derive automatically.</p>
+            <h3>12. Derived Seed Themes &amp; Which-Key (<kbd>:theme:gruvbox</kbd> · <kbd>Space</kbd>)</h3>
+            <p>Switch 6 seed presets live or supply custom hex overrides in <code>studio.theme</code>—all surface elevations, review pills, and the live <kbd>Space</kbd> Which-Key menu derive automatically.</p>
           </div>
         </article>
       </div>
@@ -1163,7 +1543,14 @@ $ novel studio stats</code></pre>
             <p style="margin-top: 0;">
               Need wall plots, collaborator briefs, or subgraph focus centered on one character? <code>novel viz graph</code> compiles typed entity nodes, category clusters, and labeled edges straight to Graphviz <code>.dot</code> or Mermaid—plus setup-payoff traces and character-by-chapter presence matrices.
             </p>
-            <pre class="code-block"><code># Export filtered Graphviz DOT and render to SVG/PNG/PDF
+            <div class="copyable">
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-viz" aria-label="Copy Graphviz and Mermaid export commands">
+                  <span class="copy-icon" aria-hidden="true"></span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <pre class="code-block" tabindex="0"><code id="code-viz"># Export filtered Graphviz DOT and render to SVG/PNG/PDF
 $ novel viz graph --format dot --types character,location,faction,object \
   --edges relationship,location &gt; story-bible-graph.dot
 $ dot -Tsvg story-bible-graph.dot -o story-bible-graph.svg
@@ -1172,6 +1559,7 @@ $ dot -Tsvg story-bible-graph.dot -o story-bible-graph.svg
 $ novel viz graph --format mermaid --center clara --depth 2 --cluster-by type
 $ novel viz setups
 $ novel viz matrix</code></pre>
+            </div>
             <p style="margin-bottom: 0; font-size: 0.88rem; color: var(--fg-muted);">
               Inspect exported artifacts: <a href="./assets/story-bible-graph.dot">story-bible-graph.dot</a> · <a href="./assets/story-bible-graph.svg">story-bible-graph.svg</a>
             </p>
@@ -1180,9 +1568,724 @@ $ novel viz matrix</code></pre>
       </div>
     </section>
 
-    <!-- § IV. Multi-Author Workflows -->
+    <!-- § IV. Deterministic Forensic Audit Gate, UTF-8 Sanitization & Agent Skills -->
+    <section id="forensic" class="folio-section">
+      <div class="section-kicker">§ IV · OFFLINE PROSE HYGIENE, FORENSIC AUDIT GATE &amp; SKILLS</div>
+      <h2 class="folio-heading">Deterministic multi-language forensic linting, UTF-8 cleaning &amp; 8 agent skills</h2>
+
+      <div class="broadsheet-grid">
+        <div>
+          <p>
+            Counting manuscript-wide stylistic tics by eye—or asking an LLM to approximate frequencies across 80,000 words—is slow, noisy, and primes the very clichés you are trying to remove. <strong><code>novel lint forensic</code></strong> (and the read-only MCP tool <code>forensic_lint</code>) runs a pure-Go, zero-CGO deterministic scanner powered by declarative YAML rule packs, 19 Snowball stemmers, configurable quote-pair masking, and your Story Bible <code>Gazetteer</code>.
+          </p>
+          <p>
+            In milliseconds, it audits <strong>17 manuscript-wide quantitative ceilings</strong> with exact cut budgets (<code>hitsToCeiling</code> / <code>hitsToTarget</code>), weighted scene &amp; paragraph hotspots, and <strong>6 qualitative dossiers</strong>, plus a 5-item semantic judgment checklist—and exits non-zero with <code>--fail-on fail</code> (or <code>warn</code>) for CI and pre-publish gates.
+          </p>
+        </div>
+
+        <div class="copyable">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="code-forensic-cli" aria-label="Copy forensic lint CLI commands">
+              <span class="copy-icon" aria-hidden="true"></span>
+            </button>
+            <span class="copy-tip" role="status"></span>
+          </span>
+          <pre class="code-block" tabindex="0"><code id="code-forensic-cli"># Full scorecard, hotspots, and 6 dossiers
+$ novel lint forensic
+$ novel lint forensic --json
+
+# Drill into one or more failing rules (up to 50 examples)
+$ novel lint forensic --rule participial_tails,em_dashes
+
+# CI / pre-publish exit gate (none | fail | warn)
+$ novel lint forensic --fail-on fail --no-dossiers
+
+# Export active YAML pack or run a custom language pack
+$ novel lint forensic --dump-rules &gt; .novel/forensic.yaml
+$ novel lint forensic --rules ./fr.yaml</code></pre>
+        </div>
+      </div>
+
+      <h3 class="subhead">1. Six Deterministic Qualitative Dossiers (+ Hygiene Roll-Up)</h3>
+      <div class="dossiers-grid">
+        <article class="dossier-card">
+          <h4>01 · Openings &amp; Closings Line-Up</h4>
+          <p>Lists every chapter's verbatim opening and closing sentence, flags weather/atmosphere openers exceeding <code>25%</code> (fails gate when &ge;4 chapters), and detects consecutive repeated templates (<code>phone_ping</code>, <code>walk_off_dark</code>).</p>
+        </article>
+        <article class="dossier-card">
+          <h4>02 · Weather Monoculture Map</h4>
+          <p>Classifies every chapter as <code>wet</code>, <code>dry</code>, <code>mixed</code>, or <code>none</code>, warns at <code>&gt;50%</code> wet share (fails at <code>&gt;70%</code>), and extracts stray wet-term <code>leakCandidates</code> inside predominantly dry chapters.</p>
+        </article>
+        <article class="dossier-card">
+          <h4>03 · Bible-Masked Top-30 2/3-Grams</h4>
+          <p>Replaces Story Bible character and location spans with sentinel boundaries so cast names never create fake hits, then surfaces top-30 content 2/3-gram spikes alongside explicit <code>echo_watchlist</code> matches.</p>
+        </article>
+        <article class="dossier-card">
+          <h4>04 · Motif &amp; Backstory Recurrence</h4>
+          <p>Tracks Bible <code>object</code>/<code>rule</code>/<code>theme</code>/<code>secret</code> cards, custom <code>extra_motifs</code>, and auto-discovered rare lemmas across chapters—flagging mid-book over-explanation clusters automatically.</p>
+        </article>
+        <article class="dossier-card">
+          <h4>05 · POV Head-Hop Heuristic</h4>
+          <p>Resolves each scene's declared <code>SceneSheet.POV</code> and flags narrative sentences where a <em>non-POV</em> Story Bible character appears within 3 tokens of an interiority verb (<code>thought</code>, <code>knew</code>, <code>realized</code>, <code>wondered</code>).</p>
+        </article>
+        <article class="dossier-card">
+          <h4>06 · Timeline Ledger &amp; Hygiene Gate</h4>
+          <p>Extracts dates, elapsed-time phrases, and character ages in manuscript order to expose calendar math contradictions, paired with surface UTF-8 anomaly, quote-style consistency, and Story Bible link-hygiene verification.</p>
+        </article>
+      </div>
+
+      <h3 class="subhead">2. All 17 Built-In English Quantitative Rules (<code>en.yaml</code>)</h3>
+      <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="forensic-rules-caption">
+        <table>
+          <caption id="forensic-rules-caption" style="text-align: left; padding: 0.7rem 0.85rem; font-family: var(--font-mono); font-size: 0.82rem; font-weight: 700;">Built-in <code>en.yaml</code> Forensic Ceilings, Targets &amp; False-Positive Guards</caption>
+          <thead>
+            <tr>
+              <th>Rule ID</th>
+              <th>Scope / Kind</th>
+              <th>Ceiling &rarr; Target</th>
+              <th>What It Measures &amp; Disambiguation Guard</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th><code>participial_tails</code></th><td data-label="Scope / Kind"><code>narrative</code> · regex</td><td data-label="Threshold">&gt;75 &rarr; &le;60 / 10k</td><td data-label="Detail">Trailing <code>, [verb]ing</code> clauses; excludes 40+ non-participle <code>-ing</code> nouns/prepositions (<code>during</code>, <code>morning</code>, <code>ceiling</code>, <code>building</code>).</td></tr>
+            <tr><th><code>mid_quote_choreography</code></th><td data-label="Scope / Kind"><code>full</code> · regex</td><td data-label="Threshold">&gt;28 &rarr; &le;22 / 10k</td><td data-label="Detail">Automatic action beats splitting dialogue quotes (<code>"…," she said, setting… "…"</code>).</td></tr>
+            <tr><th><code>em_dashes</code></th><td data-label="Scope / Kind"><code>full</code> · regex</td><td data-label="Threshold">&gt;40 &rarr; &le;32 / 10k</td><td data-label="Detail">Em-dashes (<code>—</code> and <code>--</code>) per 10k words across full manuscript prose.</td></tr>
+            <tr><th><code>narrative_colons</code></th><td data-label="Scope / Kind"><code>narrative</code> · regex</td><td data-label="Threshold">&gt;18 &rarr; &le;14 / 10k</td><td data-label="Detail">Essayistic rhetorical colons; excludes clock times (<code>12:30</code>), URLs (<code>https:</code>), ratios, and chat/script handles.</td></tr>
+            <tr><th><code>speech_tag_adverbs</code></th><td data-label="Scope / Kind"><code>dialogue_adjacent</code> · regex</td><td data-label="Threshold">&gt;2.0 &rarr; &le;1.0 / 10k</td><td data-label="Detail">Speech verbs paired with <code>-ly</code> manner adverbs (minus <code>-ly</code> exceptions) or bare tone adjectives (<code>said flat</code>, <code>replied dry</code>) within 12 tokens of quotes.</td></tr>
+            <tr><th><code>expressive_vocal_tags</code></th><td data-label="Scope / Kind"><code>dialogue_adjacent</code> · lexicon</td><td data-label="Threshold">&gt;22 &rarr; &le;16 / 10k</td><td data-label="Detail">Stemmed + irregular (<code>spat &rarr; spit</code>) theatrical vocal verbs counted only within 12 tokens of dialogue boundaries (ignores <em>"the branch snapped"</em>).</td></tr>
+            <tr><th><code>negative_parallelism</code></th><td data-label="Scope / Kind"><code>narrative</code> · regex</td><td data-label="Threshold">&gt;2.5 &rarr; &le;1.5 / 10k</td><td data-label="Detail">Symmetrical negation formulas (<code>no X, no Y—just Z</code>, <code>not just A, but B</code>, <code>wasn't just …, it was</code>).</td></tr>
+            <tr><th><code>short_fragments</code></th><td data-label="Scope / Kind"><code>narrative</code> · metric</td><td data-label="Threshold">&gt;18% (12–16%)</td><td data-label="Detail">Abbreviation-aware narrative sentences &le;4 words; excludes standalone dialogue replies and flags top staccato scenes.</td></tr>
+            <tr><th><code>subordination_crutches</code></th><td data-label="Scope / Kind"><code>narrative</code> · regex</td><td data-label="Threshold">&gt;14 &rarr; &le;10 / 10k</td><td data-label="Detail"><code>without/before [verb]ing</code> (minus stop-list) and <code>while [subject] [past-verb]</code> simultaneous-action chains.</td></tr>
+            <tr><th><code>gritty_monosyllables</code></th><td data-label="Scope / Kind"><code>narrative</code> · lexicon</td><td data-label="Threshold">&gt;75 &rarr; &le;60 / 10k</td><td data-label="Detail">13 overused gritty adjectives (<code>hard</code>, <code>sharp</code>, <code>cold</code>, <code>tight</code>, <code>flat</code>, etc. + comparatives) with noun/verb guards (<code>a flat</code>, <code>to clean</code>).</td></tr>
+            <tr><th><code>crisp_mechanical_verbs</code></th><td data-label="Scope / Kind"><code>narrative</code> · lexicon</td><td data-label="Threshold">&gt;45 &rarr; &le;35 / 10k</td><td data-label="Detail">Stemmed + irregular (<code>clung &rarr; cling</code>) staccato verbs (<code>snap</code>, <code>click</code>, <code>scrape</code>, <code>coil</code>) plus <code>straight/clean [preposition]</code>.</td></tr>
+            <tr><th><code>somatic_anatomy</code></th><td data-label="Scope / Kind"><code>narrative</code> · lexicon</td><td data-label="Threshold">&gt;35 &rarr; &le;28 / 10k</td><td data-label="Detail">Stock anatomical stress cues (<code>rib</code>, <code>sternum</code>, <code>spine</code>, <code>collarbone</code>, <code>jaw</code>, <code>knuckle</code>, <code>throat</code>, <code>palm</code>, <code>shoulder</code>).</td></tr>
+            <tr><th><code>exact_telemetry</code></th><td data-label="Scope / Kind"><code>narrative</code> · regex</td><td data-label="Threshold">&gt;25 &rarr; &le;18 / 10k</td><td data-label="Detail">Exact distances, timed silence counts (<code>three beats</code>, <code>twenty feet</code>), <code>twice/thrice</code>, and routine currency amounts.</td></tr>
+            <tr><th><code>passive_sat_props</code></th><td data-label="Scope / Kind"><code>narrative</code> · regex</td><td data-label="Threshold">&gt;4.0 &rarr; &le;2.5 / 10k</td><td data-label="Detail">Inanimate <code>sat on/beside/under</code> prop staging—automatically suppressed when preceded by a pronoun or Story Bible <code>character</code> via <code>Gazetteer</code>.</td></tr>
+            <tr><th><code>triadic_lists</code></th><td data-label="Scope / Kind"><code>narrative</code> · regex</td><td data-label="Threshold">&gt;12 &rarr; &le;9 / 10k</td><td data-label="Detail">Habitual rule-of-three concrete lists (<code>A, B, and C</code>) excluding speech-tag clause boundaries.</td></tr>
+            <tr><th><code>incidental_colour_fabric</code></th><td data-label="Scope / Kind"><code>narrative</code> · lexicon</td><td data-label="Threshold">&gt;14 &rarr; &le;10 / 10k</td><td data-label="Detail">Swatches (<code>navy</code>, <code>olive</code>, <code>charcoal</code>, <code>slate</code>, <code>waxed</code>, <code>tartan</code>, <code>teal</code>) with extra-context tagging on nameless passersby and garments.</td></tr>
+            <tr><th><code>chapter_length_cv</code></th><td data-label="Scope / Kind"><code>manuscript</code> · metric</td><td data-label="Threshold">&lt;10% &rarr; &ge;14% CV</td><td data-label="Detail">Coefficient of variation across chapter word counts (<code>direction: min</code>; skipped when &lt;3 chapters) to catch flat, uniform pacing.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="sync-grid" style="margin-top: 1.75rem;">
+        <article class="sync-box">
+          <h3>UTF-8 SANITIZATION (<code>novel clean</code>) &amp; FINGERPRINTING</h3>
+          <p style="margin-top: 0; font-size: 0.91rem; color: var(--fg-muted);">
+            Every save path in <strong>novel</strong> automatically strips invisible watermark &amp; format characters (<code>U+200B</code>, <code>U+FEFF</code>, soft hyphens, bidi overrides, Unicode tag blocks <code>U+E0000..U+E007F</code>), normalizes narrow/non-breaking spaces (<code>U+202F</code>, <code>U+00A0</code>) and anomalous hyphens, neutralizes context-aware Cyrillic/Greek homoglyphs inside Latin words, and applies Unicode NFC normalization—while preserving literary typography (em/en dashes, curly quotes, ellipses) and emoji ZWJ/VS-16 sequences.
+          </p>
+          <p style="font-size: 0.91rem; color: var(--fg-muted);">
+            Run <code>novel clean --dry-run</code> to audit an existing folder (chapters, Bible notes, scene sheets, comments, and manifest) or <code>novel clean</code> to repair it behind an automatic <code>pre-clean</code> snapshot. Standard <code>novel lint</code> also emits a <strong><code>FingerprintReport</code></strong> scoring surface anomalies, sentence/paragraph CV, em-dash &amp; participial density, repeated trigrams, and paragraph hotspots.
+          </p>
+          <pre class="code-block"><code># Audit &amp; clean an entire project (creates pre-clean snapshot first)
+$ novel clean --dry-run
+$ novel clean
+# Clean Report (cleaned): 14 anomaly(ies) — chapters=3 notes=1 ...
+# Breakdown: invisible=6 spaces=5 hyphens=1 separators=0 homoglyphs=2 nfc=0 whitespace=0</code></pre>
+        </article>
+
+        <article class="sync-box">
+          <h3>8 BUNDLED AGENT SKILLS (<code>novel skills export</code>)</h3>
+          <p style="margin-top: 0; font-size: 0.91rem; color: var(--fg-muted);">
+            Export versioned, harness-agnostic <code>SKILL.md</code> workflows (including sibling <code>references/</code> files) straight into <code>.agents/skills</code> or <code>.claude/skills</code>:
+          </p>
+          <ul style="margin: 0 0 0.85rem; padding-left: 1.15rem; font-family: var(--font-ui); font-size: 0.89rem; color: var(--fg-muted);">
+            <li><strong><code>novel-prose-hygiene</code></strong> <em>(new)</em> — Two-branch progressive disclosure: Part I sets positive drafting defaults and pre-draft story locks (zero cliché lists in drafting context); post-draft revision loads <code>references/forensic-audit-gate.md</code> to run <code>forensic_lint</code>.</li>
+            <li><strong><code>novel-voice-study</code></strong> <em>(new)</em> — Extracts quantitative stylometrics from reference manuscripts and persists a Story Bible <code>voice-profile</code> rule card (<code>injectInContext: true</code>).</li>
+            <li><strong>Core 6 SOP skills:</strong> <code>novel-writer</code> (router &amp; concurrency), <code>novel-architect</code>, <code>novel-drafter</code>, <code>novel-dev-editor</code>, <code>novel-line-editor</code>, and <code>novel-atelier</code>.</li>
+          </ul>
+          <pre class="code-block"><code>$ novel skills list
+$ novel skills export .agents/skills
+$ novel skills show prose-hygiene --ref references/forensic-audit-gate.md</code></pre>
+        </article>
+      </div>
+    </section>
+
+    <!-- § V. Dedicated Section: Config File Formats & How to Make Your Own -->
+    <section id="config-formats" class="folio-section">
+      <div class="section-kicker">§ V · CONFIGURATION SCHEMAS &amp; CUSTOMIZATION GUIDE</div>
+      <h2 class="folio-heading">Config File Formats — Layered Settings, Keymaps &amp; Custom Forensic Rule Packs</h2>
+
+      <p style="max-width: 78ch;">
+        Every aspect of <strong>novel</strong>—from contributor identity, Studio modal keymaps, and derived palettes to EPUB typography, KOReader highlight mappings, and multi-language forensic lint rules—is controlled by plain, versionable JSON and YAML files. Below is the complete map of every config format, its exact schema, precedence rules, and step-by-step guides to author your own.
+      </p>
+
+      <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="config-map-caption">
+        <table>
+          <caption id="config-map-caption" style="text-align: left; padding: 0.7rem 0.85rem; font-family: var(--font-mono); font-size: 0.82rem; font-weight: 700;">At-a-Glance Configuration &amp; Rule File Map</caption>
+          <thead>
+            <tr>
+              <th>File Path</th>
+              <th>Format</th>
+              <th>Scope &amp; Git Hygiene</th>
+              <th>Controls</th>
+              <th>Starter / Helper CLI</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th><code>&lt;project&gt;/.novel.json</code></th>
+              <td data-label="Format">JSON</td>
+              <td data-label="Scope">Working copy (auto-ignored by <code>novel sync --git</code>)</td>
+              <td data-label="Controls">Author, <code>writePolicy</code>, sync, embeddings, Studio preset/theme/keys, EPUB &amp; KOReader rules</td>
+              <td data-label="CLI"><code>novel config set</code> · <code>novel config show</code></td>
+            </tr>
+            <tr>
+              <th><code>~/.config/novel/config.json</code></th>
+              <td data-label="Format">JSON</td>
+              <td data-label="Scope">Per-user global defaults (OS <code>UserConfigDir</code>)</td>
+              <td data-label="Controls">Same schema as <code>.novel.json</code>; overridden by project/series layers</td>
+              <td data-label="CLI"><code>novel config set --global</code> · <code>novel config path</code></td>
+            </tr>
+            <tr>
+              <th><code>&lt;project&gt;/.novel/forensic.yaml</code></th>
+              <td data-label="Format">YAML</td>
+              <td data-label="Scope">Project-local overlay (auto-discovered on scan)</td>
+              <td data-label="Controls">Forensic ceiling overrides, extra terms/motifs/echoes, and justified <code>exempt_scenes</code></td>
+              <td data-label="CLI"><code>novel lint forensic --dump-rules</code></td>
+            </tr>
+            <tr>
+              <th><code>&lt;custom&gt;.yaml</code> (via <code>--rules</code>)</th>
+              <td data-label="Format">YAML</td>
+              <td data-label="Scope">Shareable standalone language or genre pack</td>
+              <td data-label="Controls">Full <code>RulePack</code>: Snowball stemmer, quote pairs, irregular lemmas, rules, dossiers, checklist</td>
+              <td data-label="CLI"><code>novel lint forensic --rules ./fr.yaml</code></td>
+            </tr>
+            <tr>
+              <th><code>.vale.ini</code> (via <code>--vale-config</code>)</th>
+              <td data-label="Format">INI + YAML</td>
+              <td data-label="Scope">Optional custom Vale prose style override</td>
+              <td data-label="Controls">Replaces or extends embedded <code>NovelCraft</code> &amp; <code>AITells</code> styles in <code>.novel/vale/</code></td>
+              <td data-label="CLI"><code>novel lint --vale-config ./my.vale.ini</code></td>
+            </tr>
+            <tr>
+              <th><code>book.json</code> / <code>series.json</code></th>
+              <td data-label="Format">JSON</td>
+              <td data-label="Scope">Shared committed project / series manifest</td>
+              <td data-label="Controls">Manifest spine plus shared <code>novel</code> defaults (<code>writePolicy</code>, <code>seriesRoot</code>, <code>pitch</code>, <code>goals</code>, <code>epub</code>, <code>embed</code>)</td>
+              <td data-label="CLI"><code>novel init</code> · <code>novel series init</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="tabs" data-tabs>
+        <div class="tabs-bar" role="tablist" aria-label="Configuration file format guides">
+          <button type="button" role="tab" id="cfg-tab-layered" aria-selected="true" tabindex="0">1. Layered (.novel.json)</button>
+          <button type="button" role="tab" id="cfg-tab-studio" aria-selected="false" tabindex="-1">2. Studio Keys &amp; Themes</button>
+          <button type="button" role="tab" id="cfg-tab-forensic-override" aria-selected="false" tabindex="-1">3. .novel/forensic.yaml</button>
+          <button type="button" role="tab" id="cfg-tab-forensic-pack" aria-selected="false" tabindex="-1">4. Custom Language Packs</button>
+          <button type="button" role="tab" id="cfg-tab-vale-manifests" aria-selected="false" tabindex="-1">5. Vale, book.json &amp; Notes</button>
+        </div>
+
+        <!-- Config Tab 1: Layered Config -->
+        <div id="cfg-panel-layered" role="tabpanel" aria-labelledby="cfg-tab-layered" tabindex="0">
+          <div class="split-panel">
+            <div>
+              <h3 class="subhead" style="margin-top: 0;">Layered JSON Resolution Order</h3>
+              <p>
+                Every CLI command, Studio session, and headless <code>novel mcp</code> server merges discovered JSON config files from lowest to highest precedence (objects and maps merge field-by-field; higher layers override lower ones):
+              </p>
+              <ol class="step-list">
+                <li><strong>Project &amp; ancestor workspaces (highest):</strong> <code>&lt;project&gt;/.novel.json</code>, walking up to 6 parent directories (stopping before <code>$HOME</code>), then <code>&lt;seriesRoot&gt;/.novel.json</code>.</li>
+                <li><strong>Per-user config:</strong> <code>$NOVEL_USER_CONFIG</code> &rarr; <code>$XDG_CONFIG_HOME/novel/config.json</code> &rarr; OS <code>UserConfigDir()/novel/config.json</code> (Linux <code>~/.config/novel/config.json</code>, macOS <code>~/Library/Application Support/novel/config.json</code> + <code>~/.config</code> fallback, Windows <code>%AppData%\novel\config.json</code>).</li>
+                <li><strong>System fallback (lowest):</strong> <code>$NOVEL_SYSTEM_CONFIG</code> &rarr; Linux <code>$XDG_CONFIG_DIRS</code> &amp; <code>/etc/novel/config.json</code>, macOS <code>/Library/Application Support/novel/config.json</code>, Windows <code>%ProgramData%\novel\config.json</code>.</li>
+              </ol>
+
+              <h3 class="subhead">How to Create &amp; Verify Your Own</h3>
+              <ol class="step-list">
+                <li>Set your global contributor identity once: <code>novel config set --global --author "Clara" --email "clara@example.com" --policy comment-only</code>.</li>
+                <li>Override per working copy (writes <code>&lt;project&gt;/.novel.json</code>): <code>novel config set -p ./ash-clock --policy autonomous --sync-transport git</code>.</li>
+                <li>Edit the JSON directly for nested blocks (<code>studio</code>, <code>embed</code>, <code>epub</code>, <code>reviewSync</code>), then verify effective values and active source paths with <code>novel config show</code> and <code>novel config path</code>.</li>
+              </ol>
+
+              <div class="callout-note">
+                <strong>SCHEMA NOTE:</strong> <code>writePolicy</code> is a top-level JSON key (<code>"ask"</code>, <code>"comment-only"</code>, or <code>"autonomous"</code>), not nested inside an <code>mcp</code> object. Local <code>.novel.json</code> is excluded from <code>novel sync --git</code> automatically so co-authors keep separate policies and themes.
+              </div>
+            </div>
+
+            <div class="copyable">
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-cfg-layered" aria-label="Copy complete .novel.json configuration example">
+                  <span class="copy-icon" aria-hidden="true"></span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <pre class="code-block" tabindex="0"><code id="code-cfg-layered">{
+  "author": "Clara",
+  "authorInfo": {
+    "name": "Clara Vance",
+    "email": "clara@example.com",
+    "role": "lead-author"
+  },
+  "writePolicy": "comment-only",
+  "actor": "agent-editor",
+  "proseFormat": "neo-html",
+  "sync": {
+    "transport": "git",
+    "remote": "origin",
+    "branch": "main",
+    "noPush": false
+  },
+  "embed": {
+    "provider": "auto",
+    "url": "http://localhost:11434",
+    "model": "nomic-embed-text"
+  },
+  "studio": {
+    "keymapPreset": "modal",
+    "columnWidth": "120",
+    "theme": {
+      "preset": "catppuccin",
+      "accent": "#89B4FA",
+      "secondary": "#A6E3A1"
+    }
+  },
+  "epub": {
+    "language": "en-GB",
+    "font": "garamond",
+    "fontFile": "./fonts/EBGaramond.woff2",
+    "indent": "1.2em",
+    "dropCaps": true,
+    "dialogueIndent": true,
+    "justify": true,
+    "hyphens": true
+  },
+  "reviewSync": {
+    "author": "Clara",
+    "defaultKind": "comment",
+    "highlightAs": "comment",
+    "colorMap": {
+      "orange": { "tag": "SLOW" },
+      "blue":   { "tag": "CONFUSING" },
+      "red":    { "tag": "CLUNKY" },
+      "purple": { "kind": "continuity" }
+    },
+    "drawerMap": {
+      "strikeout": { "kind": "line_edit" }
+    },
+    "prefixMap": {
+      "fix:":  { "kind": "line_edit" },
+      "q:":    { "kind": "question" },
+      "slow:": { "tag": "SLOW" }
+    }
+  }
+}</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Config Tab 2: Studio Keymaps & Themes -->
+        <div id="cfg-panel-studio" role="tabpanel" aria-labelledby="cfg-tab-studio" hidden="until-found">
+          <div class="split-panel">
+            <div>
+              <h3 class="subhead" style="margin-top: 0;">Customizing Modal Keymaps, <code>&lt;leader&gt;</code> &amp; Derived Themes</h3>
+              <p>
+                Every Studio action lives in a unified action registry. Under <code>"studio"</code> in either <code>.novel.json</code> or <code>~/.config/novel/config.json</code>, you can choose a preset, remap your leader key, promote leader chords to single keys, disable bindings completely, or override any of the 7 palette seed colors.
+              </p>
+              <ul class="step-list">
+                <li><strong><code>"keymapPreset"</code>:</strong> <code>"modal"</code> <em>(default)</em> or <code>"classic"</code> (restores legacy flat single-key shortcuts while keeping <code>Ctrl+P</code> and <code>:</code> active).</li>
+                <li><strong><code>&lt;leader&gt;</code> expansion:</strong> Setting <code>"leader": [","]</code> dynamically rewrites every <code>&lt;leader&gt; ...</code> sequence across the keymap, Which-Key footer bar, and <code>Ctrl+P</code> Command Palette.</li>
+                <li><strong>Single-key promotion:</strong> Bind any action to a bare key (e.g. <code>"toggle_zen": ["Z"]</code>) to promote it directly into <code>NORMAL</code> mode and suppress its retired-key hint.</li>
+                <li><strong>Explicit unbinding:</strong> Assign an empty array <code>[]</code> (e.g. <code>"toggle_lint": []</code>) to remove a shortcut cleanly across config layers—the action stays accessible via <kbd>Ctrl+P</kbd> and <code>:lint</code>.</li>
+                <li><strong>Derived theme seeds:</strong> Pick <code>preset</code> (<code>midnight</code>, <code>catppuccin</code>, <code>nord</code>, <code>gruvbox</code>, <code>tokyo-night</code>, <code>rose-pine</code>) and optionally override <code>background</code>, <code>foreground</code>, <code>accent</code>, <code>secondary</code>, <code>success</code>, <code>warning</code>, or <code>danger</code> as <code>#RRGGBB</code> hex values.</li>
+              </ul>
+
+              <h3 class="subhead">Generate, Inspect &amp; Migrate via CLI</h3>
+              <ol class="step-list">
+                <li>Dump a complete ready-to-edit JSON keymap block: <code>novel studio keys export --preset modal</code>.</li>
+                <li>Inspect effective resolved shortcuts &amp; provenance (<code>default</code> | <code>override</code> | <code>unbound</code>): <code>novel studio keys list</code>.</li>
+                <li>Upgrade pre-modal config IDs (<code>edit &rarr; insert</code>, <code>jump &rarr; command</code>, <code>toggle_review &rarr; enter_review</code>, <code>new_item &rarr; new_scene</code>) safely with automatic <code>.bak</code> backup: <code>novel studio keys migrate --dry-run</code> then <code>--local</code>, <code>--global</code>, or <code>--file</code>.</li>
+              </ol>
+            </div>
+
+            <div class="copyable">
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-cfg-studio" aria-label="Copy Studio keymap and theme JSON config">
+                  <span class="copy-icon" aria-hidden="true"></span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <pre class="code-block" tabindex="0"><code id="code-cfg-studio">{
+  "studio": {
+    "keymapPreset": "modal",
+    "columnWidth": "100",
+    "theme": {
+      "preset": "tokyo-night",
+      "background": "#16161E",
+      "foreground": "#C0CAF5",
+      "accent": "#7AA2F7",
+      "secondary": "#7DCFFF",
+      "success": "#9ECE6A",
+      "warning": "#E0AF68",
+      "danger": "#F7768E"
+    },
+    "keybindings": {
+      "leader": [","],
+      "command_palette": ["ctrl+p", "&lt;leader&gt; &lt;leader&gt;"],
+      "toggle_zen": ["Z"],
+      "toggle_split": ["&lt;leader&gt; r s", "ctrl+\\"],
+      "rewrite_scene": ["&lt;leader&gt; r w"],
+      "add_comment": ["&lt;leader&gt; c a", "M"],
+      "toggle_lint": []
+    }
+  }
+}
+
+# Useful CLI commands for managing your own keymap:
+$ novel studio keys export --preset modal
+$ novel studio keys list --json
+$ novel studio keys migrate --dry-run
+$ novel -p ./ash-clock studio keys migrate --local
+$ novel studio keys migrate --global</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Config Tab 3: Forensic Project Overrides (.novel/forensic.yaml) -->
+        <div id="cfg-panel-forensic-override" role="tabpanel" aria-labelledby="cfg-tab-forensic-override" hidden="until-found">
+          <div class="split-panel">
+            <div>
+              <h3 class="subhead" style="margin-top: 0;">Per-Project Forensic Overlay: <code>.novel/forensic.yaml</code></h3>
+              <p>
+                Every novel has its own genre voice and intentional set pieces. Place a YAML file at <strong><code>&lt;project&gt;/.novel/forensic.yaml</code></strong> and <code>novel lint forensic</code> (plus MCP <code>forensic_lint</code>) discovers and merges it automatically on top of the active language pack.
+              </p>
+
+              <h3 class="subhead">Three-Layer Resolution Precedence</h3>
+              <ol class="step-list">
+                <li><strong>Layer 1 — Built-in pack:</strong> Selected by <code>--lang</code> &rarr; else override's <code>extends</code> / <code>language</code> &rarr; else project <code>epub.language</code> base tag (e.g. <code>en-GB &rarr; en</code>) &rarr; fallback <code>en</code>.</li>
+                <li><strong>Layer 2 — Explicit custom pack (<code>--rules &lt;path&gt;</code>):</strong> If <code>extends</code> is omitted and <code>rules</code> is non-empty, replaces Layer 1 as a standalone language pack; if <code>extends</code> is set, merges onto Layer 1.</li>
+                <li><strong>Layer 3 — Auto-discovered project override (<code>.novel/forensic.yaml</code>):</strong> Always merges last (unless <code>--rules</code> already points to the same file) to apply project-specific overrides, motifs, echoes, and scene exemptions.</li>
+              </ol>
+
+              <h3 class="subhead">What You Can Tune in <code>overrides</code></h3>
+              <p style="font-size: 0.92rem; color: var(--fg-muted);">
+                Key each entry under <code>overrides:</code> by any rule's <code>id</code> (unknown IDs fail fast with a clear error). Supported keys: <code>enabled</code> (<code>true</code>/<code>false</code>), <code>ceiling</code>, <code>target</code>, <code>target_min</code>, <code>target_max</code>, <code>weight</code>, <code>add_terms</code>, <code>add_exact_terms</code>, <code>remove_terms</code>, <code>add_exclude_words</code>, <code>add_patterns</code>, <code>why</code>, and <code>guidance</code>.
+              </p>
+
+              <h3 class="subhead">How to Make &amp; Use Yours in 3 Steps</h3>
+              <ol class="step-list">
+                <li>Create <code>.novel/forensic.yaml</code> starting with <code>extends: en</code> (or inspect all built-in defaults first via <code>novel lint forensic --dump-rules</code>).</li>
+                <li>Adjust ceilings for your genre, add book-specific <code>extra_motifs</code> / <code>extra_echo_phrases</code>, and document intentional scene exceptions under <code>exempt_scenes</code> (exempted scenes are excluded from both hit count and word-count denominator for those rules, and audited transparently under <code>exemptedHits</code>).</li>
+                <li>Run <code>novel lint forensic --fail-on fail</code>—any typo in a rule ID or regex is caught immediately before scanning.</li>
+              </ol>
+            </div>
+
+            <div class="copyable">
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-cfg-forensic-override" aria-label="Copy .novel/forensic.yaml project override template">
+                  <span class="copy-icon" aria-hidden="true"></span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <pre class="code-block" tabindex="0"><code id="code-cfg-forensic-override"># &lt;project&gt;/.novel/forensic.yaml (auto-discovered on every forensic scan)
+version: 1
+extends: en
+
+# Tune built-in rule ceilings, terms, or disable specific rules
+overrides:
+  em_dashes:
+    ceiling: 48.0
+    target: 36.0
+  gritty_monosyllables:
+    remove_terms: ["cold"]            # intentional arctic setting
+    add_exclude_words: ["frostbite"]
+  somatic_anatomy:
+    add_terms: ["temple", "pulse"]
+  incidental_colour_fabric:
+    enabled: false                    # disable for period costume drama
+
+# Append custom rules alongside built-in rules (unique id)
+rules:
+  - id: clockwork_jargon
+    name: "Repeated horology jargon"
+    category: lexical
+    scope: narrative
+    kind: lexicon
+    terms: ["escapement", "mainspring", "pendulum"]
+    unit: per_10k
+    direction: max
+    ceiling: 15.0
+    target: 10.0
+    weight: 1
+    why: "Over-repeating mechanical terms numbs the steampunk texture."
+    guidance: "Keep specialist gear nouns to repair beats; use ordinary verbs elsewhere."
+
+# Book-specific motif &amp; echo tracking in dossiers
+extra_motifs:
+  - "brass key"
+  - "cracked astrolabe"
+extra_echo_phrases:
+  - "cold tea"
+  - "for half a beat"
+
+# Optional dossier threshold tuning (lists append uniquely)
+dossiers:
+  weather:
+    warn_wet_chapter_share_pct: 60.0
+    fail_wet_chapter_share_pct: 80.0
+  openers:
+    max_weather_share_pct: 30.0
+
+# Justified scene exemptions (scene: global num "12", "3.2", or scene ID)
+exempt_scenes:
+  - scene: "12"
+    rules: ["exact_telemetry", "crisp_mechanical_verbs"]
+    reason: "Forensic crime-scene measurement and clockwork teardown beat"</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Config Tab 4: Authoring Custom Forensic Rule Packs & Languages -->
+        <div id="cfg-panel-forensic-pack" role="tabpanel" aria-labelledby="cfg-tab-forensic-pack" hidden="until-found">
+          <div class="config-panel-body">
+            <div class="split-panel">
+              <div>
+                <h3 class="subhead" style="margin-top: 0;">Authoring a Standalone Language or Genre Rule Pack (<code>--rules</code>)</h3>
+                <p>
+                  Because tokenization uses Unicode letter classes (<code>\p{L}</code>) and dialogue masking reads your pack's <code>quote_pairs</code>, you can build a complete standalone forensic rule pack for <strong>any language</strong>—or a genre-tuned house style pack—without recompiling <strong>novel</strong>.
+                </p>
+
+                <h3 class="subhead">19 Pure-Go Built-In Snowball Stemmers (+ <code>none</code>)</h3>
+                <p style="margin-bottom: 0.4rem; font-size: 0.9rem; color: var(--fg-muted);">
+                  Set <code>stemmer:</code> to any canonical name below (ISO-639-1 codes such as <code>en</code>, <code>fr</code>, <code>de</code>, <code>es</code>, <code>nb</code>/<code>nn</code> are accepted too), plus <code>irregular_lemmas</code> for irregular past/plural roots:
+                </p>
+                <div class="stemmer-chips" aria-label="Supported Snowball stemmers">
+                  <span class="stemmer-chip">arabic (ar)</span>
+                  <span class="stemmer-chip">danish (da)</span>
+                  <span class="stemmer-chip">dutch (nl)</span>
+                  <span class="stemmer-chip">english (en)</span>
+                  <span class="stemmer-chip">finnish (fi)</span>
+                  <span class="stemmer-chip">french (fr)</span>
+                  <span class="stemmer-chip">german (de)</span>
+                  <span class="stemmer-chip">hungarian (hu)</span>
+                  <span class="stemmer-chip">irish (ga)</span>
+                  <span class="stemmer-chip">italian (it)</span>
+                  <span class="stemmer-chip">norwegian (no/nb/nn)</span>
+                  <span class="stemmer-chip">porter</span>
+                  <span class="stemmer-chip">portuguese (pt)</span>
+                  <span class="stemmer-chip">romanian (ro)</span>
+                  <span class="stemmer-chip">russian (ru)</span>
+                  <span class="stemmer-chip">spanish (es)</span>
+                  <span class="stemmer-chip">swedish (sv)</span>
+                  <span class="stemmer-chip">tamil (ta)</span>
+                  <span class="stemmer-chip">turkish (tr)</span>
+                  <span class="stemmer-chip">none</span>
+                </div>
+
+                <h3 class="subhead">How to Build, Validate &amp; Run Your Own Pack</h3>
+                <ol class="step-list">
+                  <li>Export the reference English pack as a blueprint: <code>novel lint forensic --dump-rules &gt; fr.yaml</code>.</li>
+                  <li>Set <code>language</code> (e.g. <code>fr</code>), omit <code>extends</code> (so it runs standalone), pick your <code>stemmer</code>, and define language-native <code>quote_pairs</code> (e.g. <code>["«", "»"]</code>), <code>abbreviations</code>, <code>stopwords</code>, <code>personal_pronouns</code>, and <code>irregular_lemmas</code>.</li>
+                  <li>Define one or more <code>rules</code>, <code>dossiers</code>, and <code>semantic_checklist</code> items, then test via CLI: <code>novel lint forensic --rules ./fr.yaml --fail-on fail</code>—or pass <code>rulesPath: "./fr.yaml"</code> to the <code>forensic_lint</code> MCP tool.</li>
+                </ol>
+
+                <div class="callout-note">
+                  <strong>PACK LAYERING TIP:</strong> Standalone packs for languages without an embedded base (like <code>fr.yaml</code>) must be passed via <code>--rules</code> / <code>rulesPath</code>. If the project also contains <code>.novel/forensic.yaml</code>, that file still merges on top—so keep override IDs aligned with your custom pack, or point <code>--rules .novel/forensic.yaml</code> directly.
+                </div>
+              </div>
+
+              <div class="copyable">
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="code-cfg-forensic-lang" aria-label="Copy standalone French forensic rule pack YAML">
+                    <span class="copy-icon" aria-hidden="true"></span>
+                  </button>
+                  <span class="copy-tip" role="status"></span>
+                </span>
+                <pre class="code-block" tabindex="0"><code id="code-cfg-forensic-lang"># fr.yaml — Standalone French forensic rule pack (omit "extends")
+version: 1
+language: fr
+stemmer: french
+
+quote_pairs:
+  - ["«", "»"]
+  - ["“", "”"]
+  - ["\"", "\""]
+
+abbreviations: ["M.", "Mme.", "Dr.", "St.", "etc."]
+stopwords: [le, la, les, un, une, des, de, du, et, en, dans, que, qui, il, elle, ce, ne, pas, sur]
+personal_pronouns: [je, tu, il, elle, on, nous, vous, ils, elles]
+irregular_lemmas:
+  dit: dire
+  fit: faire
+  vint: venir
+
+rules:
+  - id: adverbes_ment_dialogue
+    name: "Adverbes en -ment sur incises de dialogue"
+    category: dialogue
+    scope: dialogue_adjacent
+    kind: regex
+    dialogue_window_tokens: 12
+    patterns:
+      - '(?i)\b(?:dit|murmura|répondit|demanda|souffla)\s+([\p{L}]{4,}ment)\b'
+    capture_word_group: 1
+    exclude_words: [seulement, vraiment, moment]
+    unit: per_10k
+    direction: max
+    ceiling: 3.0
+    target: 1.5
+    weight: 2
+    why: "Les adverbes de manière sur les incises expliquent le ton au lieu de le montrer."
+    guidance: "Supprimez l'adverbe et laissez la réplique ou un geste concret porter l'intention."
+
+  - id: verbes_mecaniques
+    name: "Verbes mécaniques répétitifs"
+    category: lexical
+    scope: narrative
+    kind: lexicon
+    terms: [claquer, grincer, crisser, siffler, heurter]
+    unit: per_10k
+    direction: max
+    ceiling: 40.0
+    target: 30.0
+    weight: 1
+    why: "Une palette étroite de verbes sonores rend l'action mécanique."
+    guidance: "Variez les verbes d'action physique selon le décor de la scène."
+
+  - id: fragments_courts
+    name: "Phrases très courtes (&le; 4 mots)"
+    category: structure
+    scope: narrative
+    kind: metric
+    metric: short_fragments
+    max_words: 4
+    unit: pct
+    direction: range
+    target_min: 10.0
+    target_max: 16.0
+    ceiling: 18.0
+    weight: 1
+    why: "Trop de phrases hachées créent un rythme artificiel."
+    guidance: "Réservez les fragments courts aux pics de tension."
+
+dossiers:
+  weather:
+    wet_terms: [pluie, bruine, humide, brume, orage, mouillé]
+    dry_terms: [sec, soleil, clair, chaud, poussière, gel]
+    warn_wet_chapter_share_pct: 50.0
+    fail_wet_chapter_share_pct: 70.0
+  openers:
+    weather_atmosphere_terms: [pluie, vent, soleil, brouillard, ciel, odeur, air]
+    thought_verbs: [pensa, savait, se demandait, comprit, sentit]
+    max_weather_share_pct: 25.0
+  closers:
+    templates:
+      - name: telephone_vibre
+        pattern: '(?i)\b(?:téléphone|écran|portable)\b[^.!?\n]{0,60}\b(?:vibra|sonna|s''alluma)\b'
+  echo_watchlist: ["un long silence", "haussa les épaules"]
+  pov_interiority_verbs: [pensa, savait, comprit, sentit, redoutait]
+  timeline_patterns:
+    dates: '(?i)\b(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|(?:19|20)\d{2})\b'
+    elapsed: '(?i)\b(?:deux|trois|quatre|\d+)\s+(?:heures?|jours?|semaines?|mois|ans?)\s+(?:plus\s+tard|auparavant)\b'
+    ages: '(?i)\b\d{1,3}\s+ans\b'
+
+semantic_checklist:
+  - "Continuité des surprises : vérifier qu'aucun personnage ne s'étonne d'un fait déjà connu."</code></pre>
+              </div>
+            </div>
+
+            <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="ruledef-schema-caption">
+              <table>
+                <caption id="ruledef-schema-caption" style="text-align: left; padding: 0.7rem 0.85rem; font-family: var(--font-mono); font-size: 0.82rem; font-weight: 700;"><code>RuleDef</code> YAML Field Reference (Validated Strictly at Load Time)</caption>
+                <thead>
+                  <tr>
+                    <th>Field</th>
+                    <th>Allowed Values / Type</th>
+                    <th>Behavior</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><th><code>scope</code></th><td data-label="Values"><code>narrative</code> | <code>full</code> | <code>dialogue</code> | <code>dialogue_adjacent</code> | <code>manuscript</code></td><td data-label="Behavior">Controls which slice of text is scanned: dialogue-masked prose, full text, quoted speech only, within <code>dialogue_window_tokens</code> (default 12) of quotes, or whole-manuscript stats.</td></tr>
+                  <tr><th><code>kind</code></th><td data-label="Values"><code>regex</code> | <code>lexicon</code> | <code>metric</code></td><td data-label="Behavior"><code>regex</code> runs Go RE2 <code>patterns</code>; <code>lexicon</code> matches stemmed <code>terms</code>, lowercased <code>exact_terms</code>, and optional <code>patterns</code>; <code>metric</code> runs built-in <code>short_fragments</code> or <code>chapter_length_cv</code>.</td></tr>
+                  <tr><th><code>unit</code> &amp; <code>direction</code></th><td data-label="Values"><code>per_10k</code> | <code>pct</code> | <code>cv_pct</code> &amp; <code>max</code> | <code>min</code> | <code>range</code></td><td data-label="Behavior"><code>max</code> fails above <code>ceiling</code> / warns above <code>target</code>; <code>min</code> fails below <code>ceiling</code> / warns below <code>target</code>; <code>range</code> checks <code>target_min</code>..<code>target_max</code> against <code>ceiling</code>.</td></tr>
+                  <tr><th><code>capture_word_group</code> &amp; <code>exclude_words</code></th><td data-label="Values"><code>int</code> &amp; <code>[]string</code></td><td data-label="Behavior">For regex rules, extracts capture group <em>N</em> and drops the match when that lowercased word appears in <code>exclude_words</code> (e.g. ignoring <code>during</code> or <code>morning</code>).</td></tr>
+                  <tr><th><code>exclude_patterns</code></th><td data-label="Values"><code>[]string</code> (Go RE2)</td><td data-label="Behavior">Masks matching spans (such as clock times, URLs, or <code>a flat</code>) out of the paragraph before evaluating the rule.</td></tr>
+                  <tr><th><code>suppress_after_character</code></th><td data-label="Values"><code>bool</code></td><td data-label="Behavior">Suppresses a hit when preceded within 3 tokens by a <code>personal_pronouns</code> entry or a Story Bible <code>character</code> matched by <code>Gazetteer</code>.</td></tr>
+                  <tr><th><code>extra_context_pattern</code></th><td data-label="Values"><code>string</code> (Go RE2)</td><td data-label="Behavior">Tags hits as <code>extraContext: true</code> when the sentence matches (e.g. clothing swatches on nameless passersby) for prioritized revision triage.</td></tr>
+                  <tr><th><code>weight</code>, <code>why</code>, <code>guidance</code></th><td data-label="Values"><code>int</code> (default 1) &amp; <code>string</code></td><td data-label="Behavior"><code>weight</code> multiplies hotspot density ranking (1–3); <code>why</code> and <code>guidance</code> are emitted directly in CLI scorecards and MCP JSON for editors/agents.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Config Tab 5: Custom Vale, book.json, series.json & Notes -->
+        <div id="cfg-panel-vale-manifests" role="tabpanel" aria-labelledby="cfg-tab-vale-manifests" hidden="until-found">
+          <div class="split-panel">
+            <div>
+              <h3 class="subhead" style="margin-top: 0;">Custom Vale Styles (<code>.vale.ini</code>)</h3>
+              <p>
+                On first run of <code>novel lint</code> (when <code>vale</code> is installed), <strong>novel</strong> extracts its 12 embedded rules (<code>NovelCraft</code> &amp; <code>AITells</code>) into <code>&lt;project&gt;/.novel/vale/</code> and runs Vale on dialogue-masked prose. To use your own Vale styles or tweak alert levels:
+              </p>
+              <ol class="step-list">
+                <li>Copy <code>.novel/vale/.vale.ini</code> and <code>.novel/vale/styles/</code> into a tracked folder (e.g. <code>./vale/</code>) and edit or add standard Vale YAML rules.</li>
+                <li>Pass <code>novel lint --vale-config ./vale/.vale.ini</code> (or pass <code>valeConfig</code> to MCP <code>lint_prose</code>). Dialogue masking remains automatic unless you pass <code>--include-dialogue</code>.</li>
+              </ol>
+
+              <h3 class="subhead">Committed Manifests (<code>book.json</code>, <code>series.json</code>) &amp; Note Frontmatter</h3>
+              <p>
+                Whereas <code>.novel.json</code> holds per-author/machine settings, <code>book.json</code> (under its NEO-safe <code>"novel"</code> key) and <code>series.json</code> hold shared book/series metadata committed alongside chapters. Story Bible cards in <code>notes/&lt;type&gt;/&lt;id&gt;.md</code> use YAML frontmatter to drive zero-markup Gazetteer matching and automatic drafting-context injection.
+              </p>
+              <ul class="step-list">
+                <li><strong><code>injectInContext: true</code>:</strong> Automatically injects a card (such as a <code>voice-profile</code> or core <code>rule</code> card) into every <code>novel context</code> / <code>get_drafting_context</code> packet.</li>
+                <li><strong><code>fields: { scope: "book" }</code>:</strong> Keeps a spoiler or plot note private to one volume inside a shared-world series.</li>
+              </ul>
+            </div>
+
+            <div class="copyable">
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-cfg-vale-manifest" aria-label="Copy custom Vale INI, book.json, and Story Bible frontmatter examples">
+                  <span class="copy-icon" aria-hidden="true"></span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <pre class="code-block" tabindex="0"><code id="code-cfg-vale-manifest"># 1. Custom .vale.ini (run with: novel lint --vale-config ./vale/.vale.ini)
+StylesPath = styles
+MinAlertLevel = suggestion
+
+[*.{md,txt}]
+BasedOnStyles = NovelCraft, AITells, MyHouseStyle
+NovelCraft.PassiveVoice = warning
+AITells.Buzzwords = error
+
+# 2. Shared "novel" extension inside NEO-compatible book.json
+{
+  "title": "The Ash Clock",
+  "author": "Clara Vance",
+  "novel": {
+    "proseFormat": "neo-html",
+    "writePolicy": "ask",
+    "activeOutline": "three-act",
+    "seriesRoot": "..",
+    "bookNumber": 1,
+    "goals": { "total": 85000, "daily": 1500, "chapter": 3200 },
+    "pitch": { "genre": "Gaslamp Mystery", "pov": "Close 3rd", "tense": "Past" }
+  }
+}
+
+# 3. Story Bible note frontmatter (notes/character/char-clara.md)
+---
+id: char-clara
+type: character
+title: Clara Vance
+aliases: [Clara, Watchmaker]
+contextualAliases: [the horologist]
+injectInContext: true
+fields:
+  role: Protagonist
+  scope: series
+---
+Senior horologist investigating Blackwood Station's meridian drift.</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- § VI. Multi-Author Workflows -->
     <section id="multi-author" class="folio-section">
-      <div class="section-kicker">§ IV · COLLABORATION WITHOUT CLOBBERED LEDGERS</div>
+      <div class="section-kicker">§ VI · COLLABORATION WITHOUT CLOBBERED LEDGERS</div>
       <h2 class="folio-heading">Multi-author sync over Shared Folder Hubs or Git Remotes</h2>
 
       <p style="max-width: 74ch;">
@@ -1195,7 +2298,7 @@ $ novel viz matrix</code></pre>
           <pre class="code-block"><code># Clone a personal working copy from Dropbox / Syncthing / iCloud / NAS
 $ novel sync clone ~/Dropbox/AshClockHub ./clara-copy --author Clara
 
-# Pull remote changes (auto pre-sync snapshot -> 3-way merge) and push yours
+# Pull remote changes (auto pre-sync snapshot -&gt; 3-way merge) and push yours
 $ novel sync --hub ~/Dropbox/AshClockHub --author Clara -p ./clara-copy</code></pre>
           <p style="margin-bottom: 0; font-size: 0.9rem; color: var(--fg-muted);">
             Non-technical co-authors can swap scenes cleanly via synced folders with atomic chapter locks, <code>pre-sync</code> rollback safety, and sharded JSONL logs.
@@ -1224,16 +2327,16 @@ $ novel attribution inspect 1</code></pre>
       </figure>
     </section>
 
-    <!-- § V. EPUB Publishing, KOReader Sync & Compatibility -->
+    <!-- § VII. EPUB Publishing, KOReader Sync & Compatibility -->
     <section id="compatibility" class="folio-section">
-      <div class="section-kicker">§ V · PUBLISHING, E-READER ROUND-TRIP &amp; ZERO LOCK-IN</div>
+      <div class="section-kicker">§ VII · PUBLISHING, E-READER ROUND-TRIP &amp; ZERO LOCK-IN</div>
       <h2 class="folio-heading">NEO-styled EPUB &amp; omnibus publishing, KOReader sync, and open formats</h2>
 
       <div class="sync-grid">
         <article class="sync-box">
           <h3>PUBLISHING · NEO-STYLED EPUB &amp; SERIES OMNIBUS</h3>
           <p style="margin-top: 0; font-size: 0.92rem; color: var(--fg-muted);">
-            Export valid EPUB 3/2 editions with 6 font presets (<code>serif</code>, <code>georgia</code>, <code>palatino</code>, <code>garamond</code>, <code>literata</code>, <code>sans</code>), embedded <code>.ttf</code>/<code>.otf</code>/<code>.woff2</code> fonts (<code>--font-file</code>), chapter-opener drop caps, flush-left opening &amp; smart dialogue indentation, justification, and hyphenation. Bundle multi-book series into a hierarchical omnibus with per-book cover openers and a pure-Go <code>1200×1800</code> mosaic composite cover (or typographic fallback) when <code>--cover</code> is omitted.
+            Export valid EPUB 3/2 editions with 6 font presets (<code>serif</code>, <code>georgia</code>, <code>palatino</code>, <code>garamond</code>, <code>literata</code>, <code>sans</code>), embedded <code>.ttf</code>/<code>.otf</code>/<code>.woff2</code> fonts (<code>--font-file</code>), chapter-opener drop caps, flush-left opening &amp; smart dialogue indentation, justification, and hyphenation. Bundle multi-book series into a hierarchical omnibus with per-book cover openers and a pure-Go <code>1200&times;1800</code> mosaic composite cover (or typographic fallback) when <code>--cover</code> is omitted.
           </p>
           <pre class="code-block"><code># Single novel with NEO typography &amp; embedded font
 $ novel export epub ./ash-clock.epub --font garamond \
@@ -1271,7 +2374,7 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
             <tr>
               <th>NEO Editor (<code>neo_html</code>)</th>
               <td data-label="Direction">Native Read &amp; Write (Default)</td>
-              <td data-label="Preserves"><code>book.json</code> spine, <code>chapters/&lt;id&gt;.html</code>, scene splits &amp; snapshots</td>
+              <td data-label="Preserves"><code>book.json</code> spine, <code>chapters/&lt;id&gt;.html</code>, scene splits, darlings &amp; snapshots</td>
               <td data-label="Notes">Work in NEO and <strong>novel studio</strong> side-by-side without export steps.</td>
             </tr>
             <tr>
@@ -1284,7 +2387,7 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
               <th>EPUB 3/2 &amp; Series Omnibus</th>
               <td data-label="Direction">Bidirectional Import / Export</td>
               <td data-label="Preserves">Chapters/scenes, 6 font presets, embedded <code>@font-face</code>, drop caps, covers &amp; hierarchical TOC</td>
-              <td data-label="Notes">Import with <code>--derive-bible</code>; export single books or <code>--omnibus</code> editions with pure-Go mosaic covers.</td>
+              <td data-label="Notes">Import with <code>--derive-bible</code>; export single books or <code>series export epub</code> omnibuses.</td>
             </tr>
             <tr>
               <th>KOReader Annotations</th>
@@ -1307,92 +2410,58 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
             <tr>
               <th>MCP Agents (Claude, Codex, Cursor, Antigravity)</th>
               <td data-label="Direction">Stdio MCP + <code>novel skills export</code></td>
-              <td data-label="Preserves">40 tools gated by <code>ask</code> / <code>comment-only</code> / <code>autonomous</code></td>
-              <td data-label="Notes"><code>pwd</code>-aware discovery plus sharded <code>ai</code> attribution ledgers.</td>
+              <td data-label="Preserves">41 annotated tools + 8 skills gated by <code>ask</code> / <code>comment-only</code> / <code>autonomous</code></td>
+              <td data-label="Notes"><code>pwd</code>-aware discovery, <code>forensic_lint</code> gate, and sharded <code>ai</code> attribution ledgers.</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <!-- § VI. Documentation & Configuration -->
-    <section id="docs" class="folio-section">
-      <div class="section-kicker">§ VI · MANUAL, CONFIGURATION &amp; TOOL REFERENCE</div>
-      <h2 class="folio-heading">Documentation — Layered Config, Keybindings, 40 MCP Tools &amp; CLI Help</h2>
+    <!-- § VIII. Reference Documentation -->
+    <section id="docs" class="folio-section" aria-labelledby="docs-heading">
+      <div class="section-kicker">§ VIII · MANUAL, MODAL KEYMAP &amp; TOOL REFERENCE</div>
+      <div class="docs-header-row">
+        <h2 id="docs-heading" class="folio-heading" style="margin-bottom: 0;">Reference — Modal Keybindings, 41 MCP Tools &amp; Complete CLI Help</h2>
+        <button type="button" class="btn-mono" command="--toggle-all" commandfor="docs-accordion-group" aria-expanded="false">
+          <span class="expand-lbl">Expand all panels</span>
+          <span class="collapse-lbl">Collapse all panels</span>
+        </button>
+      </div>
 
-      <div class="docs-stack">
-        <details class="doc-item" name="docs-accordion" open>
-          <summary><span>Layered Config (<code>.novel.json</code> &rarr; User Config &rarr; System Config) &amp; EPUB / Review Sync Seeds</span></summary>
+      <div id="docs-accordion-group" class="docs-stack">
+        <details class="doc-item" open>
+          <summary><span>Strict Modal Studio Keybindings, <code>Space</code> Which-Key Tree &amp; Reference Pane Controls</span></summary>
           <div class="doc-panel">
-            <p>
-              <strong>novel</strong> discovers projects via <code>-p</code>, <code>$NOVEL_PROJECT</code>, or upward directory walk from <code>pwd</code> for <code>book.json</code> / <code>.novel.json</code>, merged with user config in <code>os.UserConfigDir()/novel/config.json</code> (e.g. <code>~/.config/novel/config.json</code>) and system fallback config. Supported <code>studio.theme.preset</code> values are <code>"midnight"</code> (default), <code>"catppuccin"</code>, <code>"nord"</code>, <code>"gruvbox"</code>, <code>"tokyo-night"</code>, and <code>"rose-pine"</code>; any of <code>background</code>, <code>foreground</code>, <code>accent</code>, <code>secondary</code>, <code>success</code>, <code>warning</code>, or <code>danger</code> can be overridden as seed hex colors. You can also persist default typography under <code>epub</code> and custom KOReader mapping rules under <code>reviewSync</code>.
+            <p style="margin-top: 0; font-size: 0.92rem; color: var(--fg-muted);">
+              <strong>novel studio</strong> defaults to the strict <code>modal</code> preset (~15 core keys, zero required <code>Alt+</code> chords). Pass <code>--keymap classic</code> (or set <code>"keymapPreset": "classic"</code>) for legacy flat single-key bindings, or customize any action in <code>studio.keybindings</code>.
             </p>
-            <pre class="code-block"><code>{
-  "author": "Clara",
-  "mcp": {
-    "writePolicy": "ask"
-  },
-  "studio": {
-    "columnWidth": "120",
-    "theme": {
-      "preset": "catppuccin",
-      "accent": "#89B4FA",
-      "secondary": "#A6E3A1"
-    },
-    "keybindings": {
-      "edit": ["f9"],
-      "insert_below": ["ctrl+o"],
-      "add_comment": ["M"]
-    }
-  },
-  "epub": {
-    "font": "garamond",
-    "dropCaps": true,
-    "dialogueIndent": true,
-    "justify": true,
-    "hyphens": true
-  },
-  "reviewSync": {
-    "highlightAs": "comment",
-    "colorMap": {
-      "orange": { "tag": "SLOW" },
-      "purple": { "kind": "continuity" }
-    }
-  }
-}
-
-# Or update config cleanly via CLI:
-$ novel config set --global --author "Clara" --policy comment-only
-$ novel config set -p ./ash-clock --author "Clara" --sync-transport git</code></pre>
-          </div>
-        </details>
-
-        <details class="doc-item" name="docs-accordion">
-          <summary><span>Studio Keybindings, Quick-Jump &amp; Mouse Controls</span></summary>
-          <div class="doc-panel">
-            <div class="table-wrapper" tabindex="0" role="region" aria-label="Studio keyboard and mouse reference">
+            <div class="table-wrapper" tabindex="0" role="region" aria-label="Studio modal keyboard and mouse reference">
               <table>
                 <thead>
-                  <tr><th>Input / Binding</th><th>Scope</th><th>Action</th></tr>
+                  <tr><th>Input / Sequence</th><th>Mode / Scope</th><th>Action</th></tr>
                 </thead>
                 <tbody>
-                  <tr><th><kbd>1</kbd>–<kbd>5</kbd> / <kbd>Tab</kbd> / Click</th><td data-label="Scope">Global</td><td data-label="Action">Switch views: Manuscript, Story Bible, Outline Corkboard, Stats, Local Search</td></tr>
-                  <tr><th><kbd>j</kbd>/<kbd>k</kbd> · Wheel · Scrollbar</th><td data-label="Scope">Manuscript &amp; Lists</td><td data-label="Action">Move centered active paragraph / item cursor; wheel-scroll with right-edge <code>┃</code>/<code>│</code> scrollbars</td></tr>
-                  <tr><th><kbd>n</kbd>/<kbd>p</kbd>, <kbd>N</kbd>/<kbd>P</kbd>, <kbd>(</kbd>/<kbd>)</kbd>, <kbd>g</kbd>/<kbd>G</kbd></th><td data-label="Scope">Hierarchy</td><td data-label="Action">Step Scene, Chapter, Act (I/II/III), or jump to novel start/end</td></tr>
-                  <tr><th><kbd>J</kbd> or <kbd>:</kbd></th><td data-label="Scope">Quick-Jump</td><td data-label="Action">Jump bar: <code>ch2</code>, <code>2.1</code>, <code>#5</code>, <code>act2</code>, <code>tag</code>, <code>slow</code>, <code>zen</code>, <code>theme:nord</code></td></tr>
-                  <tr><th><kbd>e</kbd> <kbd>a</kbd> <kbd>c</kbd> <kbd>t</kbd> <kbd>l</kbd> / Click</th><td data-label="Scope">Layers</td><td data-label="Action">Toggle Entities, Attribution, Comments/Conflicts, Review Tags, Craft Lint overlays</td></tr>
-                  <tr><th><kbd>v</kbd> + <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd>/<kbd>c</kbd>/<kbd>R</kbd>/<kbd>X</kbd> · <kbd>.</kbd>/<kbd>,</kbd></th><td data-label="Scope">Quick Review</td><td data-label="Action">Tag paragraph <code>SLOW</code> (<kbd>s</kbd>), <code>CONFUSING</code> (<kbd>u</kbd>), <code>CLUNKY</code> (<kbd>y</kbd>), add comment (<kbd>c</kbd>), resolve (<kbd>R</kbd>), clear (<kbd>X</kbd>), step tags (<kbd>.</kbd>/<kbd>,</kbd>)</td></tr>
-                  <tr><th><kbd>z</kbd> · <kbd>T</kbd>/<kbd>\</kbd> · <kbd>w</kbd>/<kbd>+</kbd>/<kbd>-</kbd></th><td data-label="Scope">Viewport</td><td data-label="Action">Zen mode (<kbd>z</kbd>), collapsible Spine (<kbd>T</kbd>), cycle column width <code>80 &rarr; 120 &rarr; full</code> (<kbd>w</kbd>)</td></tr>
-                  <tr><th><kbd>E</kbd>/<kbd>Ctrl+E</kbd>, <kbd>o</kbd>/<kbd>O</kbd>, <kbd>C</kbd>, <kbd>R</kbd></th><td data-label="Scope">Edit &amp; Review</td><td data-label="Action">In-place paragraph/form editor, insert ¶ below/above, add comment, resolve comment/conflict</td></tr>
-                  <tr><th><kbd>m</kbd> / <kbd>[</kbd> <kbd>]</kbd> · <kbd>x</kbd> · <kbd>f</kbd></th><td data-label="Scope">Panels &amp; Sync</td><td data-label="Action">Switch Stats/Outline sub-tabs (<kbd>m</kbd>), expand Bible tree/chapters (<kbd>x</kbd>), toggle Follow mode (<kbd>f</kbd>)</td></tr>
+                  <tr><th><kbd>j</kbd>/<kbd>k</kbd> · <kbd>Ctrl+J</kbd>/<kbd>K</kbd> · Wheel</th><td data-label="Mode"><code>NORMAL</code></td><td data-label="Action">Move centered active paragraph/list cursor, scroll 1 line, or wheel-scroll with right-edge <code>┃</code>/<code>│</code> scrollbars</td></tr>
+                  <tr><th><kbd>]</kbd>/<kbd>[</kbd>, <kbd>}</kbd>/<kbd>{</kbd>, <kbd>)</kbd>/<kbd>(</kbd>, <kbd>g</kbd>/<kbd>G</kbd></th><td data-label="Mode"><code>NORMAL</code></td><td data-label="Action">Step Scene, Chapter, Act (I/II/III), or jump to novel start/end (<kbd>Home</kbd>/<kbd>0</kbd>, <kbd>End</kbd>/<kbd>$</kbd> for scene edges)</td></tr>
+                  <tr><th><kbd>Ctrl+P</kbd> / <kbd>Space Space</kbd></th><td data-label="Mode">Global (All Modes)</td><td data-label="Action">Open fuzzy Command Palette: run actions, switch themes, or pin dynamic <code>Compare Snapshot:</code> baselines (safe in <code>INSERT</code>)</td></tr>
+                  <tr><th><kbd>:</kbd> (Command Bar)</th><td data-label="Mode"><code>COMMAND</code></td><td data-label="Action">Jumps (<code>ch2</code>, <code>2.1</code>, <code>#5</code>, <code>act2</code>, <code>p8</code>, <code>slow</code>) &amp; commands (<code>:split</code>, <code>:rewrite</code>, <code>:clean</code>, <code>:compare auto</code>, <code>:diff</code>, <code>:w</code>, <code>:q!</code>, <code>:theme:nord</code>)</td></tr>
+                  <tr><th><kbd>Space v</kbd> + <kbd>m</kbd>/<kbd>b</kbd>/<kbd>o</kbd>/<kbd>s</kbd>/<kbd>f</kbd>/<kbd>r</kbd></th><td data-label="Mode">Which-Key · Views</td><td data-label="Action">Switch views: Manuscript, Story Bible, Outline, Stats, Search, standalone Reference (<code>6:Ref</code>), or left-click top tabs</td></tr>
+                  <tr><th><kbd>Space l</kbd> + <kbd>e</kbd>/<kbd>a</kbd>/<kbd>c</kbd>/<kbd>t</kbd>/<kbd>l</kbd>/<kbd>z</kbd>/<kbd>s</kbd>/<kbd>w</kbd>/<kbd>f</kbd></th><td data-label="Mode">Which-Key · Layers</td><td data-label="Action">Toggle Entities, Attribution, Comments, Tags, Lint, Zen, Spine Rail, cycle width (<code>80&rarr;120&rarr;full</code>, <kbd>+</kbd>/<kbd>-</kbd>), Follow</td></tr>
+                  <tr><th><kbd>Space r</kbd> + <kbd>s</kbd>/<kbd>w</kbd>/<kbd>c</kbd>/<kbd>d</kbd>/<kbd>y</kbd>/<kbd>b</kbd>/<kbd>k</kbd></th><td data-label="Mode">Which-Key · Rewrite</td><td data-label="Action">Toggle Dual-Pane Split, Full-Scene Rewrite, Clean-Sheet Rewrite, Word Diff, Auto-Sync, Cycle Baseline, Stash ¶ to Darlings, tabs <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd></td></tr>
+                  <tr><th><kbd>Ctrl+H</kbd> / <kbd>Ctrl+L</kbd> · <kbd>1</kbd>–<kbd>3</kbd>, <kbd>d</kbd>, <kbd>y</kbd>, <kbd>[</kbd>/<kbd>]</kbd>, <kbd>r</kbd></th><td data-label="Mode">Reference Pane</td><td data-label="Action">Focus Left Reference / Right Manuscript pane (or click); switch <code>1·Prose</code>/<code>2·Feedback</code>/<code>3·Context</code>, toggle diff/sync, cycle baseline, resolve feedback</td></tr>
+                  <tr><th><kbd>i</kbd> · <kbd>o</kbd>/<kbd>O</kbd> · <kbd>Ctrl+S</kbd> · <kbd>Esc</kbd></th><td data-label="Mode"><code>INSERT</code></td><td data-label="Action">In-place paragraph/form editor, insert ¶ below/above, save (<kbd>Ctrl+S</kbd>), format (<kbd>Ctrl+B</kbd>/<kbd>Ctrl+T</kbd>); <kbd>Esc</kbd> pauses scene rewrites as <code>[MODIFIED]</code> (<kbd>Space b w</kbd>/<kbd>x</kbd>)</td></tr>
+                  <tr><th><kbd>v</kbd> + <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd>/<kbd>c</kbd>/<kbd>r</kbd>/<kbd>x</kbd> · <kbd>n</kbd>/<kbd>p</kbd></th><td data-label="Mode"><code>REVIEW</code></td><td data-label="Action">Quick Review: tag <code>SLOW</code> (<kbd>s</kbd>), <code>CONFUSING</code> (<kbd>u</kbd>), <code>CLUNKY</code> (<kbd>y</kbd>), comment (<kbd>c</kbd>), resolve (<kbd>r</kbd>), clear (<kbd>x</kbd>), step tags (<kbd>n</kbd>/<kbd>p</kbd>); <kbd>Esc</kbd>/<kbd>v</kbd> exits</td></tr>
+                  <tr><th><kbd>Space c</kbd> · <kbd>Space n</kbd> · <kbd>Space b</kbd></th><td data-label="Mode">Which-Key · Ops</td><td data-label="Action">Comments (<code>a</code> add, <code>r</code> resolve, <code>v</code> review, <code>n</code>/<code>p</code> tags), New (<code>s</code> scene, <code>n</code> note), Buffer (<code>r</code> reload, <code>w</code> save draft, <code>x</code> discard draft)</td></tr>
+                  <tr><th><kbd>m</kbd> · <kbd>x</kbd> · <kbd>/</kbd> · <kbd>?</kbd></th><td data-label="Mode">View-Local</td><td data-label="Action">Toggle Outline Corkboard / Stats Trends (<kbd>m</kbd>), expand Bible tree or all chapter bars (<kbd>x</kbd>), search/filter (<kbd>/</kbd>), modal cheatsheet (<kbd>?</kbd>)</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
         </details>
 
-        <details class="doc-item" name="docs-accordion">
-          <summary><span>Complete 40-Tool MCP Server Reference</span></summary>
+        <details class="doc-item">
+          <summary><span>Complete 41-Tool MCP Server Reference (Explicit Tool Annotations &amp; 3 Write Policies)</span></summary>
           <div class="doc-panel">
             <div class="table-wrapper" tabindex="0" role="region" aria-label="Complete 41 MCP tools table">
               <table>
@@ -1400,9 +2469,9 @@ $ novel config set -p ./ash-clock --author "Clara" --sync-transport git</code></
                   <tr><th>Tier</th><th>Tool Name</th><th>Purpose</th></tr>
                 </thead>
                 <tbody>
-                  <tr><th>Read (24)</th><td data-label="Tool"><code>project_overview</code>, <code>read_chapter</code>, <code>read_scene</code>, <code>list_notes</code>, <code>read_note</code>, <code>search_hybrid</code>, <code>get_drafting_context</code>, <code>get_stats</code>, <code>get_granular_stats</code>, <code>compare_stats</code>, <code>lint_prose</code>, <code>forensic_lint</code>, <code>audit_project</code>, <code>list_comments</code>, <code>get_review_tags</code>, <code>visualize_graph</code>, <code>assemble_asset_prompt</code>, <code>list_snapshots</code>, <code>series_overview</code>, <code>series_search</code>, <code>series_stats</code>, <code>get_attribution</code>, <code>studio_status</code>, <code>studio_focus</code></td><td data-label="Purpose">Project metadata, scene/chapter ETags, Bible notes, RRF hybrid RAG search, budgeted context packets, telemetry, native+Vale lint, offline forensic audit gate, hygiene audits, comments &amp; quick-review tags, graphs, asset prompts, snapshots, series queries, 2D attribution reads, and live Studio pane inspection/focus.</td></tr>
+                  <tr><th>Read (24)</th><td data-label="Tool"><code>project_overview</code>, <code>read_chapter</code>, <code>read_scene</code>, <code>list_notes</code>, <code>read_note</code>, <code>search_hybrid</code>, <code>get_drafting_context</code>, <code>get_stats</code>, <code>get_granular_stats</code>, <code>compare_stats</code>, <code>lint_prose</code>, <code>forensic_lint</code>, <code>audit_project</code>, <code>list_comments</code>, <code>get_review_tags</code>, <code>visualize_graph</code>, <code>assemble_asset_prompt</code>, <code>list_snapshots</code>, <code>series_overview</code>, <code>series_search</code>, <code>series_stats</code>, <code>get_attribution</code>, <code>studio_status</code>, <code>studio_focus</code></td><td data-label="Purpose">Project metadata, scene/chapter ETags, Bible notes, RRF hybrid RAG search, budgeted context packets, telemetry, native+Vale lint, offline multi-language forensic audit gate (<code>forensic_lint</code>), hygiene audits, comments &amp; quick-review tags, graphs, asset prompts, snapshots, series queries, 2D attribution reads, and live Studio pane inspection/focus.</td></tr>
                   <tr><th>Annotate (3)</th><td data-label="Tool"><code>add_comment</code>, <code>resolve_comment</code>, <code>set_review_tag</code></td><td data-label="Purpose">Attach scoped todos, continuity flags, suggested replacements, and quick-review paragraph tags (<code>SLOW</code>, <code>CONFUSING</code>, <code>CLUNKY</code>) in <code>comments/comments.jsonl</code> without altering chapter prose (allowed in <code>comment-only</code>).</td></tr>
-                  <tr><th>Mutate (12)</th><td data-label="Tool"><code>apply_comment_suggestion</code>, <code>write_scene</code>, <code>replace_passage</code>, <code>set_scene_sheet</code>, <code>create_chapter</code>, <code>upsert_note</code>, <code>derive_bible</code>, <code>link_entities</code>, <code>assign_outline_beat</code>, <code>create_snapshot</code>, <code>stamp_attribution</code>, <code>sync_project</code></td><td data-label="Purpose">Revisions with automatic pre-edit versions, darling archives, 3-way paragraph merge, Story Bible derivation/edges, outline beats, snapshots, explicit attribution stamping, and hub/Git sync (requires <code>autonomous</code> policy).</td></tr>
+                  <tr><th>Mutate (12)</th><td data-label="Tool"><code>apply_comment_suggestion</code>, <code>write_scene</code>, <code>replace_passage</code>, <code>set_scene_sheet</code>, <code>create_chapter</code>, <code>upsert_note</code>, <code>derive_bible</code>, <code>link_entities</code>, <code>assign_outline_beat</code>, <code>create_snapshot</code>, <code>stamp_attribution</code>, <code>sync_project</code></td><td data-label="Purpose">Revisions with automatic UTF-8 sanitization, pre-edit versions, darling archives, 3-way paragraph merge, Story Bible derivation/edges, outline beats, snapshots, explicit attribution stamping, and hub/Git sync (requires <code>autonomous</code> policy).</td></tr>
                   <tr><th>Lease (2)</th><td data-label="Tool"><code>acquire_lock</code>, <code>release_lock</code></td><td data-label="Purpose">Cooperative time-bounded resource leases coordinated with OS <code>flock</code> and external <code>verrous/</code> locks.</td></tr>
                 </tbody>
               </table>
@@ -1410,15 +2479,23 @@ $ novel config set -p ./ash-clock --author "Clara" --sync-transport git</code></
           </div>
         </details>
 
-        <details class="doc-item" name="docs-accordion">
+        <details class="doc-item">
           <summary><span>CLI Command Surface (<code>novel --help</code>)</span></summary>
           <div class="doc-panel">
-            <pre class="code-block"><code>$ novel --help
+            <div class="copyable">
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-cli-help" aria-label="Copy novel CLI command overview">
+                  <span class="copy-icon" aria-hidden="true"></span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <pre class="code-block" tabindex="0"><code id="code-cli-help">$ novel --help
 Commands:
   asset        Link media assets and assemble visual prompts
   attribution  Inspect 2-dimensional (Author x Mode: human/ai) word attribution
   audit        Audit link hygiene, uncarded proper nouns, meta-card leaks, and orphan cards
   chapter      Manage chapters (list, create, read)
+  clean        Sanitize chapters, Bible notes, sheets, comments, and manifest of invisible/anomalous UTF-8 characters
   comment      Manage multi-granularity editorial todos, margin comments, and KOReader sync (import)
   config       Inspect and update layered config (.novel.json -&gt; ~/.config/novel/config.json -&gt; /etc/novel/config.json)
   context      Build a compact drafting context packet for a scene
@@ -1427,21 +2504,22 @@ Commands:
   import       Import external novel formats (EPUB, Markdown, NEO, MondoWrite)
   init         Initialize a new NEO-compatible (or Markdown) novel project
   link         Link two Story Bible notes or scenes
-  lint         Run native fiction/AI-tell linter and embedded Vale rules
+  lint         Run native fiction/AI-tell linter, embedded Vale rules, and offline forensic audit gate (lint forensic)
   lock         Check external locks or manage cooperative agent leases
-  mcp          Run the stdio MCP server for the novel project
-  note         Manage Story Bible notes (list, get, upsert, delete)
+  mcp          Run the stdio MCP server for the novel project (41 annotated tools)
+  note         Manage Story Bible notes (list, get, upsert, delete, derive)
   outline      Manage multi-framework outlines (templates, init, assign, audit)
   overview     Show project overview, chapters, scenes, and word counts
   scene        Read or write individual scenes
   search       Hybrid FTS5 + vector similarity + graph search across prose and Bible notes
   series       Manage multi-book series sharing a World Bible, assets, author, and omnibus EPUB export
-  skills       Inspect or export embedded agent skills (SKILL.md) for using novel
+  skills       Inspect or export 8 embedded agent skills (SKILL.md + disclosed references/)
   snapshot     Manage NEO-compatible snapshots and zip backups
   stats        Compute readability, stylometrics, multi-granularity breakdowns, and exportable comparisons
-  studio       Launch a focused single-view TUI pane (or companion layout helpers)
+  studio       Launch a focused single-view TUI pane (manuscript|bible|outline|stats|search|reference, keys, layout)
   sync         Snapshot, stamp human edits, and 3-way merge with a shared hub folder or Git remote
   viz          Generate Graphviz DOT, Mermaid, Setup-Payoff, and Presence Matrix visualizations</code></pre>
+            </div>
           </div>
         </details>
       </div>
@@ -1449,7 +2527,7 @@ Commands:
   </main>
 
   <footer class="container broadsheet-footer">
-    <span>✦ novel · Pure Go, Zero CGO, Local-First Novel Repository &amp; Studio</span>
+    <span>✦ novel · Pure Go, Zero CGO, Local-First Novel Repository, Forensic Craft Engine &amp; Studio</span>
     <span><a href="https://github.com/darkliquid/novel">github.com/darkliquid/novel</a> · <a href="https://github.com/darkliquid/novel/blob/main/LICENSE">MIT License</a></span>
   </footer>
 
@@ -1484,57 +2562,172 @@ Commands:
         if (progressBarEl) progressBarEl.style.width = Math.max(8, pct) + "%";
       }, { passive: true });
 
-      const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-      const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+      /* Scoped Accessible Tabs (supports multiple independent tab groups + hidden="until-found") */
       const supportsUntilFound = "onbeforematch" in HTMLElement.prototype;
+      document.querySelectorAll("[data-tabs]").forEach((group) => {
+        const tabs = Array.from(group.querySelectorAll(':scope > [role="tablist"] [role="tab"]'));
+        const panels = Array.from(group.querySelectorAll(':scope > [role="tabpanel"]'));
 
-      function activateTab(tab) {
-        tabs.forEach((t) => {
-          const selected = t === tab;
-          t.setAttribute("aria-selected", String(selected));
-          t.tabIndex = selected ? 0 : -1;
-        });
-        panels.forEach((panel) => {
-          if (panel.getAttribute("aria-labelledby") === tab.id) {
-            panel.removeAttribute("hidden");
-            if (!panel.querySelector("a, button, input, select, textarea, [tabindex]")) {
-              panel.setAttribute("tabindex", "0");
-            }
-          } else {
-            panel.removeAttribute("tabindex");
-            if (supportsUntilFound) {
-              panel.setAttribute("hidden", "until-found");
+        function activateTab(tab, scrollTab) {
+          tabs.forEach((t) => {
+            const selected = t === tab;
+            t.setAttribute("aria-selected", String(selected));
+            t.tabIndex = selected ? 0 : -1;
+          });
+          panels.forEach((panel) => {
+            if (panel.getAttribute("aria-labelledby") === tab.id) {
+              panel.removeAttribute("hidden");
+              if (!panel.querySelector("a, button, input, select, textarea, [tabindex]")) {
+                panel.setAttribute("tabindex", "0");
+              }
             } else {
-              panel.hidden = true;
+              panel.removeAttribute("tabindex");
+              if (supportsUntilFound) {
+                panel.setAttribute("hidden", "until-found");
+              } else {
+                panel.hidden = true;
+              }
             }
+          });
+          if (scrollTab && typeof tab.scrollIntoView === "function") {
+            try {
+              tab.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" });
+            } catch {
+              tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+            }
+          }
+        }
+
+        if (tabs.length) activateTab(tabs[0], false);
+
+        tabs.forEach((tab, idx) => {
+          tab.addEventListener("click", () => activateTab(tab, true));
+          tab.addEventListener("keydown", (event) => {
+            let nextIndex = null;
+            if (event.key === "ArrowRight") nextIndex = (idx + 1) % tabs.length;
+            if (event.key === "ArrowLeft") nextIndex = (idx - 1 + tabs.length) % tabs.length;
+            if (event.key === "Home") nextIndex = 0;
+            if (event.key === "End") nextIndex = tabs.length - 1;
+            if (nextIndex !== null) {
+              event.preventDefault();
+              tabs[nextIndex].focus();
+              activateTab(tabs[nextIndex], true);
+            }
+          });
+        });
+
+        group.addEventListener("beforematch", (event) => {
+          const panel = event.target.closest('[role="tabpanel"]');
+          if (!panel || panel.parentElement !== group) return;
+          const matchingTab = tabs.find((t) => t.id === panel.getAttribute("aria-labelledby"));
+          if (matchingTab) activateTab(matchingTab, true);
+        });
+      });
+
+      /* Accessible Copy Buttons & Non-Exclusive Expand/Collapse All via Invoker Commands (+ fallback) */
+      const copyTimers = new WeakMap();
+      let lastLiveMsg = "";
+
+      function legacyCopy(text) {
+        const previousFocus = document.activeElement;
+        const field = Object.assign(document.createElement("textarea"), { value: text });
+        field.setAttribute("readonly", "");
+        field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
+        document.body.append(field);
+        field.select();
+        try {
+          return document.execCommand("copy");
+        } finally {
+          field.remove();
+          if (previousFocus && typeof previousFocus.focus === "function") {
+            previousFocus.focus({ preventScroll: true });
+          }
+        }
+      }
+
+      function reportCopy(button, ok) {
+        const tip = button.nextElementSibling;
+        clearTimeout(copyTimers.get(button));
+        button.removeAttribute("data-copied");
+        button.removeAttribute("data-failed");
+        let message = ok ? "Copied" : "Copy failed";
+        if (message === lastLiveMsg) message += "\u00A0";
+        lastLiveMsg = message;
+        if (tip) tip.textContent = "";
+        void button.offsetWidth;
+        button.setAttribute(ok ? "data-copied" : "data-failed", "");
+        requestAnimationFrame(() => {
+          if (tip) tip.textContent = message;
+        });
+        copyTimers.set(button, setTimeout(() => {
+          button.removeAttribute("data-copied");
+          button.removeAttribute("data-failed");
+          if (tip) tip.textContent = "";
+        }, 2000));
+      }
+
+      async function runCopy(button, target) {
+        const text = target.matches("input, textarea") ? target.value : target.innerText.trim();
+        if (!text) return;
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(text);
+          } else if (!legacyCopy(text)) {
+            throw new Error("Copy failed");
+          }
+          reportCopy(button, true);
+        } catch {
+          try {
+            if (!legacyCopy(text)) throw new Error("Copy failed");
+            reportCopy(button, true);
+          } catch {
+            reportCopy(button, false);
+          }
+        }
+      }
+
+      function runToggleAll(button, container) {
+        const expand = button.getAttribute("aria-expanded") !== "true";
+        container.querySelectorAll(":scope > details").forEach((details) => {
+          details.open = expand;
+        });
+        button.setAttribute("aria-expanded", String(expand));
+      }
+
+      if ("CommandEvent" in window) {
+        document.addEventListener("command", (event) => {
+          if (event.command === "--copy") {
+            runCopy(event.source, event.target);
+          } else if (event.command === "--toggle-all") {
+            runToggleAll(event.source, event.target);
+          }
+        }, true);
+      } else {
+        document.addEventListener("click", (event) => {
+          if (event.defaultPrevented) return;
+          const button = event.target.closest('button[command="--copy"], button[command="--toggle-all"]');
+          if (!button) return;
+          const target = document.getElementById(button.getAttribute("commandfor") || "");
+          if (!target) return;
+          if (button.getAttribute("command") === "--copy") {
+            runCopy(button, target);
+          } else {
+            runToggleAll(button, target);
           }
         });
       }
 
-      if (tabs.length) activateTab(tabs[0]);
-
-      tabs.forEach((tab, idx) => {
-        tab.addEventListener("click", () => activateTab(tab));
-        tab.addEventListener("keydown", (event) => {
-          let nextIndex = null;
-          if (event.key === "ArrowRight") nextIndex = (idx + 1) % tabs.length;
-          if (event.key === "ArrowLeft") nextIndex = (idx - 1 + tabs.length) % tabs.length;
-          if (event.key === "Home") nextIndex = 0;
-          if (event.key === "End") nextIndex = tabs.length - 1;
-          if (nextIndex !== null) {
-            event.preventDefault();
-            tabs[nextIndex].focus();
-            activateTab(tabs[nextIndex]);
-          }
-        });
-      });
-
-      panels.forEach((panel) => {
-        panel.addEventListener("beforematch", () => {
-          const matchingTab = tabs.find((t) => t.id === panel.getAttribute("aria-labelledby"));
-          if (matchingTab) activateTab(matchingTab);
-        });
-      });
+      /* Keep Expand/Collapse All button aria-expanded synced with individual <details> toggles */
+      document.addEventListener("toggle", (event) => {
+        const details = event.target;
+        if (!(details instanceof HTMLDetailsElement) || !details.parentElement) return;
+        const container = details.parentElement;
+        if (!container.id) return;
+        const toggleBtn = document.querySelector('button[command="--toggle-all"][commandfor="' + container.id + '"]');
+        if (!toggleBtn) return;
+        const items = Array.from(container.querySelectorAll(":scope > details"));
+        toggleBtn.setAttribute("aria-expanded", String(items.length > 0 && items.every((d) => d.open)));
+      }, true);
     })();
   </script>
 </body>
