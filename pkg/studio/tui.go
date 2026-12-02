@@ -212,6 +212,7 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 	}
 	m.initEditorAndPrompt(w, h, colW)
 	m.applyInitialFocus(snap, opts)
+	m.lastSnapNames = snapshotNamesList(m.currentSnapshots())
 	m.refreshRefPaneState(true)
 	m.keepManuscriptCursorVisible()
 	return m
@@ -260,12 +261,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.state.Width = ev.Width
 		m.state.Height = ev.Height
+		if m.state.SplitOpen && ev.Width < minSplitWidth {
+			m.state.FocusPane = PaneRight
+		}
 		m.searchInput.SetWidth(max(minSearchWidth, ev.Width-searchInputPad))
 		m.jumpInput.SetWidth(max(minSearchWidth, ev.Width-jumpInputPad))
 		m.promptInput.SetWidth(max(minSearchWidth, ev.Width-promptInputPad))
 		m.bibleFilterInput.SetWidth(max(minSearchWidth, ev.Width-searchInputPad))
 		m.paletteInput.SetWidth(paletteInputWidth(ev.Width))
 		m.configureEditorSize(ev.Width, ev.Height, m.state.ColumnWidth)
+		m.realignOrClampRefScroll()
 		m.keepManuscriptCursorVisible()
 		return m, nil
 	case tickMsg:
@@ -405,7 +410,7 @@ func (m *Model) cancelActiveEdit() {
 }
 
 func isSafeDuringEdit(actionID string, editMode EditKind) bool {
-	if strings.HasPrefix(actionID, "theme:") || strings.HasPrefix(actionID, "compare:") {
+	if strings.HasPrefix(actionID, "theme:") || strings.HasPrefix(actionID, actionPrefixCompare) {
 		return true
 	}
 	switch resolveCanonicalActionID(actionID) {
@@ -463,7 +468,11 @@ func (m *Model) runSelectedPaletteEntry() tea.Cmd {
 	idx := clampIndex(m.state.PaletteIdx, len(m.state.PaletteEntries))
 	entry := m.state.PaletteEntries[idx]
 	if m.state.EditMode != EditNone && !m.state.DraftPaused && !isSafeDuringEdit(entry.ActionID, m.state.EditMode) {
-		m.cancelActiveEdit()
+		if isSceneRewriteMode(m.state.EditMode) {
+			m.pauseSceneRewrite()
+		} else {
+			m.cancelActiveEdit()
+		}
 	}
 	m.closeCommandPalette(false)
 	actionCmd := m.executeActionID(entry.ActionID)
@@ -693,7 +702,7 @@ func (m *Model) executeActionID(actionID string) tea.Cmd {
 		}
 		return nil
 	}
-	if ref, ok := strings.CutPrefix(actionID, "compare:"); ok {
+	if ref, ok := strings.CutPrefix(actionID, actionPrefixCompare); ok {
 		m.executeCompareRef(ref)
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
@@ -836,7 +845,7 @@ func (m *Model) executeLayerOrToggleAction(id string) bool {
 			m.state.OutlineCorkboard = !m.state.OutlineCorkboard
 		}
 	case actionReload:
-		m.reloadSnapshot()
+		m.reloadAndRefreshRef(true)
 		m.state.StatusBanner = "reloaded"
 	case actionHelp:
 		m.state.ShowOnboardingTip = false
@@ -2177,7 +2186,7 @@ func (m *Model) applyNoteAndOverlayFocus(st FocusState) {
 }
 
 func (m *Model) broadcastFocus() {
-	if m.projectRoot == "" || m.snap == nil {
+	if m.projectRoot == "" || m.snap == nil || m.state.View == ViewReference {
 		return
 	}
 	st, err := UpdateState(m.projectRoot, func(f *FocusState) {
@@ -2213,15 +2222,7 @@ func (m *Model) syncExternal() {
 		return
 	}
 	if ComputeDiskStamp(m.projectRoot) != m.snap.DiskStamp {
-		m.reloadSnapshot()
-		if m.state.View == ViewReference || m.state.SplitOpen || len(m.snapCache) > 0 {
-			newNames := snapshotNamesList(m.currentSnapshots())
-			if !slices.Equal(m.lastSnapNames, newNames) {
-				clear(m.snapCache)
-				m.lastSnapNames = newNames
-			}
-			m.refreshRefPaneState(false)
-		}
+		m.reloadAndRefreshRef(false)
 	}
 	if !m.state.Follow {
 		return
@@ -2244,6 +2245,22 @@ func (m *Model) syncExternal() {
 	// passive sibling pane updates preserve this pane's dedicated view role while syncing its cursor target.
 	explicitViewChange := strings.HasPrefix(st.Source, "mcp:studio_focus") || strings.HasPrefix(st.Source, "cli:")
 	m.ApplyFocus(st, explicitViewChange)
+}
+
+func (m *Model) reloadAndRefreshRef(force bool) {
+	if force {
+		m.forceReloadSnapshot()
+	} else {
+		m.reloadSnapshot()
+	}
+	if force || m.state.View == ViewReference || m.state.SplitOpen || len(m.snapCache) > 0 {
+		newNames := snapshotNamesList(m.currentSnapshots())
+		if force || !slices.Equal(m.lastSnapNames, newNames) {
+			clear(m.snapCache)
+			m.lastSnapNames = newNames
+		}
+		m.refreshRefPaneState(false)
+	}
 }
 
 func stateFileModTime(projectRoot string) int64 {
@@ -2394,6 +2411,33 @@ func (m *Model) scrollRefPane(delta int) {
 	maxOffset := max(0, totalLines-availLines)
 	m.state.RefScrollOffset = clampRange(m.state.RefScrollOffset+delta, 0, maxOffset)
 	m.state.RefManualScroll = true
+}
+
+func (m *Model) clampRefScrollOffset() {
+	pal, refW, refH := m.refPaneGeometry()
+	_, totalLines, availLines, _ := renderReferencePane(
+		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), refW, refH,
+	)
+	maxOffset := max(0, totalLines-availLines)
+	m.state.RefScrollOffset = clampRange(m.state.RefScrollOffset, 0, maxOffset)
+}
+
+func (m *Model) realignOrClampRefScroll() {
+	if m.state.View != ViewReference && !m.state.SplitOpen {
+		return
+	}
+	switch m.state.RefTab {
+	case RefTabProse:
+		if m.state.RefAutoSync && !m.state.RefManualScroll {
+			m.alignRefScrollIfSynced()
+			return
+		}
+		m.clampRefScrollOffset()
+	case RefTabFeedback:
+		m.scrollRefFeedbackIntoView()
+	case RefTabContext:
+		m.clampRefScrollOffset()
+	}
 }
 
 func refFeedbackItemLineBounds(pal studioPalette, sv SceneViewData, selIdx, contentW int) ([]int, []int, int) {
@@ -2650,10 +2694,14 @@ func (m *Model) cycleRefBaseline(dir int) {
 func (m *Model) setRefTab(tab RefTab) {
 	m.state.RefTab = tab
 	m.state.RefScrollOffset = 0
+	m.state.StatusBanner = ""
 	if tab == RefTabProse {
 		m.state.RefManualScroll = false
 	}
 	m.refreshRefPaneState(false)
+	if tab == RefTabFeedback {
+		m.scrollRefFeedbackIntoView()
+	}
 }
 
 func (m *Model) executeCompareRef(rawRef string) {

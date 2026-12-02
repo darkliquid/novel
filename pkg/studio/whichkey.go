@@ -52,6 +52,9 @@ const (
 	paletteRowGapWidth     = 2
 	configMigrateFilePerm  = 0o600
 	themeTitleWordCapSplit = "-"
+
+	fixedComparePaletteEntries = 2
+	actionPrefixCompare        = "compare:"
 )
 
 // StudioMode identifies the active modal input state of novel studio.
@@ -159,17 +162,17 @@ func BuildPaletteEntries(km studioKeyMap, extraDynamic []PaletteEntry) []Palette
 // BuildSnapshotPaletteEntries builds dynamic Command Palette compare entries for auto,
 // pre-edit, and every available project snapshot.
 func BuildSnapshotPaletteEntries(snaps []snapshot.Info) []PaletteEntry {
-	out := make([]PaletteEntry, 0, len(snaps)+minSequenceTokens)
+	out := make([]PaletteEntry, 0, len(snaps)+fixedComparePaletteEntries)
 	out = append(out,
 		PaletteEntry{
-			ActionID: "compare:" + baselineAutoText,
+			ActionID: actionPrefixCompare + baselineAutoText,
 			Category: catCompare,
 			Title:    "Compare: Auto (Latest Snapshot)",
 			Keywords: "compare baseline snapshot latest auto reference diff",
 			Shortcut: ":compare " + baselineAutoText,
 		},
 		PaletteEntry{
-			ActionID: "compare:" + baselinePreEditText,
+			ActionID: actionPrefixCompare + baselinePreEditText,
 			Category: catCompare,
 			Title:    "Compare: Pre-Edit Baseline",
 			Keywords: "compare baseline pre-edit original reference diff",
@@ -181,7 +184,7 @@ func BuildSnapshotPaletteEntries(snaps []snapshot.Info) []PaletteEntry {
 			continue
 		}
 		out = append(out, PaletteEntry{
-			ActionID: "compare:" + info.Name,
+			ActionID: actionPrefixCompare + info.Name,
 			Category: catCompare,
 			Title:    formatSnapshotPaletteTitle(info),
 			Keywords: strings.TrimSpace(fmt.Sprintf("compare snapshot baseline reference %s %s", info.Name, info.Kind)),

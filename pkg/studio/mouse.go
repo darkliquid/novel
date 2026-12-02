@@ -217,6 +217,7 @@ func subBarLayerPillBounds(pal studioPalette, st ViewState) []xHitSpan {
 }
 
 func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
+	m.confirmDiscard = false
 	if m.state.PaletteOpen {
 		return m.handlePaletteMouseClick(msg)
 	}
@@ -239,7 +240,7 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	if isZenManuscript(m.state) {
 		bodyY = 0
 	}
-	if msg.Y >= bodyY {
+	if msg.Y >= bodyY && msg.Y < bodyY+innerHeight {
 		if handled, cmd := m.handleBodyClick(msg.X, msg.Y-bodyY, pal, width, colWidth, innerHeight); handled {
 			m.state.LeaderPrefix = nil
 			m.syncMode()
@@ -602,12 +603,25 @@ func (m *Model) handleOutlineClick(x, relY, width, colWidth, innerHeight int) bo
 	start, end := windowRange(cursor, len(m.snap.Scenes), listLimit)
 	idx := relY - proseGutterWidth
 	if idx >= 0 && idx < end-start {
-		m.state.OutlineIdx = start + idx
-		m.state.SceneIdx = m.state.OutlineIdx
-		m.state.ParaIdx = 0
-		return true
+		return m.selectOutlineScene(start + idx)
 	}
 	return false
+}
+
+func (m *Model) selectOutlineScene(idx int) bool {
+	if idx != m.state.SceneIdx && m.hasDirtySceneRewrite() {
+		m.state.StatusBanner = dirtyRewriteGuardBanner
+		return false
+	}
+	sceneChanged := idx != m.state.SceneIdx
+	m.state.OutlineIdx = idx
+	m.state.SceneIdx = idx
+	m.state.ParaIdx = 0
+	m.state.ScrollOffset = 0
+	if sceneChanged {
+		m.refreshRefPaneState(true)
+	}
+	return true
 }
 
 func (m *Model) handleOutlineSplitClick(x, relY, spanW, leftPad, innerHeight int) bool {
@@ -631,11 +645,7 @@ func (m *Model) handleOutlineSplitClick(x, relY, spanW, leftPad, innerHeight int
 		m.activateCurrentItem(false)
 		return true
 	}
-	m.state.OutlineIdx = clicked
-	m.state.SceneIdx = clicked
-	m.state.ParaIdx = 0
-	m.state.ScrollOffset = 0
-	return true
+	return m.selectOutlineScene(clicked)
 }
 
 func (m *Model) handleOutlineCorkboardClick(x, relY, spanW, leftPad int) bool {
@@ -681,10 +691,7 @@ func (m *Model) handleOutlineCorkboardClick(x, relY, spanW, leftPad int) bool {
 			cardH = corkboardCardHeightSyn
 		}
 		if relY >= curY && relY < curY+cardH-1 {
-			m.state.OutlineIdx = scIdx
-			m.state.SceneIdx = scIdx
-			m.state.ParaIdx = 0
-			return true
+			return m.selectOutlineScene(scIdx)
 		}
 		curY += cardH
 	}
@@ -743,6 +750,9 @@ func (m *Model) handleSplitManuscriptClick(
 	pal studioPalette,
 	width, innerHeight int,
 ) (bool, tea.Cmd) {
+	if relY < 0 || relY >= innerHeight {
+		return false, nil
+	}
 	leftW, _, ok := SplitRewriteWidths(width)
 	if !ok {
 		return false, nil
@@ -769,6 +779,9 @@ func (m *Model) handleReferenceBodyClick(
 	paneW, innerHeight int,
 	wasFocused bool,
 ) bool {
+	if relY < 0 || relY >= innerHeight {
+		return false
+	}
 	if relY == 0 {
 		tabs := [refTabCount]RefTab{RefTabProse, RefTabFeedback, RefTabContext}
 		spans := refTabHitSpans(pal, wasFocused, m.state.RefTab)

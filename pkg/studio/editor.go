@@ -319,6 +319,7 @@ func (m *Model) resumeSceneRewrite() tea.Cmd {
 	}
 	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
 	cmd := m.editor.Focus()
+	m.confirmDiscard = false
 	m.state.DraftPaused = false
 	m.state.FocusPane = PaneRight
 	m.state.Mode = ModeInsert
@@ -423,6 +424,7 @@ func (m *Model) clearManuscriptEditorState() {
 	m.editorOriginal = ""
 	m.draftSceneID = ""
 	m.confirmEscSingle = false
+	m.confirmDiscard = false
 	m.state.EditMode = EditNone
 	m.state.DraftPaused = false
 	m.state.EditorDirty = false
