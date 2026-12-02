@@ -1,0 +1,1630 @@
+package studio
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	lipgloss "charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/comments"
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/lock"
+	"github.com/darkliquid/novel/pkg/snapshot"
+	"github.com/darkliquid/novel/pkg/storage"
+)
+
+func TestParseAndCycleBaselineRef(t *testing.T) {
+	t.Parallel()
+
+	t.Run("parse and format baseline refs", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			raw      string
+			wantMode BaselineMode
+			wantName string
+			wantFmt  string
+		}{
+			{"", BaselineAuto, "", "auto"},
+			{"auto", BaselineAuto, "", "auto"},
+			{"LATEST", BaselineAuto, "", "auto"},
+			{"pre-edit", BaselinePreEdit, "", "pre-edit"},
+			{"preedit", BaselinePreEdit, "", "pre-edit"},
+			{"PRE", BaselinePreEdit, "", "pre-edit"},
+			{"  draft1  ", BaselineSnapshot, "draft1", "draft1"},
+			{
+				"20261201T100000Z-m-1-50-abcd",
+				BaselineSnapshot,
+				"20261201T100000Z-m-1-50-abcd",
+				"20261201T100000Z-m-1-50-abcd",
+			},
+		}
+		for _, tc := range cases {
+			got := ParseBaselineRef(tc.raw)
+			if got.Mode != tc.wantMode || got.SnapshotName != tc.wantName {
+				t.Fatalf("ParseBaselineRef(%q) = %+v, want mode=%v name=%q",
+					tc.raw, got, tc.wantMode, tc.wantName)
+			}
+			if formatted := FormatBaselineRef(got); formatted != tc.wantFmt {
+				t.Fatalf("FormatBaselineRef(%+v) = %q, want %q", got, formatted, tc.wantFmt)
+			}
+		}
+		if got := FormatBaselineRef(BaselineRef{Mode: BaselineSnapshot}); got != "auto" {
+			t.Fatalf("FormatBaselineRef(empty snapshot) = %q, want auto", got)
+		}
+	})
+
+	t.Run("cycle stays pre-edit when no snapshots exist", func(t *testing.T) {
+		t.Parallel()
+		proj := initRewriteTestProject(t)
+		for _, dir := range []int{1, -1} {
+			got := CycleBaselineRef(proj, BaselineRef{Mode: BaselineAuto}, dir)
+			if got.Mode != BaselinePreEdit {
+				t.Fatalf("CycleBaselineRef(no snaps, dir=%d) = %+v, want BaselinePreEdit", dir, got)
+			}
+		}
+	})
+
+	t.Run("cycle forward and backward across snapshots and pre-edit", func(t *testing.T) {
+		t.Parallel()
+		proj := initRewriteTestProject(t)
+
+		// Create two snapshots with guaranteed distinct sorted directory names.
+		snap1, err := snapshot.CreateSnapshot(proj, "draft1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		olderName := "20250101T000000Z-draft1-1-10-aaaa"
+		if err := os.Rename(snap1.Path, filepath.Join(proj.Root, "snapshots", olderName)); err != nil {
+			t.Fatal(err)
+		}
+		snap1.Name = olderName
+		snap2, err := snapshot.CreateSnapshot(proj, "draft2")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Ring is [snap2 (newest), snap1 (older), pre-edit].
+		step1 := CycleBaselineRef(proj, BaselineRef{Mode: BaselineAuto}, 1)
+		if step1.Mode != BaselineSnapshot || step1.SnapshotName != snap1.Name {
+			t.Fatalf("auto +1 = %+v, want %q", step1, snap1.Name)
+		}
+		step2 := CycleBaselineRef(proj, step1, 1)
+		if step2.Mode != BaselinePreEdit {
+			t.Fatalf("snap1 +1 = %+v, want BaselinePreEdit", step2)
+		}
+		step3 := CycleBaselineRef(proj, step2, 1)
+		if step3.Mode != BaselineSnapshot || step3.SnapshotName != snap2.Name {
+			t.Fatalf("pre-edit +1 = %+v, want %q", step3, snap2.Name)
+		}
+
+		back1 := CycleBaselineRef(proj, BaselineRef{Mode: BaselineAuto}, -1)
+		if back1.Mode != BaselinePreEdit {
+			t.Fatalf("auto -1 = %+v, want BaselinePreEdit", back1)
+		}
+		back2 := CycleBaselineRef(proj, back1, -1)
+		if back2.Mode != BaselineSnapshot || back2.SnapshotName != snap1.Name {
+			t.Fatalf("pre-edit -1 = %+v, want %q", back2, snap1.Name)
+		}
+		back3 := CycleBaselineRef(proj, back2, -1)
+		if back3.Mode != BaselineSnapshot || back3.SnapshotName != snap2.Name {
+			t.Fatalf("snap1 -1 = %+v, want %q", back3, snap2.Name)
+		}
+	})
+
+	t.Run("split width helper respects minimum threshold", func(t *testing.T) {
+		t.Parallel()
+		if _, _, ok := SplitRewriteWidths(minSplitWidth - 1); ok {
+			t.Fatalf("expected SplitRewriteWidths(%d) to be false", minSplitWidth-1)
+		}
+		l, r, ok := SplitRewriteWidths(120)
+		if !ok || l+r+splitGutterWidth != 120 {
+			t.Fatalf("SplitRewriteWidths(120) = (%d, %d, %v), want sum+%d=120", l, r, ok, splitGutterWidth)
+		}
+	})
+}
+
+func TestResolveBaselineAutoPreEditSnapshotAndBridgeContext(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+
+	// Save initial Draft 1 with 2 scenes (scene 2 has 4 paragraphs to test tail cap of 3).
+	draft1Scenes := []core.Scene{
+		makeTestScene(ch1, 1, 1, "Arrival", []string{
+			"Clara stepped onto the frosted platform.",
+			"The brass lantern flickered twice.",
+		}),
+		makeTestScene(ch1, 1, 2, "Ledger", []string{
+			"Prev para one.",
+			"Prev para two.",
+			"Prev para three.",
+			"Prev para four.",
+		}),
+	}
+	if _, err := proj.SaveChapter(ch1, draft1Scenes); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify auto without snapshots falls back to unchanged pre-edit.
+	snapBefore, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noSnapRes := ResolveBaselineScene(proj, snapBefore, BaselineRef{Mode: BaselineAuto}, 0, nil, nil)
+	if noSnapRes.Mode != BaselinePreEdit || !noSnapRes.Unchanged || noSnapRes.Label != "pre-edit (unchanged)" {
+		t.Fatalf("no-snapshot auto = %+v, want unchanged pre-edit", noSnapRes)
+	}
+
+	// Create Draft 1 snapshot.
+	draft1Info, err := snapshot.CreateSnapshot(proj, "draft1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Save a pre-edit version to .novel/versions/<ch1>/ before editing live prose.
+	if _, err := snapshot.SaveChapterVersion(proj, ch1, "before-rewrite"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Edit Ch 1 scene 1, append a brand new Scene 1.3, and create Chapter 2 with 4 paragraphs.
+	liveCh1 := []core.Scene{
+		makeTestScene(ch1, 1, 1, "Arrival", []string{
+			"Clara strode across the frost-rimmed platform.",
+			"The brass lantern burned steady.",
+		}),
+		draft1Scenes[1],
+		makeTestScene(ch1, 1, 3, "Interlude", []string{
+			"A brand new bridge scene inserted between chapters.",
+		}),
+	}
+	if _, err := proj.SaveChapter(ch1, liveCh1); err != nil {
+		t.Fatal(err)
+	}
+
+	ch2, err := proj.CreateChapter("Glass Harbor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveCh2 := []core.Scene{
+		makeTestScene(ch2, 2, 1, "Harbor", []string{
+			"Next para one.",
+			"Next para two.",
+			"Next para three.",
+			"Next para four.",
+		}),
+	}
+	if _, err := proj.SaveChapter(ch2, liveCh2); err != nil {
+		t.Fatal(err)
+	}
+
+	dataSnap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snapCache := make(map[string][]core.Scene)
+	preEditCache := make(map[string][]core.Scene)
+
+	// 1. BaselineAuto resolves newest snapshot (draft1) and populates snapCache.
+	autoRes := ResolveBaselineScene(proj, dataSnap, BaselineRef{Mode: BaselineAuto}, 0, preEditCache, snapCache)
+	if autoRes.Mode != BaselineSnapshot || !autoRes.HasScene || autoRes.IsBridge {
+		t.Fatalf("BaselineAuto = %+v, want resolved snapshot scene", autoRes)
+	}
+	if autoRes.SnapshotName != draft1Info.Name {
+		t.Fatalf("SnapshotName = %q, want %q", autoRes.SnapshotName, draft1Info.Name)
+	}
+	if !strings.Contains(autoRes.Label, "(draft1)") {
+		t.Fatalf("Label = %q, want (draft1)", autoRes.Label)
+	}
+	if !strings.Contains(autoRes.Scene.PlainText, "frosted platform") {
+		t.Fatalf("expected Draft 1 prose, got %q", autoRes.Scene.PlainText)
+	}
+	cacheKey := draft1Info.Name + ":" + ch1
+	if len(snapCache[cacheKey]) != 2 {
+		t.Fatalf("expected lazy snapCache[%q] to hold 2 scenes, got %d", cacheKey, len(snapCache[cacheKey]))
+	}
+
+	// 2. Match by Kind ("draft1") and verify cache hit without re-reading disk.
+	snapCache[cacheKey] = []core.Scene{
+		makeTestScene(ch1, 1, 1, "Cached", []string{"Served straight from lazy cache."}),
+	}
+	cachedRes := ResolveBaselineScene(
+		proj, dataSnap, BaselineRef{Mode: BaselineSnapshot, SnapshotName: "draft1"}, 0, preEditCache, snapCache,
+	)
+	if !cachedRes.HasScene || cachedRes.Scene.PlainText != "Served straight from lazy cache." {
+		t.Fatalf("expected lazy cache hit, got %+v", cachedRes)
+	}
+	// Restore clean cache for remaining assertions.
+	delete(snapCache, cacheKey)
+
+	// 3. BaselinePreEdit: .novel/versions/<ch1>/ fallback when preEditCache is empty.
+	verRes := ResolveBaselineScene(proj, dataSnap, BaselineRef{Mode: BaselinePreEdit}, 0, preEditCache, snapCache)
+	if verRes.Mode != BaselinePreEdit || !verRes.HasScene || verRes.Unchanged || verRes.Label != "pre-edit" {
+		t.Fatalf("BaselinePreEdit from .novel/versions/ = %+v", verRes)
+	}
+	if !strings.Contains(verRes.Scene.PlainText, "frosted platform") {
+		t.Fatalf("expected .novel/versions/ prose, got %q", verRes.Scene.PlainText)
+	}
+
+	// 4. BaselinePreEdit: in-session preEditCache takes precedence over .novel/versions/.
+	preEditCache[ch1] = []core.Scene{
+		makeTestScene(ch1, 1, 1, "InSession", []string{"Captured in session before edit."}),
+	}
+	inSessRes := ResolveBaselineScene(proj, dataSnap, BaselineRef{Mode: BaselinePreEdit}, 0, preEditCache, snapCache)
+	if !inSessRes.HasScene || inSessRes.Scene.PlainText != "Captured in session before edit." {
+		t.Fatalf("expected in-session preEditCache to win, got %+v", inSessRes)
+	}
+
+	// 5. BaselinePreEdit on Chapter 2 (no preEditCache, no .novel/versions/) -> unchanged live fallback.
+	ch2PreRes := ResolveBaselineScene(proj, dataSnap, BaselineRef{Mode: BaselinePreEdit}, 3, preEditCache, snapCache)
+	if !ch2PreRes.HasScene || !ch2PreRes.Unchanged || ch2PreRes.Label != "pre-edit (unchanged)" {
+		t.Fatalf("expected pre-edit (unchanged) for unversioned ch2, got %+v", ch2PreRes)
+	}
+
+	// 6. Deleted/missing pinned snapshot falls back to BaselineAuto with Warning.
+	missRes := ResolveBaselineScene(
+		proj, dataSnap, BaselineRef{Mode: BaselineSnapshot, SnapshotName: "deleted-snap"}, 0, preEditCache, snapCache,
+	)
+	if !missRes.HasScene || missRes.SnapshotName != draft1Info.Name {
+		t.Fatalf("missing snapshot fallback = %+v, want fallback to %q", missRes, draft1Info.Name)
+	}
+	if !strings.Contains(missRes.Warning, "deleted-snap") || !strings.Contains(missRes.Warning, "fell back") {
+		t.Fatalf("expected missing snapshot warning, got %q", missRes.Warning)
+	}
+
+	// 7. New-Scene Bridge Context across chapter boundary (Scene 1.3 at index 2 between Ch 1.2 and Ch 2.1).
+	bridgeRes := ResolveBaselineScene(proj, dataSnap, BaselineRef{Mode: BaselineAuto}, 2, preEditCache, snapCache)
+	if !bridgeRes.IsBridge || bridgeRes.HasScene {
+		t.Fatalf("expected bridge context for new scene 1.3, got %+v", bridgeRes)
+	}
+	if bridgeRes.Bridge.PrevLabel != "Ch 1.2" ||
+		bridgeRes.Bridge.CurrentLabel != "Ch 1.3" ||
+		bridgeRes.Bridge.NextLabel != "Ch 2.1" {
+		t.Fatalf("unexpected bridge labels: %+v", bridgeRes.Bridge)
+	}
+	wantPrev := []string{"Prev para two.", "Prev para three.", "Prev para four."}
+	wantNext := []string{"Next para one.", "Next para two.", "Next para three."}
+	if strings.Join(bridgeRes.Bridge.PrevParas, "|") != strings.Join(wantPrev, "|") {
+		t.Fatalf("PrevParas = %v, want %v", bridgeRes.Bridge.PrevParas, wantPrev)
+	}
+	if strings.Join(bridgeRes.Bridge.NextParas, "|") != strings.Join(wantNext, "|") {
+		t.Fatalf("NextParas = %v, want %v", bridgeRes.Bridge.NextParas, wantNext)
+	}
+
+	// 8. New chapter (Ch 2.1 at index 3, absent from Draft 1) also yields bridge context with no NextLabel.
+	ch2Bridge := ResolveBaselineScene(proj, dataSnap, BaselineRef{Mode: BaselineAuto}, 3, preEditCache, snapCache)
+	if !ch2Bridge.IsBridge || ch2Bridge.Bridge.PrevLabel != "Ch 1.3" || ch2Bridge.Bridge.NextLabel != "" {
+		t.Fatalf("unexpected ch2 bridge context: %+v", ch2Bridge)
+	}
+
+	// 9. Exact, unambiguous prefix, unambiguous substring, and ambiguous pinned-snapshot matching.
+	snap1Name := "20251201T100000Z-draft1-1-10-aaaa"
+	if err := os.Rename(draft1Info.Path, filepath.Join(proj.Root, "snapshots", snap1Name)); err != nil {
+		t.Fatal(err)
+	}
+	draft2Raw, err := snapshot.CreateSnapshot(proj, "draft2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap2Name := "20251201T110000Z-draft2-2-20-bbbb"
+	if err := os.Rename(draft2Raw.Path, filepath.Join(proj.Root, "snapshots", snap2Name)); err != nil {
+		t.Fatal(err)
+	}
+	freshCache := make(map[string][]core.Scene)
+
+	exactRes := ResolveBaselineScene(
+		proj, dataSnap, BaselineRef{Mode: BaselineSnapshot, SnapshotName: snap1Name}, 0, preEditCache, freshCache,
+	)
+	if !exactRes.HasScene || exactRes.SnapshotName != snap1Name || exactRes.Warning != "" {
+		t.Fatalf("exact snapshot match = %+v, want %q with no warning", exactRes, snap1Name)
+	}
+
+	prefixRes := ResolveBaselineScene(
+		proj, dataSnap, BaselineRef{Mode: BaselineSnapshot, SnapshotName: "20251201t10"}, 0, preEditCache, freshCache,
+	)
+	if !prefixRes.HasScene || prefixRes.SnapshotName != snap1Name || prefixRes.Warning != "" {
+		t.Fatalf("prefix snapshot match = %+v, want %q with no warning", prefixRes, snap1Name)
+	}
+
+	substrRes := ResolveBaselineScene(
+		proj, dataSnap, BaselineRef{Mode: BaselineSnapshot, SnapshotName: "AAAA"}, 0, preEditCache, freshCache,
+	)
+	if !substrRes.HasScene || substrRes.SnapshotName != snap1Name || substrRes.Warning != "" {
+		t.Fatalf("substring snapshot match = %+v, want %q with no warning", substrRes, snap1Name)
+	}
+
+	ambigRes := ResolveBaselineScene(
+		proj, dataSnap, BaselineRef{Mode: BaselineSnapshot, SnapshotName: "20251201"}, 0, preEditCache, freshCache,
+	)
+	if !ambigRes.HasScene || ambigRes.SnapshotName != snap2Name {
+		t.Fatalf("ambiguous snapshot match = %+v, want fallback to newest %q", ambigRes, snap2Name)
+	}
+	if !strings.Contains(ambigRes.Warning, "20251201") || !strings.Contains(ambigRes.Warning, "fell back") {
+		t.Fatalf("expected ambiguous snapshot fallback warning, got %q", ambigRes.Warning)
+	}
+}
+
+func TestLoadChapterDarlings(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	ch2, err := proj.CreateChapter("Second", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing darlings.json returns nil, nil cleanly.
+	active, others := LoadChapterDarlings(proj, ch1)
+	if active != nil || others != nil {
+		t.Fatalf("missing darlings.json = (%v, %v), want (nil, nil)", active, others)
+	}
+
+	// Record darlings in chronological order.
+	if err := snapshot.RecordDarling(proj, ch1, "Ch 1", "<p>Oldest ch1</p>", "Oldest ch1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshot.RecordDarling(proj, ch2, "Ch 2", "<p>Older ch2</p>", "Older ch2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshot.RecordDarling(proj, ch1, "Ch 1", "<p>Newest ch1</p>", "Newest ch1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshot.RecordDarling(proj, ch2, "Ch 2", "<p>Newest ch2</p>", "Newest ch2"); err != nil {
+		t.Fatal(err)
+	}
+
+	active, others = LoadChapterDarlings(proj, ch1)
+	if len(active) != 2 || active[0].Text != "Newest ch1" || active[1].Text != "Oldest ch1" {
+		t.Fatalf("active darlings = %+v, want newest-first [Newest ch1, Oldest ch1]", active)
+	}
+	if len(others) != 2 || others[0].Text != "Newest ch2" || others[1].Text != "Older ch2" {
+		t.Fatalf("other darlings = %+v, want newest-first [Newest ch2, Older ch2]", others)
+	}
+
+	// Corrupted darlings.json returns nil, nil cleanly.
+	if err := os.WriteFile(filepath.Join(proj.Root, "darlings.json"), []byte("{bad json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	active, others = LoadChapterDarlings(proj, ch1)
+	if active != nil || others != nil {
+		t.Fatalf("malformed darlings.json = (%v, %v), want (nil, nil)", active, others)
+	}
+}
+
+func TestRenderReferencePaneAllTabsAndBridge(t *testing.T) {
+	t.Parallel()
+
+	pal := newPalette(100, core.StudioThemeConfig{})
+	baseScene := makeTestScene("ch-1", 1, 1, "Arrival", []string{
+		"The old brass lantern trembled in the sudden northern gale outside Blackwood Station.",
+		"Julian stood quietly beside the iron gate with his ledger tucked beneath his arm.",
+		"A distant train whistle echoed across the darkened valley.",
+	})
+	livePlain := "The lantern trembled in the gale outside Blackwood Station.\n\n" +
+		"Julian waited beside the iron gate with his ledger.\n\n" +
+		"A train whistle echoed across the valley."
+
+	sv := SceneViewData{
+		ChapterID:  "ch-1",
+		ChapterNum: 1,
+		Scene:      baseScene,
+		Sheet: core.SceneSheet{
+			POV:      "Clara",
+			Polarity: core.PolarityNegative,
+			Goal:     "Intercept the courier",
+			Conflict: "Station locked down by curfew",
+			Turn:     "Julian reveals the forged pass",
+			Change:   "Clara loses her anonymity",
+			Synopsis: "Clara reaches Blackwood Station only to discover the curfew trap.",
+		},
+		Comments: []core.Comment{
+			{
+				ID:           "c-p2",
+				Scope:        core.ScopeParagraph,
+				ParagraphIdx: 2,
+				Kind:         "line_edit",
+				Author:       "ai",
+				Body:         "Tighten the echo metaphor.",
+				Status:       core.CommentOpen,
+			},
+			{
+				ID:               "c-p0",
+				Scope:            core.ScopeParagraph,
+				ParagraphIdx:     0,
+				Kind:             core.KindReviewTag,
+				Tag:              core.ReviewTagSlow,
+				Author:           "Clara",
+				Quote:            "sudden northern gale",
+				Body:             "Pacing drags at the opening.",
+				SuggestedReplace: "Cut directly to the lantern flare.",
+				Status:           core.CommentOpen,
+			},
+			{
+				ID:     "c-chap",
+				Scope:  core.ScopeChapter,
+				Kind:   kindSyncConflict,
+				Author: "Editor",
+				Body:   "Chapter opening conflicts with remote edit.",
+				Status: core.CommentOpen,
+			},
+			{
+				ID:           "c-resolved",
+				Scope:        core.ScopeParagraph,
+				ParagraphIdx: 1,
+				Kind:         "comment",
+				Author:       "Clara",
+				Body:         "Already fixed.",
+				Status:       core.CommentResolved,
+			},
+		},
+	}
+	snap := &DataSnapshot{Scenes: []SceneViewData{sv}}
+	resolved := ResolvedBaseline{
+		Mode:         BaselineSnapshot,
+		Label:        "snap: 20261201 (draft1)",
+		SnapshotName: "20261201T100000Z-draft1-1-30-abcd",
+		Scene:        baseScene,
+		HasScene:     true,
+	}
+
+	const (
+		paneW = 58
+		paneH = 22
+	)
+
+	t.Run("prose tab normal and diff mode with height width and paraLineStarts", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:         RefTabProse,
+			Resolved:    resolved,
+			LivePlain:   livePlain,
+			DiffEnabled: false,
+			AutoSync:    true,
+			Focused:     true,
+			SceneIdx:    0,
+		}
+		out, totalLines, availLines, starts := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, availLines)
+		if totalLines < len(baseScene.Paragraphs) {
+			t.Fatalf("totalLines = %d, expected at least %d", totalLines, len(baseScene.Paragraphs))
+		}
+		if len(starts) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(paraLineStarts) = %d, want %d", len(starts), len(baseScene.Paragraphs))
+		}
+		for i := 1; i < len(starts); i++ {
+			if starts[i] <= starts[i-1] {
+				t.Fatalf("paraLineStarts not strictly increasing: %v", starts)
+			}
+		}
+
+		plain := ansi.Strip(out)
+		for _, want := range []string{"◉ REF", "1·Prose", "2·Feedback", "3·Context", "snap: 20261201 (draft1)", "[SYNC]", "¶1", "¶2", "¶3"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("prose tab missing %q in:\n%s", want, plain)
+			}
+		}
+
+		// Diff mode adds [DIFF] badge and strikethrough ANSI SGR on removed tokens,
+		// and fits cleanly at narrower widths and shorter heights too.
+		opts.DiffEnabled = true
+		diffOut, _, diffAvail, diffStarts := renderReferencePane(pal, snap, opts, 44, 18)
+		assertPaneGeometry(t, diffOut, 44, 18, diffAvail)
+		if len(diffStarts) != len(baseScene.Paragraphs) {
+			t.Fatalf("diff len(paraLineStarts) = %d, want %d", len(diffStarts), len(baseScene.Paragraphs))
+		}
+		if !strings.Contains(ansi.Strip(diffOut), "[DIFF]") {
+			t.Fatalf("expected [DIFF] badge in diff mode")
+		}
+		hasStrike := strings.Contains(diffOut, ";9m") ||
+			strings.Contains(diffOut, "\x1b[9;") ||
+			strings.Contains(diffOut, ";9;")
+		if !hasStrike {
+			t.Fatalf("expected ANSI strikethrough SGR for DiffRemoved tokens in diff output")
+		}
+		diffPlain := ansi.Strip(diffOut)
+		for _, word := range []string{"old", "brass", "northern", "quietly", "darkened"} {
+			if !strings.Contains(diffPlain, word) {
+				t.Fatalf("diff output lost baseline word %q:\n%s", word, diffPlain)
+			}
+		}
+	})
+
+	t.Run("prose tab bridge context and empty bridge", func(t *testing.T) {
+		t.Parallel()
+		bridgeResolved := ResolvedBaseline{
+			Mode:     BaselineSnapshot,
+			Label:    "snap: 20261201 (draft1)",
+			IsBridge: true,
+			Bridge: BridgeContext{
+				PrevLabel:    "Ch 1.2",
+				PrevParas:    []string{"Ending line of previous scene."},
+				CurrentLabel: "Ch 1.3",
+				NextLabel:    "Ch 2.1",
+				NextParas:    []string{"Opening line of next chapter."},
+			},
+		}
+		opts := RefPaneRenderOpts{
+			Tab:      RefTabProse,
+			Resolved: bridgeResolved,
+			Focused:  false,
+		}
+		out, _, avail, starts := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		if starts != nil {
+			t.Fatalf("expected nil paraLineStarts in bridge mode, got %v", starts)
+		}
+		plain := ansi.Strip(out)
+		for _, want := range []string{
+			"○ REF",
+			"← End of Ch 1.2",
+			"Ending line of previous scene.",
+			"NEW SCENE HERE · Ch 1.3",
+			"→ Start of Ch 2.1",
+			"Opening line of next chapter.",
+		} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("bridge view missing %q in:\n%s", want, plain)
+			}
+		}
+
+		emptyBridge := bridgeResolved
+		emptyBridge.Bridge = BridgeContext{CurrentLabel: "Ch 1.1"}
+		opts.Resolved = emptyBridge
+		emptyOut, _, _, _ := renderReferencePane(pal, snap, opts, paneW, paneH)
+		if !strings.Contains(ansi.Strip(emptyOut), "New scene (no surrounding scenes yet)") {
+			t.Fatalf("expected empty bridge message, got:\n%s", ansi.Strip(emptyOut))
+		}
+	})
+
+	t.Run("feedback tab ordering badges and selection", func(t *testing.T) {
+		t.Parallel()
+		open := OpenSceneFeedback(sv)
+		if len(open) != 3 {
+			t.Fatalf("OpenSceneFeedback len = %d, want 3", len(open))
+		}
+		if open[0].ID != "c-chap" || open[1].ID != "c-p0" || open[2].ID != "c-p2" {
+			t.Fatalf("OpenSceneFeedback order = [%s, %s, %s], want [c-chap, c-p0, c-p2]",
+				open[0].ID, open[1].ID, open[2].ID)
+		}
+
+		opts := RefPaneRenderOpts{
+			Tab:         RefTabFeedback,
+			Resolved:    resolved,
+			LivePlain:   livePlain,
+			FeedbackIdx: 1,
+			Focused:     true,
+			SceneIdx:    0,
+		}
+		out, _, avail, _ := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		plain := ansi.Strip(out)
+		for _, want := range []string{
+			"[CONFLICT]",
+			"[human]",
+			"[SLOW]",
+			"[ai]",
+			"▶",
+			"sudden northern gale",
+			"Pacing drags at the opening.",
+			"→ Cut directly to the lantern flare.",
+		} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("feedback tab missing %q in:\n%s", want, plain)
+			}
+		}
+		if strings.Contains(plain, "Already fixed.") {
+			t.Fatalf("resolved comment should not appear in feedback tab")
+		}
+	})
+
+	t.Run("context tab dramaturgy sheet and darlings", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:       RefTabContext,
+			Resolved:  resolved,
+			LivePlain: livePlain,
+			Focused:   true,
+			SceneIdx:  0,
+			ActiveDarlings: []core.Darling{
+				{
+					ID:           "d1",
+					ChapterID:    "ch-1",
+					ChapterLabel: "Ch 1",
+					Text:         "Frost curled along the brass dial.",
+					Date:         "2026-12-01T14:35:22.123456Z",
+				},
+			},
+			OtherDarlings: []core.Darling{
+				{
+					ID:           "d2",
+					ChapterID:    "ch-2",
+					ChapterLabel: "Ch 2",
+					Text:         "The harbor bells tolled at noon.",
+					Date:         "2026-11-30",
+				},
+			},
+		}
+		out, _, avail, _ := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		plain := ansi.Strip(out)
+		for _, want := range []string{
+			"POV:", "Clara",
+			"Polarity:", "-",
+			"Goal:", "Intercept the courier",
+			"Conflict:", "Station locked down",
+			"Turn:", "Julian reveals",
+			"Change:", "Clara loses",
+			"Summary:", "curfew trap",
+			"DARLINGS · THIS CHAPTER (1)",
+			"[Ch 1] 2026-12-01 14:35",
+			"Frost curled along the brass dial.",
+			"DARLINGS · OTHER CHAPTERS (1)",
+			"[Ch 2] 2026-11-30",
+			"The harbor bells tolled at noon.",
+		} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("context tab missing %q in:\n%s", want, plain)
+			}
+		}
+	})
+
+	t.Run("tab hit spans align exactly with rendered header row", func(t *testing.T) {
+		t.Parallel()
+		for _, focused := range []bool{true, false} {
+			spans := refTabHitSpans(pal, focused, RefTabFeedback)
+			if len(spans) != 3 {
+				t.Fatalf("len(spans) = %d, want 3", len(spans))
+			}
+			opts := RefPaneRenderOpts{
+				Tab:      RefTabFeedback,
+				Resolved: resolved,
+				Focused:  focused,
+			}
+			out, _, _, _ := renderReferencePane(pal, snap, opts, paneW, paneH)
+			headerPlain := ansi.Strip(strings.SplitN(out, "\n", 2)[0])
+			labels := []string{"1·Prose", "2·Feedback", "3·Context"}
+			for i, lbl := range labels {
+				if spans[i].end <= spans[i].start {
+					t.Fatalf("invalid span %d: %+v", i, spans[i])
+				}
+				if i > 0 && spans[i].start < spans[i-1].end {
+					t.Fatalf("overlapping spans %d and %d: %+v", i-1, i, spans)
+				}
+				idx := strings.Index(headerPlain, lbl)
+				if idx < 0 {
+					t.Fatalf("header missing %q: %q", lbl, headerPlain)
+				}
+				// Visual byte offset in ASCII+middot string: compute visual column of label start.
+				col := lipgloss.Width(headerPlain[:idx])
+				if !spans[i].contains(col) {
+					t.Fatalf("span[%d]=%+v does not contain label %q at col %d (header=%q)",
+						i, spans[i], lbl, col, headerPlain)
+				}
+			}
+		}
+	})
+}
+
+func TestRenderSplitNarrowStandardUltrawideAndStandalone(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+
+	baseScene := makeTestScene(ch1, 1, 1, "Arrival", []string{
+		"The old brass lantern trembled in the sudden northern gale outside Blackwood Station.",
+		"Julian stood quietly beside the iron gate with his ledger tucked beneath his arm.",
+		"A distant train whistle echoed across the darkened valley.",
+	})
+	if _, err := proj.SaveChapter(ch1, []core.Scene{baseScene}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "draft1"); err != nil {
+		t.Fatal(err)
+	}
+
+	liveScene := makeTestScene(ch1, 1, 1, "Arrival", []string{
+		"The lantern flared in the bitter wind outside Blackwood Station.",
+		"Julian waited beside the iron gate with his leather ledger.",
+		"A train whistle echoed across the valley.",
+	})
+	if _, err := proj.SaveChapter(ch1, []core.Scene{liveScene}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := comments.AddComment(proj, core.Comment{
+		TargetID:     liveScene.ID,
+		Scope:        core.ScopeParagraph,
+		SceneNum:     1,
+		ParagraphIdx: 0,
+		Kind:         core.KindReviewTag,
+		Tag:          core.ReviewTagSlow,
+		Author:       "Clara",
+		Body:         "Opening drags slightly.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := comments.AddComment(proj, core.Comment{
+		TargetID:     liveScene.ID,
+		Scope:        core.ScopeParagraph,
+		SceneNum:     1,
+		ParagraphIdx: 0,
+		Kind:         "comment",
+		Author:       "Editor",
+		Body:         "Sharpen lantern image.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("narrow 80x28 falls back to single pane with split paused pill", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+			Width:       80,
+			Height:      28,
+		})
+		assertFrameBounds(t, frame, 80, 28)
+		plain := ansi.Strip(frame)
+		if !strings.Contains(plain, "split paused: <100c") {
+			t.Fatalf("expected narrow fallback pill 'split paused: <100c' in:\n%s", plain)
+		}
+		if strings.Contains(plain, "1·Prose") || strings.Contains(plain, "◉ REF") || strings.Contains(plain, "○ REF") {
+			t.Fatalf("expected single pane (no reference pane chrome) at 80 cols:\n%s", plain)
+		}
+		if !strings.Contains(plain, "The lantern flared") {
+			t.Fatalf("expected live manuscript prose in narrow fallback:\n%s", plain)
+		}
+	})
+
+	t.Run("standard 130x36 renders 50/50 split suppresses spine and shows modified/zen", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			SpineOpen:   true,
+			RefDiff:     true,
+			RefAutoSync: true,
+			DraftPaused: true,
+			EditorDirty: true,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+			Width:       130,
+			Height:      36,
+		})
+		assertFrameBounds(t, frame, 130, 36)
+		plain := ansi.Strip(frame)
+		for _, want := range []string{
+			"[split]",
+			"1·Prose",
+			"2·Feedback",
+			"3·Context",
+			"REF",
+			"◉ LIVE",
+			"[MODIFIED]",
+			"[DIFF]",
+			"[SYNC]",
+			"old brass lantern",
+			"The lantern flared",
+		} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("standard split missing %q in:\n%s", want, plain)
+			}
+		}
+		if strings.Contains(plain, "SPINE") {
+			t.Fatalf("expected Spine rail to be auto-suppressed when Split is open:\n%s", plain)
+		}
+
+		// Live editor inside Split mode renders in right pane while left pane diffs against EditorLivePlain.
+		editFrame := RenderFrame(snap, ViewState{
+			View:            ViewManuscript,
+			SplitOpen:       true,
+			RefDiff:         true,
+			EditMode:        EditParagraph,
+			EditorTitle:     "Paragraph 1",
+			EditorView:      "Editing live draft text",
+			EditorDirty:     true,
+			EditorLivePlain: "Completely fresh opening sentence.",
+			Layers:          DefaultLayers(),
+			ColumnWidth:     ColWidth80,
+			Width:           130,
+			Height:          36,
+		})
+		assertFrameBounds(t, editFrame, 130, 36)
+		editPlain := ansi.Strip(editFrame)
+		for _, want := range []string{"1·Prose", "Editing live draft text", "[MODIFIED]", "[DIFF]"} {
+			if !strings.Contains(editPlain, want) {
+				t.Fatalf("split live-editor missing %q in:\n%s", want, editPlain)
+			}
+		}
+
+		// Zen mode temporarily hides Split.
+		zenFrame := RenderFrame(snap, ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			ZenMode:     true,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+			Width:       130,
+			Height:      36,
+		})
+		zenPlain := ansi.Strip(zenFrame)
+		if strings.Contains(zenPlain, "1·Prose") || strings.Contains(zenPlain, "◉ LIVE") {
+			t.Fatalf("expected Zen mode to temporarily hide Split:\n%s", zenPlain)
+		}
+	})
+
+	t.Run("ultrawide 200x40 renders right-pane outer margin alongside paragraphs", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			FocusPane:   PaneLeft,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+			Width:       200,
+			Height:      40,
+		})
+		assertFrameBounds(t, frame, 200, 40)
+		plain := ansi.Strip(frame)
+		for _, want := range []string{"◉ REF", "○ LIVE", "¶1", "old brass lantern", "The lantern flared"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("ultrawide split missing %q in:\n%s", want, plain)
+			}
+		}
+
+		leftW, rightW, ok := SplitRewriteWidths(200)
+		if !ok || leftW != 99 || rightW != 99 {
+			t.Fatalf("SplitRewriteWidths(200) = (%d, %d, %v), want (99, 99, true)", leftW, rightW, ok)
+		}
+
+		// Verify SLOW review tag and comment appear in the right pane's outer margin
+		// alongside paragraph 0 (to the right of the 80c prose column, not stacked below it).
+		foundSlowInMargin := false
+		foundCommentInMargin := false
+		foundRefOnLeft := false
+		rightPaneStart := leftW + splitGutterWidth
+		marginColThreshold := rightPaneStart + ColWidth80
+		for line := range strings.SplitSeq(plain, "\n") {
+			runes := []rune(line)
+			if len(runes) < rightPaneStart {
+				continue
+			}
+			leftHalf := string(runes[:leftW])
+			if strings.Contains(leftHalf, "old brass lantern") {
+				foundRefOnLeft = true
+			}
+			if len(runes) <= marginColThreshold {
+				continue
+			}
+			proseSlice := string(runes[rightPaneStart:marginColThreshold])
+			marginSlice := string(runes[marginColThreshold:])
+			if strings.Contains(proseSlice, "The lantern flared") && strings.Contains(marginSlice, "SLOW") {
+				foundSlowInMargin = true
+			}
+			if strings.Contains(marginSlice, "COMMENT") || strings.Contains(marginSlice, "Editor") ||
+				strings.Contains(marginSlice, "Sharpen") {
+				foundCommentInMargin = true
+			}
+		}
+		if !foundRefOnLeft {
+			t.Fatalf("expected baseline reference prose in left half of 200-col split:\n%s", plain)
+		}
+		if !foundSlowInMargin {
+			t.Fatalf("expected SLOW tag pill in right-pane outer margin alongside paragraph 0:\n%s", plain)
+		}
+		if !foundCommentInMargin {
+			t.Fatalf("expected paragraph 0 comment in right-pane outer margin:\n%s", plain)
+		}
+	})
+
+	t.Run("standalone 100x32 ViewReference renders full-width reference pane", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:   ViewReference,
+			Width:  100,
+			Height: 32,
+		})
+		assertFrameBounds(t, frame, 100, 32)
+		plain := ansi.Strip(frame)
+		for _, want := range []string{"6:Ref", "◉ REF", "1·Prose", "2·Feedback", "3·Context", "old brass lantern"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("standalone ViewReference missing %q in:\n%s", want, plain)
+			}
+		}
+	})
+}
+
+func TestRenderSplitReviewRegressions(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	longTitle := "The Extraordinary Clockwork Lantern of Blackwood Station Midnight Express"
+	baseScene := makeTestScene(ch1, 1, 1, longTitle, []string{
+		"The old brass lantern trembled in the sudden northern gale outside Blackwood Station.",
+		"Julian stood quietly beside the iron gate with his ledger tucked beneath his arm.",
+	})
+	if _, err := proj.SaveChapter(ch1, []core.Scene{baseScene}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "draft1"); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("paused draft renders EditorView in split and narrow fallback with MODIFIED", func(t *testing.T) {
+		t.Parallel()
+		st := ViewState{
+			View:               ViewManuscript,
+			SplitOpen:          true,
+			DraftPaused:        true,
+			EditorDirty:        true,
+			EditorTitle:        "Rewrite Draft",
+			EditorView:         "Paused rewrite draft body visible in normal mode.",
+			EditorLivePlain:    "Paused rewrite draft body visible in normal mode.",
+			HasEditorLivePlain: true,
+			RefDiff:            true,
+			Layers:             DefaultLayers(),
+			ColumnWidth:        ColWidth80,
+			Width:              130,
+			Height:             36,
+		}
+		splitFrame := RenderFrame(snap, st)
+		assertFrameBounds(t, splitFrame, 130, 36)
+		splitPlain := ansi.Strip(splitFrame)
+		for _, want := range []string{"Paused rewrite draft body visible", "◉ LIVE", "[MODIFIED]"} {
+			if !strings.Contains(splitPlain, want) {
+				t.Fatalf("split paused draft missing %q in:\n%s", want, splitPlain)
+			}
+		}
+
+		st.Width = 80
+		st.Height = 28
+		narrowFrame := RenderFrame(snap, st)
+		assertFrameBounds(t, narrowFrame, 80, 28)
+		narrowPlain := ansi.Strip(narrowFrame)
+		for _, want := range []string{"Paused rewrite draft body visible", "split paused: <100c", "[MODIFIED]"} {
+			if !strings.Contains(narrowPlain, want) {
+				t.Fatalf("narrow paused draft missing %q in:\n%s", want, narrowPlain)
+			}
+		}
+	})
+
+	t.Run("long scene title at 100 cols never clips LIVE or MODIFIED", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			EditorDirty: true,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+			Width:       100,
+			Height:      32,
+		})
+		assertFrameBounds(t, frame, 100, 32)
+		plain := ansi.Strip(frame)
+		for _, want := range []string{"◉ LIVE", "[MODIFIED]"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("100-col split with long title missing %q in:\n%s", want, plain)
+			}
+		}
+	})
+
+	t.Run("clicking col and follow at 100 and 80 cols is never hijacked by 6:Ref", func(t *testing.T) {
+		t.Parallel()
+		for _, w := range []int{100, 80} {
+			m := NewModel(snap, Options{
+				View:   ViewManuscript,
+				Width:  w,
+				Height: 30,
+			})
+			row0 := ansi.Strip(strings.SplitN(RenderFrame(snap, m.State()), "\n", 2)[0])
+			beforeCol, _, foundCol := strings.Cut(row0, "col:")
+			if !foundCol {
+				t.Fatalf("width=%d missing col: badge in row0: %q", w, row0)
+			}
+			colX := lipgloss.Width(beforeCol)
+			m.Update(tea.MouseClickMsg{X: colX, Y: 0, Button: tea.MouseLeft})
+			if m.State().View != ViewManuscript {
+				t.Fatalf("width=%d clicking col: at x=%d hijacked view to %s", w, colX, m.State().View)
+			}
+			if m.State().ColumnWidth != ColWidth120 {
+				t.Fatalf(
+					"width=%d clicking col: expected ColumnWidth=%d, got %d",
+					w, ColWidth120, m.State().ColumnWidth,
+				)
+			}
+
+			row0After := ansi.Strip(strings.SplitN(RenderFrame(snap, m.State()), "\n", 2)[0])
+			beforeFollow, _, foundFollow := strings.Cut(row0After, "follow:")
+			if !foundFollow {
+				t.Fatalf("width=%d missing follow: badge in row0: %q", w, row0After)
+			}
+			followX := lipgloss.Width(beforeFollow)
+			m.Update(tea.MouseClickMsg{X: followX, Y: 0, Button: tea.MouseLeft})
+			if m.State().View != ViewManuscript || !m.State().Follow {
+				t.Fatalf("width=%d clicking follow: at x=%d got view=%s follow=%v",
+					w, followX, m.State().View, m.State().Follow)
+			}
+		}
+
+		// At 100 cols, 6:Ref is visible and clickable.
+		m100 := NewModel(snap, Options{View: ViewManuscript, Width: 100, Height: 30})
+		row0 := ansi.Strip(strings.SplitN(RenderFrame(snap, m100.State()), "\n", 2)[0])
+		beforeRef, _, foundRef := strings.Cut(row0, "6:Ref")
+		if !foundRef {
+			t.Fatalf("width=100 expected 6:Ref visible in row0: %q", row0)
+		}
+		refX := lipgloss.Width(beforeRef)
+		m100.Update(tea.MouseClickMsg{X: refX + 1, Y: 0, Button: tea.MouseLeft})
+		if m100.State().View != ViewReference {
+			t.Fatalf("clicking 6:Ref at x=%d expected ViewReference, got %s", refX+1, m100.State().View)
+		}
+	})
+
+	t.Run("empty clean-sheet live plain reports 0w and 100 percent changed", func(t *testing.T) {
+		t.Parallel()
+		frame := RenderFrame(snap, ViewState{
+			View:               ViewManuscript,
+			SplitOpen:          true,
+			EditMode:           EditParagraph,
+			EditorTitle:        "Clean-Sheet Rewrite",
+			EditorView:         "",
+			EditorDirty:        true,
+			EditorLivePlain:    "",
+			HasEditorLivePlain: true,
+			RefDiff:            true,
+			Layers:             DefaultLayers(),
+			ColumnWidth:        ColWidth80,
+			Width:              130,
+			Height:             36,
+		})
+		assertFrameBounds(t, frame, 130, 36)
+		plain := ansi.Strip(frame)
+		if !strings.Contains(plain, "→ 0w") || !strings.Contains(plain, "100%") {
+			t.Fatalf("expected empty clean-sheet diff to report '→ 0w' and '100%%', got:\n%s", plain)
+		}
+	})
+
+	t.Run("ultrawide right-pane outer margin is monotonic at 200 and 224 cols", func(t *testing.T) {
+		t.Parallel()
+		st := ViewState{
+			View:        ViewManuscript,
+			SplitOpen:   true,
+			Layers:      DefaultLayers(),
+			ColumnWidth: ColWidth80,
+		}
+		_, right200, ok200 := SplitRewriteWidths(200)
+		_, right224, ok224 := SplitRewriteWidths(224)
+		_, right240, ok240 := SplitRewriteWidths(240)
+		if !ok200 || !ok224 || !ok240 {
+			t.Fatalf("expected SplitRewriteWidths ok for 200/224/240")
+		}
+		_, m200, side200 := splitRightMarginLayout(right200, ColWidth80, st)
+		_, m224, side224 := splitRightMarginLayout(right224, ColWidth80, st)
+		_, m240, side240 := splitRightMarginLayout(right240, ColWidth80, st)
+		if !side200 || !side224 || !side240 {
+			t.Fatalf("expected side annotations enabled at 200/224/240, got (%v, %v, %v)", side200, side224, side240)
+		}
+		if m224 < m200 || m240 < m224 {
+			t.Fatalf("expected monotonic right margin across 200->224->240, got (%d, %d, %d)", m200, m224, m240)
+		}
+	})
+}
+
+func TestFullSceneRewriteCleanSheetPauseSaveAndDarling(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	draft1Paras := []string{
+		"Clara stepped onto the frosted platform.",
+		"The brass lantern flickered twice in the gale.",
+	}
+	if _, err := proj.SaveChapter(ch1, []core.Scene{
+		makeTestScene(ch1, 1, 1, "Arrival", draft1Paras),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  130,
+		Height: 36,
+	})
+	lockMgr := lock.NewManager(proj.Root)
+	hasChapterLease := func() bool {
+		leases, lErr := lockMgr.ListLeases(t.Context())
+		if lErr != nil {
+			t.Fatalf("ListLeases: %v", lErr)
+		}
+		for _, l := range leases {
+			if l.Resource == ch1 {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. archiveActiveParagraphDarling() records active paragraph in darlings.json and updates ViewState.
+	m.archiveActiveParagraphDarling()
+	if !m.State().RefDarlingsLoaded || len(m.State().RefActiveDarlings) != 1 {
+		t.Fatalf("expected 1 active darling loaded, got loaded=%v active=%+v",
+			m.State().RefDarlingsLoaded, m.State().RefActiveDarlings)
+	}
+	if m.State().RefActiveDarlings[0].Text != draft1Paras[0] {
+		t.Fatalf("archived darling text = %q, want %q", m.State().RefActiveDarlings[0].Text, draft1Paras[0])
+	}
+	if m.State().StatusBanner != "Archived ¶1 to darlings.json" {
+		t.Fatalf("unexpected darling banner: %q", m.State().StatusBanner)
+	}
+	diskActive, _ := LoadChapterDarlings(proj, ch1)
+	if len(diskActive) != 1 || diskActive[0].Text != draft1Paras[0] {
+		t.Fatalf("darlings.json on disk = %+v, want %q", diskActive, draft1Paras[0])
+	}
+
+	// 2. beginSceneRewrite(true) enters EditSceneClean, ModeInsert, opens Split, acquires lease, captures preEditCache.
+	if cmd := m.beginSceneRewrite(true); cmd == nil {
+		t.Fatal("expected beginSceneRewrite(true) to return editor Focus cmd")
+	}
+	st := m.State()
+	if st.EditMode != EditSceneClean || st.Mode != ModeInsert || effectiveStudioMode(st) != ModeInsert {
+		t.Fatalf("expected EditSceneClean/ModeInsert, got edit=%v mode=%v eff=%v",
+			st.EditMode, st.Mode, effectiveStudioMode(st))
+	}
+	if !st.SplitOpen || st.SpineOpen || !st.RefAutoSync || st.FocusPane != PaneRight {
+		t.Fatalf("expected split auto-opened with right focus, got split=%v spine=%v sync=%v focus=%v",
+			st.SplitOpen, st.SpineOpen, st.RefAutoSync, st.FocusPane)
+	}
+	if !st.HasEditorLivePlain || st.EditorLivePlain != "" || st.EditorDirty {
+		t.Fatalf("expected clean-sheet live plain empty & not dirty, got has=%v plain=%q dirty=%v",
+			st.HasEditorLivePlain, st.EditorLivePlain, st.EditorDirty)
+	}
+	if !hasChapterLease() {
+		t.Fatal("expected on-disk chapter lease acquired for EditSceneClean")
+	}
+	if len(m.preEditCache[ch1]) != 1 || !strings.Contains(m.preEditCache[ch1][0].PlainText, "frosted platform") {
+		t.Fatalf("expected preEditCache[%q] captured, got %+v", ch1, m.preEditCache[ch1])
+	}
+	if !st.RefResolved.HasScene || !strings.Contains(st.RefResolved.Scene.PlainText, "frosted platform") {
+		t.Fatalf("expected RefResolved populated immediately, got %+v", st.RefResolved)
+	}
+	_, rightW, okSplit := SplitRewriteWidths(130)
+	if !okSplit || m.editor.Width() >= rightW {
+		t.Fatalf("expected split textarea width (%d) < rightW (%d)", m.editor.Width(), rightW)
+	}
+
+	// 3. Empty clean-sheet commitSceneRewrite() returns false with warning banner and leaves disk untouched.
+	if m.commitSceneRewrite() {
+		t.Fatal("expected empty clean-sheet commitSceneRewrite() to return false")
+	}
+	if !strings.Contains(m.State().StatusBanner, "Clean-sheet buffer is empty") {
+		t.Fatalf("expected empty clean-sheet warning banner, got %q", m.State().StatusBanner)
+	}
+	// Ctrl+S while empty also keeps editor open without clobbering disk.
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.State().EditMode != EditSceneClean {
+		t.Fatalf("expected empty Ctrl+S to stay in EditSceneClean, got %v", m.State().EditMode)
+	}
+	chBefore, err := proj.LoadChapter(ch1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(chBefore.Scenes[0].PlainText, "frosted platform") {
+		t.Fatalf("expected Draft 1 on disk untouched, got %q", chBefore.Scenes[0].PlainText)
+	}
+
+	// 4. Type new multi-paragraph Markdown prose, press Esc to pause, verify lease/state, then resume.
+	typeEditorText(m, "A **cold** wind swept Blackwood.\n\nClara raised the *silver* key.")
+	if !m.State().EditorDirty {
+		t.Fatal("expected EditorDirty=true after typing")
+	}
+	wantPlain := "A cold wind swept Blackwood.\n\nClara raised the silver key."
+	if m.State().EditorLivePlain != wantPlain {
+		t.Fatalf("EditorLivePlain = %q, want %q", m.State().EditorLivePlain, wantPlain)
+	}
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	paused := m.State()
+	if !paused.DraftPaused || paused.EditMode != EditSceneClean ||
+		paused.Mode != ModeNormal || effectiveStudioMode(paused) != ModeNormal {
+		t.Fatalf("expected paused NORMAL state, got paused=%v edit=%v mode=%v eff=%v",
+			paused.DraftPaused, paused.EditMode, paused.Mode, effectiveStudioMode(paused))
+	}
+	if !paused.EditorDirty || paused.EditorLivePlain != wantPlain || !hasChapterLease() {
+		t.Fatalf("expected paused draft to preserve dirty/livePlain/lease, got dirty=%v plain=%q lease=%v",
+			paused.EditorDirty, paused.EditorLivePlain, hasChapterLease())
+	}
+	if !strings.Contains(paused.StatusBanner, "rewrite paused") {
+		t.Fatalf("expected rewrite paused banner, got %q", paused.StatusBanner)
+	}
+
+	// While paused, keys route to NORMAL mode (e.g., Space opens leader instead of typing into textarea).
+	m.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	if len(m.State().LeaderPrefix) == 0 {
+		t.Fatal("expected Space while DraftPaused to open leader sequence in NORMAL mode")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// Resume restores ModeInsert and right focus.
+	if cmd := m.resumeSceneRewrite(); cmd == nil {
+		t.Fatal("expected resumeSceneRewrite() to return editor Focus cmd")
+	}
+	resumed := m.State()
+	if resumed.DraftPaused || resumed.Mode != ModeInsert || resumed.FocusPane != PaneRight {
+		t.Fatalf("expected resumeSceneRewrite to restore ModeInsert/PaneRight, got paused=%v mode=%v focus=%v",
+			resumed.DraftPaused, resumed.Mode, resumed.FocusPane)
+	}
+
+	// 5. commitSceneRewrite() writes new paragraphs, creates .novel/versions/<ch1>/, stamps human attribution, releases lease.
+	if !m.commitSceneRewrite() {
+		t.Fatalf("expected commitSceneRewrite() to succeed, banner=%q", m.State().StatusBanner)
+	}
+	afterSave := m.State()
+	if afterSave.EditMode != EditNone || afterSave.DraftPaused || afterSave.EditorDirty ||
+		afterSave.HasEditorLivePlain || afterSave.EditorLivePlain != "" || afterSave.Mode != ModeNormal {
+		t.Fatalf("expected clean post-save state, got %+v", afterSave)
+	}
+	if hasChapterLease() {
+		t.Fatal("expected on-disk chapter lease released after commitSceneRewrite")
+	}
+	chAfter, err := proj.LoadChapter(ch1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chAfter.Scenes[0].Paragraphs) != 2 || chAfter.Scenes[0].PlainText != wantPlain {
+		t.Fatalf("saved chapter scene = %q (%d paras), want %q (2 paras)",
+			chAfter.Scenes[0].PlainText, len(chAfter.Scenes[0].Paragraphs), wantPlain)
+	}
+	verRaw, err := snapshot.LatestChapterVersion(proj, ch1)
+	if err != nil || !strings.Contains(verRaw, "frosted platform") {
+		t.Fatalf("LatestChapterVersion = (%q, %v), want original Draft 1 backup", verRaw, err)
+	}
+	idx, err := attribution.LoadIndex(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.BySentence) < 2 {
+		t.Fatalf("expected >= 2 human attribution entries stamped on rewrite, got %d", len(idx.BySentence))
+	}
+	for _, entry := range idx.BySentence {
+		if entry.Mode != attribution.ModeHuman || entry.Actor != "studio" {
+			t.Fatalf("expected ModeHuman/studio attribution entry, got %+v", entry)
+		}
+	}
+	report, err := attribution.AnalyzeProject(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Overall.HumanWords == 0 {
+		t.Fatalf("expected human attribution words > 0 on rewrite, got overall=%+v", report.Overall)
+	}
+
+	// 6. Single-paragraph EditParagraph dirty Esc requires second Esc to discard.
+	m.beginManuscriptEdit(EditParagraph)
+	if m.State().EditMode != EditParagraph {
+		t.Fatalf("expected EditParagraph, got %v", m.State().EditMode)
+	}
+	typeEditorText(m, " extra")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().EditMode != EditParagraph || !strings.Contains(m.State().StatusBanner, "Unsaved changes") {
+		t.Fatalf("expected first Esc on dirty EditParagraph to warn and stay, got edit=%v banner=%q",
+			m.State().EditMode, m.State().StatusBanner)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().EditMode != EditNone || hasChapterLease() {
+		t.Fatalf("expected second Esc to discard and release lease, got edit=%v lease=%v",
+			m.State().EditMode, hasChapterLease())
+	}
+
+	// 7. EditScene (pre-filled) loads existing paragraphs joined by blank lines, edits, and discardSceneRewrite() preserves disk.
+	if cmd := m.beginSceneRewrite(false); cmd == nil {
+		t.Fatal("expected beginSceneRewrite(false) to return editor Focus cmd")
+	}
+	if m.State().EditMode != EditScene || !hasChapterLease() {
+		t.Fatalf("expected EditScene with active lease, got edit=%v lease=%v",
+			m.State().EditMode, hasChapterLease())
+	}
+	if !strings.Contains(m.editor.Value(), "\n\n") || !strings.Contains(m.editor.Value(), "**cold**") {
+		t.Fatalf(
+			"expected EditScene pre-filled with Markdown paragraphs joined by blank line, got %q",
+			m.editor.Value(),
+		)
+	}
+	typeEditorText(m, " DISCARD_ME")
+	m.discardSceneRewrite()
+	if m.State().EditMode != EditNone || m.State().DraftPaused || m.State().EditorDirty || hasChapterLease() {
+		t.Fatalf("expected discardSceneRewrite to clear state and lease, got edit=%v paused=%v dirty=%v lease=%v",
+			m.State().EditMode, m.State().DraftPaused, m.State().EditorDirty, hasChapterLease())
+	}
+	chFinal, err := proj.LoadChapter(ch1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chFinal.Scenes[0].PlainText != wantPlain {
+		t.Fatalf("expected discardSceneRewrite not to modify disk, got %q, want %q",
+			chFinal.Scenes[0].PlainText, wantPlain)
+	}
+}
+
+func typeEditorText(m *Model, text string) {
+	for _, r := range text {
+		if r == '\n' {
+			m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			continue
+		}
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+}
+
+func TestSceneRewriteReviewRegressions(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	if _, err := proj.SaveChapter(ch1, []core.Scene{
+		makeTestScene(ch1, 1, 1, "Arrival", []string{"Clara stepped onto the frosted platform."}),
+		makeTestScene(ch1, 1, 2, "Departure", []string{"The iron bell rang twice across the yard."}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ch2, err := proj.CreateChapter("Second Chapter", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proj.SaveChapter(ch2, []core.Scene{
+		makeTestScene(ch2, 2, 1, "Harbor", []string{"Salt mist clung to the quay."}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	if _, err := bible.UpsertNote(proj, g, core.Note{
+		Type:  core.NoteTypeCharacter,
+		Title: "Clara",
+		Body:  "Clockmaker of Blackwood.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  130,
+		Height: 36,
+	})
+	lockMgr := lock.NewManager(proj.Root)
+	hasLease := func(res string) bool {
+		leases, lErr := lockMgr.ListLeases(t.Context())
+		if lErr != nil {
+			t.Fatalf("ListLeases: %v", lErr)
+		}
+		for _, l := range leases {
+			if l.Resource == res {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. Syntax-only "***" in EditSceneClean and empty EditScene are rejected before writing versions or deleting scenes.
+	m.beginSceneRewrite(true)
+	typeEditorText(m, "***")
+	if m.commitSceneRewrite() {
+		t.Fatal("expected syntax-only '***' in EditSceneClean to be rejected")
+	}
+	if !strings.Contains(m.State().StatusBanner, "no prose paragraphs") {
+		t.Fatalf("unexpected banner for '***' clean-sheet: %q", m.State().StatusBanner)
+	}
+	m.discardSceneRewrite()
+
+	m.beginSceneRewrite(false)
+	m.editor.SetValue("   \n\n  ")
+	if m.commitSceneRewrite() {
+		t.Fatal("expected empty EditScene buffer to be rejected")
+	}
+	if !strings.Contains(m.State().StatusBanner, "no prose paragraphs") {
+		t.Fatalf("unexpected banner for empty EditScene: %q", m.State().StatusBanner)
+	}
+	if ver, vErr := snapshot.LatestChapterVersion(proj, ch1); vErr != nil || ver != "" {
+		t.Fatalf("expected zero .novel/versions/%s files after rejected commits, got (%q, %v)", ch1, ver, vErr)
+	}
+	chCheck, err := proj.LoadChapter(ch1, 1)
+	if err != nil || len(chCheck.Scenes) != 2 {
+		t.Fatalf("expected 2 intact scenes on disk after rejected commits, got %d (err=%v)", len(chCheck.Scenes), err)
+	}
+	m.discardSceneRewrite()
+
+	// 2. Active edit blocks mouse input; paused draft allows mouse input (hasActiveModalInput() == false).
+	m.beginSceneRewrite(true)
+	if !m.hasActiveModalInput() {
+		t.Fatal("expected hasActiveModalInput()=true while actively editing scene rewrite")
+	}
+	typeEditorText(m, "Fresh paused draft prose.")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.State().DraftPaused || m.hasActiveModalInput() {
+		t.Fatalf("expected hasActiveModalInput()=false while DraftPaused, got paused=%v modal=%v",
+			m.State().DraftPaused, m.hasActiveModalInput())
+	}
+
+	// 3. Ctrl+P running a normal action (view_bible) while DraftPaused preserves buffer, DraftPaused, and lease.
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	if !m.State().PaletteOpen {
+		t.Fatal("expected Ctrl+P to open palette while DraftPaused")
+	}
+	for _, r := range "view_bible" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().View != ViewBible || !m.State().DraftPaused || m.State().EditMode != EditSceneClean ||
+		!m.State().EditorDirty || !hasLease(ch1) {
+		t.Fatalf(
+			"expected palette view_bible while DraftPaused to preserve draft+lease, "+
+				"got view=%s paused=%v edit=%v dirty=%v lease=%v",
+			m.State().View, m.State().DraftPaused, m.State().EditMode, m.State().EditorDirty, hasLease(ch1),
+		)
+	}
+	if m.editor.Focused() {
+		t.Fatal("expected editor to remain blurred after palette action while DraftPaused")
+	}
+
+	// 4. Opening Bible form or SceneSheet form while dirty-paused is guarded (does not lock out input or drop draft).
+	m.beginBibleNoteEditWithFocus(false)
+	if m.State().EditMode != EditSceneClean || !m.State().DraftPaused ||
+		!strings.Contains(m.State().StatusBanner, "before editing forms") {
+		t.Fatalf("expected dirty-paused Bible form guard, got edit=%v paused=%v banner=%q",
+			m.State().EditMode, m.State().DraftPaused, m.State().StatusBanner)
+	}
+	m.beginSceneSheetEdit()
+	if m.State().EditMode != EditSceneClean || !m.State().DraftPaused ||
+		!strings.Contains(m.State().StatusBanner, "before editing forms") {
+		t.Fatalf("expected dirty-paused SceneSheet form guard, got edit=%v paused=%v banner=%q",
+			m.State().EditMode, m.State().DraftPaused, m.State().StatusBanner)
+	}
+
+	// 5. Attempting to start rewrite on another scene or insert paragraph while dirty-paused is guarded;
+	// resumeSceneRewrite() restores ViewManuscript + original draftSceneID.
+	m.state.SceneIdx = 1
+	m.beginSceneRewrite(false)
+	if m.State().EditMode != EditSceneClean || !m.State().DraftPaused ||
+		!strings.Contains(m.State().StatusBanner, ":w to save or :q! to discard first") {
+		t.Fatalf("expected dirty-paused clobber guard on different scene, got edit=%v paused=%v banner=%q",
+			m.State().EditMode, m.State().DraftPaused, m.State().StatusBanner)
+	}
+	m.beginManuscriptEdit(EditInsertBelow)
+	if m.State().EditMode != EditSceneClean || !m.State().DraftPaused ||
+		!strings.Contains(m.State().StatusBanner, ":w to save or :q! to discard first") {
+		t.Fatalf("expected dirty-paused clobber guard on EditInsertBelow, got edit=%v paused=%v banner=%q",
+			m.State().EditMode, m.State().DraftPaused, m.State().StatusBanner)
+	}
+	if cmd := m.resumeSceneRewrite(); cmd == nil {
+		t.Fatal("expected resumeSceneRewrite() to return focus cmd")
+	}
+	if m.State().View != ViewManuscript || m.State().SceneIdx != 0 ||
+		m.State().DraftPaused || m.State().Mode != ModeInsert {
+		t.Fatalf(
+			"expected resumeSceneRewrite to restore ViewManuscript & scene 0, got view=%s idx=%d paused=%v mode=%v",
+			m.State().View, m.State().SceneIdx, m.State().DraftPaused, m.State().Mode,
+		)
+	}
+
+	// 6. Lease acquisition atomicity: failing to acquire ch2 lease preserves ch1 lease.
+	if _, lErr := lockMgr.AcquireLease(t.Context(), ch2, "other-agent", editorLeaseTTL); lErr != nil {
+		t.Fatal(lErr)
+	}
+	if m.acquireEditLease(ch2) {
+		t.Fatal("expected acquireEditLease(ch2) to fail when held by another owner")
+	}
+	if !hasLease(ch1) || m.activeLeaseResource != ch1 {
+		t.Fatalf("expected failed acquireEditLease(ch2) to keep ch1 lease intact, got active=%q lease=%v",
+			m.activeLeaseResource, hasLease(ch1))
+	}
+	m.discardSceneRewrite()
+
+	// 7. Clean (unmodified) paused rewrite cleanly discards when opening Bible form, leaving DraftPaused==false.
+	m.beginSceneRewrite(true)
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.State().DraftPaused || m.State().EditorDirty {
+		t.Fatalf("expected clean paused draft, got paused=%v dirty=%v", m.State().DraftPaused, m.State().EditorDirty)
+	}
+	m.state.View = ViewBible
+	m.beginBibleNoteEditWithFocus(false)
+	if m.State().EditMode != EditBibleNote || m.State().DraftPaused ||
+		effectiveStudioMode(m.State()) != ModeInsert {
+		t.Fatalf("expected clean paused draft to open Bible form cleanly, got edit=%v paused=%v mode=%v",
+			m.State().EditMode, m.State().DraftPaused, effectiveStudioMode(m.State()))
+	}
+	// Esc closes the Bible form (proving form input is NOT locked out).
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().EditMode != EditNone {
+		t.Fatalf("expected Esc to close Bible form, got edit=%v", m.State().EditMode)
+	}
+}
+
+func assertFrameBounds(t *testing.T, frame string, maxW, maxH int) {
+	t.Helper()
+	lines := strings.Split(frame, "\n")
+	if len(lines) > maxH {
+		t.Fatalf("frame height = %d, want <= %d", len(lines), maxH)
+	}
+	for i, line := range lines {
+		if w := lipgloss.Width(line); w > maxW {
+			t.Fatalf("line %d visual width = %d, want <= %d (plain=%q)", i, w, maxW, ansi.Strip(line))
+		}
+	}
+}
+
+func assertPaneGeometry(t *testing.T, rendered string, wantW, wantH, gotAvail int) {
+	t.Helper()
+	lines := strings.Split(rendered, "\n")
+	if len(lines) != wantH {
+		t.Fatalf("rendered lines = %d, want %d", len(lines), wantH)
+	}
+	if gotAvail != wantH-refPaneHeaderLines {
+		t.Fatalf("availLines = %d, want %d", gotAvail, wantH-refPaneHeaderLines)
+	}
+	for i, line := range lines {
+		if w := lipgloss.Width(line); w != wantW {
+			t.Fatalf("line %d visual width = %d, want %d (plain=%q)", i, w, wantW, ansi.Strip(line))
+		}
+	}
+}
+
+func initRewriteTestProject(t *testing.T) *storage.Project {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "rewrite-novel")
+	proj, err := storage.InitProject(dir, "The Ash Clock", "Clara", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proj
+}
+
+func makeTestScene(chID string, chNum, sceneInChap int, title string, paras []string) core.Scene {
+	ps := make([]core.Paragraph, len(paras))
+	for i, text := range paras {
+		ps[i] = core.Paragraph{
+			Index:     i,
+			HTML:      "<p>" + text + "</p>",
+			PlainText: text,
+		}
+	}
+	return core.Scene{
+		ID:          chID + "#s" + strings.TrimSpace(string(rune('0'+sceneInChap))),
+		ChapterID:   chID,
+		ChapterNum:  chNum,
+		SceneInChap: sceneInChap,
+		GlobalNum:   sceneInChap,
+		Title:       title,
+		Paragraphs:  ps,
+		PlainText:   strings.Join(paras, "\n\n"),
+	}
+}

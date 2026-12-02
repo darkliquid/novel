@@ -8,8 +8,8 @@
 
 Rather than turning `novel` into a monolithic multi-pane IDE, **`novel studio` embraces the Unix philosophy**:
 
-- **Each `novel studio` process renders one focused view** (`manuscript`, `bible`, `outline`, `stats`, or `search`).
-- **Your multiplexer owns the pane layout**—run a 2-pane setup (Agent + Manuscript) or a 3-pane Writer's Room (Agent + Manuscript + Bible).
+- **Each `novel studio` process renders one focused view** (`manuscript`, `bible`, `outline`, `stats`, `search`, or `reference`).
+- **Your multiplexer owns the pane layout**—run a 2-pane Companion (Agent + Manuscript), a 3-pane Writer's Room (Agent + Manuscript + Bible), or a 3-column Rewrite workspace (Agent + Reference + Manuscript).
 - **Zero-daemon coordination via `.novel/studio-state.json`**: MCP tool calls and studio panes read/write `.novel/studio-state.json` atomically so views stay in sync automatically without background sockets or tight coupling to your agent harness.
 
 ---
@@ -26,12 +26,19 @@ novel studio bible
 novel studio outline
 novel studio stats
 novel studio search
+novel studio reference
+
+# Dual-Pane Rewrite (manuscript + inline reference) or standalone Reference Pane
+novel studio manuscript --compare auto --diff
+novel studio reference --compare pre-edit --diff
+novel studio reference --compare <snapshot>
 
 # Override keymap preset for a session (modal default, or classic flat shortcuts)
 novel studio manuscript --keymap classic
 
 # Print a single non-interactive frame (useful for scripts or snapshots)
 novel studio manuscript --once --layers entities,attribution,comments --column-width 120
+novel studio reference --compare auto --diff --once --width 100 --height 32
 
 # Inspect, export, or migrate keybindings
 novel studio keys list
@@ -45,7 +52,7 @@ novel studio keys migrate --dry-run
 
 - **Full-Width UI Chrome & Centered Reading Column:** Top navigation tabs, layer pills, dividers, multi-level progress strip, and footer controls span the full terminal width. Your active reading viewport is **horizontally centered** on wide screens while keeping prose inside the column **left-aligned**.
 - **Dynamic Surface Width Scaling (`--column-width` / `Space l w` / `Space l +` / `Space l -`):** Split views (**Bible**, **Outline**, **Stats**, **Search**) dynamically scale to fill the terminal width by default, while **Manuscript** keeps your reading column centered (`80` or `120`). Pressing **`Space l w`** (cycles `80 → 120 → full`) or **`Space l +`** / **`Space l -`** (10-column increments) resizes the active view dynamically.
-- **Mouse Support & Scrollbars:** Left-click top tabs (`1:Manuscript`–`5:Search`), Stats sub-tabs, `col:` / `follow:` badges, layer toggles, list rows, Command Palette rows, and Story Bible relationship branches; scroll with the mouse wheel over Manuscript prose, Story Bible directories/dossiers/relationship trees, Outline lists, Stats lists, and Search results—each scrollable region displays a right-edge `┃`/`│` scrollbar indicator.
+- **Mouse Support & Scrollbars:** Left-click top tabs (`1:Manuscript`–`6:Ref`), Stats sub-tabs, Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), split panes (to switch Left/Right focus), `col:` / `follow:` badges, layer toggles, list rows, Command Palette rows, and Story Bible relationship branches; scroll with the mouse wheel over Manuscript prose, Reference panes, Story Bible directories/dossiers/relationship trees, Outline lists, Stats lists, and Search results—each scrollable region displays a right-edge `┃`/`│` scrollbar indicator.
 - **Borderless Surface Blocks & Configurable Derived Themes:** Panels and full-bleed toolbars use clean gutter separation and solid surface tones derived mathematically from a few seed colors (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, or custom hex overrides via `studio.theme` in `.novel.json` / `config.json`). Switch themes live via the Command Palette (`Ctrl+P` → type `theme`) or unified command bar (`:theme:nord`).
 - **4-Level Progress Strip:** Always displays explicit completion across **`Scene`** (paragraph cursor), **`Chapter`** (words & scenes in chapter), **`Act`** (Act I / II / III progress), and **`Novel`** (global scene & cumulative word count).
 
@@ -58,7 +65,7 @@ novel studio keys migrate --dry-run
 | Mode Pill | Purpose | How to Enter / Exit |
 | :--- | :--- | :--- |
 | **`NORMAL`** | Default browsing, reading, navigation, and `Space` Which-Key menus. Keeps single-key bindings small and predictable (~15 core keys, zero required `Alt+` chords). | Default on launch · `Esc` from any other mode |
-| **`INSERT`** | In-place prose editor (`textarea`) or interactive Story Bible / Outline `huh` form. All printable keys go straight into your text buffer; `Ctrl+S` saves, `Esc` cancels. | `i` (edit active paragraph/form), `o` / `O` (insert ¶ below/above) · `Esc` or `Ctrl+S` exits |
+| **`INSERT`** | In-place prose editor (`textarea`), full-scene / clean-sheet rewrite editor, or interactive Story Bible / Outline `huh` form. All printable keys go straight into your text buffer; `Ctrl+S` saves, `Esc` cancels (or pauses without discarding during a scene rewrite). | `i` (edit active paragraph/form or resume paused rewrite), `o` / `O` (insert ¶ below/above), `Space r w` / `Space r c` (scene rewrite) · `Esc` or `Ctrl+S` exits |
 | **`REVIEW`** | Fast pacing & revision pass in Manuscript view with single-key paragraph tagging (`s` `SLOW`, `u` `CONFUSING`, `y` `CLUNKY`, `c` comment, `r` resolve, `x`/`Bksp` clear, `n`/`p` jump tags). Comments remain visible. | `v` (or `Space c v`) in Manuscript · `Esc` or `v` exits |
 | **`COMMAND`** | Active while typing in the unified `:` command/jump bar, `Ctrl+P` / `Space Space` Command Palette, `/` search or Bible filter input, or inline comment/creation prompts. | `:`, `Ctrl+P`, `Space Space`, `/`, or prompt actions · `Enter` submits, `Esc` cancels |
 
@@ -96,6 +103,7 @@ Every `NORMAL` binding works reliably across Linux, macOS, and Windows terminals
 | `]` / `→`, `[` / `←` | Next / previous **scene** (in Story Bible: next / previous linked entity) |
 | `}`, `{` | Next / previous **chapter** |
 | `)` / `>`, `(` / `<` | Next / previous **act** (`Act I` / `II` / `III`) |
+| `Ctrl+H`, `Ctrl+L` | Focus **Left** (Reference) / **Right** (Manuscript) pane in Dual-Pane Split mode |
 | `Enter` | Inspect active paragraph's entity in Story Bible, follow selected graph link, or open selected chapter/hit |
 | `i` | Enter **`INSERT`** mode: edit active paragraph in-place, or open interactive `huh` form for Bible entity / Outline Scene Sheet |
 | `o`, `O` | Enter **`INSERT`** mode: insert a new paragraph **below** (`o`) or **above** (`O`) active paragraph |
@@ -108,6 +116,7 @@ Every `NORMAL` binding works reliably across Linux, macOS, and Windows terminals
 | `q` / `Ctrl+C` | Quit |
 
 **View-Local `NORMAL` Keys:**
+- **Reference Pane (Left pane focused in split mode, or standalone `reference` view):** `1`/`2`/`3` switches Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), `d` toggles word-level diff, `y` toggles semantic paragraph auto-sync, `[` / `]` cycles baseline snapshots and `pre-edit`, `j`/`k` (plus `↑`/`↓`, `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp`, `g`/`G`) scrolls prose/context or selects open feedback, and `r` resolves the selected open comment in `2·Feedback`.
 - **Story Bible:** `x` expands/collapses the Relationships graph tree, `]` / `[` selects next/prev linked entity, `Enter` follows the link, `Backspace` steps back in link history, `/` filters entities.
 - **Outline:** `m` toggles between Split Dramaturgy and the 3-column Act Corkboard.
 - **Stats:** `m` switches between `1·Overview & Pacing` and `2·Trends & Snapshots`; `x` expands/collapses all chapter bars; `Enter` opens the selected chapter in Manuscript view.
@@ -119,17 +128,19 @@ Pressing **`Space`** in `NORMAL` mode displays a live **Which-Key** footer bar g
 | Sequence | Group / Action |
 | :--- | :--- |
 | `Space Space` | Open global **Command Palette** |
-| **`Space v`** | **Views:** `m` Manuscript · `b` Story Bible · `o` Outline · `s` Stats · `f` Search |
+| **`Space v`** | **Views:** `m` Manuscript · `b` Story Bible · `o` Outline · `s` Stats · `f` Search · `r` Reference |
 | **`Space l`** | **Layers & Layout:** `e` Entities · `a` Attribution · `c` Comments · `t` Review Tags · `l` Craft Lint · `z` Zen Mode · `s` Chapter Spine Rail · `w` Cycle Width (`80→120→full`) · `+`/`=` Widen · `-` Narrow · `f` Toggle Follow |
+| **`Space r`** | **Rewrite & Reference:** `s` Toggle Split · `w` Full-Scene Rewrite · `c` Clean-Sheet Rewrite · `d` Toggle Word Diff · `y` Toggle Auto-Sync · `b` Cycle Baseline · `k` Stash ¶ to Darlings · `1` Prose Tab · `2` Feedback Tab · `3` Context Tab |
 | **`Space c`** | **Comments & Review:** `a` Add Comment · `r` Resolve Open Comment · `v` Toggle Quick Review · `n` Next Tagged ¶ · `p` Previous Tagged ¶ |
 | **`Space n`** | **New:** `s` New Scene · `n` New Story Bible Note |
-| **`Space b`** | **Buffer:** `r` Reload Project from Disk |
+| **`Space b`** | **Buffer:** `r` Reload Project from Disk · `w` Save Active Rewrite Draft · `x` Discard Unsaved Rewrite Draft |
 
 ### 3. Global `Ctrl+P` Fuzzy Command Palette
 
 Press **`Ctrl+P`** from **any view and any mode**—including `NORMAL`, `REVIEW`, and `INSERT`—or press **`Space Space`** in `NORMAL` mode (or run `:palette`):
 
-- Fuzzy-searches every canonical studio action, category, keyword, colon command, and theme preset in pure Go.
+- Fuzzy-searches every canonical studio action, category, keyword, colon command, theme preset, and dynamic snapshot comparison target in pure Go.
+- **Dynamic Snapshot Comparisons:** Automatically populates `Compare: Auto (Latest Snapshot)`, `Compare: Pre-Edit Baseline`, and a **`Compare Snapshot: <name>`** entry (with snapshot kind and word count) for every project snapshot so you can pin any baseline on the fly.
 - Displays each action's live resolved shortcut (automatically reflecting your custom `studio.keybindings` and leader key).
 - Navigate with `↑` / `↓` (or `Ctrl+J`/`Ctrl+K`, `Ctrl+N`/`Ctrl+P`), click a row or press `Enter` to execute, or `Esc` to close.
 - **Safe in `INSERT` mode:** Running non-destructive actions (toggling layers, column width, Zen/Spine, Follow, or switching themes) preserves your active editor buffer and restores focus immediately; running navigation or view switches closes the editor cleanly first.
@@ -139,14 +150,15 @@ Press **`Ctrl+P`** from **any view and any mode**—including `NORMAL`, `REVIEW`
 Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jumps and named commands:
 
 - **Navigation & Review Jumps:** `start`, `end`, `ch2` (or `c2`), `2.1` (chapter.scene), `#5` (or `5` / `s5`), `act2` (or `a2`), `p8` (or `¶8`, `:8`), `tag` / `next-tag` / `review` (next tagged ¶), `prev-tag`, `slow`, `confusing`, `clunky`.
-- **Views & Layout Commands:** `:manuscript`, `:bible`, `:outline`, `:stats`, `:search`, `:corkboard`, `:entities`, `:attribution`, `:comments`, `:tags`, `:lint`, `:zen`, `:spine` (or `:toc`), `:width`, `:follow`.
+- **Views & Layout Commands:** `:manuscript`, `:bible`, `:outline`, `:stats`, `:search`, `:reference` (or `:ref`), `:corkboard`, `:entities`, `:attribution`, `:comments`, `:tags`, `:lint`, `:zen`, `:spine` (or `:toc`), `:width`, `:follow`.
+- **Rewrite & Reference Commands:** `:split`, `:nosplit`, `:rewrite`, `:clean`, `:diff`, `:sync`, `:baseline`, `:compare <auto|pre-edit|latest|<snapshot>>`, `:darling`, `:w` (save active draft), `:q!` (discard unsaved rewrite draft).
 - **Actions & Themes:** `:comment`, `:resolve`, `:new-scene`, `:new-note`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
 
 ### 5. `INSERT` & `REVIEW` Mode Shortcuts
 
-- **`INSERT` (Prose Editor & `huh` Forms):**
-  - `Ctrl+S` *(or `Alt+Enter`)* — Save human-attributed edit/form (acquires cooperative lock lease, creates a session snapshot before first save, records 2D `Author × human` / `human_edited_ai` attribution).
-  - `Esc` — Cancel edit and return to `NORMAL`.
+- **`INSERT` (Prose Editor, Scene Rewrite & `huh` Forms):**
+  - `Ctrl+S` *(or `Alt+Enter`)* — Save human-attributed edit/rewrite/form (acquires cooperative lock lease, creates a session snapshot before first save, records 2D `Author × human` / `human_edited_ai` attribution).
+  - `Esc` — Cancel single-paragraph/form edit and return to `NORMAL`; during a **Full-Scene** or **Clean-Sheet Rewrite**, pauses the editor without discarding your draft and displays `[MODIFIED]` (press `i` or `Space r w` to resume, `:w` / `Space b w` to save, or `:q!` / `Space b x` to discard).
   - `Ctrl+B` *(or `Alt+B`)* / `Ctrl+T` *(or `Alt+I`)* — Insert `**bold**` or `*italic*` Markdown formatting markers inside the prose editor.
   - `Tab` / `Shift+Tab`, `←` / `→` — Navigate `huh` form fields and `Select`/`Confirm` widgets.
   - `Ctrl+P` — Open the Command Palette without leaving `INSERT` for safe toggles.
@@ -155,6 +167,60 @@ Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jum
   - `c` — Add anchored comment; `r` / `R` — Resolve open comment; `x` / `X` / `Bksp` — Clear review tags.
   - `n` / `.` — Next tagged paragraph; `p` / `,` — Previous tagged paragraph.
   - `j`/`k`, arrows, page/scene/chapter navigation, `:`, `Ctrl+P`, `?`, `q` remain active; `Esc` or `v` exits to `NORMAL`.
+
+---
+
+## Dual-Pane Rewrite Mode & Standalone Reference Pane
+
+When revising a chapter, `novel studio` lets you compare a baseline draft side-by-side against your live manuscript—either inside a single wide terminal (**Dual-Pane Rewrite Mode**) or as a dedicated multiplexer pane (**`novel studio reference`**).
+
+### 1. Opening Split View & Rewriting Scenes
+
+- **Toggle Dual-Pane Split (`Space r s` / `:split`, `:nosplit` to close, or `--compare <ref>` on launch):** Opens the Reference Pane on the left and your live Manuscript on the right (requires terminal width `>= 100` columns; automatically closes the Chapter Spine Rail while open).
+- **Full-Scene Rewrite (`Space r w` / `:rewrite`):** Opens Dual-Pane Split (when wide enough) and loads the entire active scene's Markdown into the right-pane editor while pinning the baseline in the left Reference Pane.
+- **Clean-Sheet Rewrite (`Space r c` / `:clean`):** Opens a blank right-pane editor next to the Reference Pane so you can redraft the scene fresh without editing inline over old phrasing (saving an empty clean-sheet buffer is blocked to prevent accidental scene wipes).
+- **Pause-Without-Discarding (`Esc` + `[MODIFIED]`):** Pressing `Esc` during a Full-Scene or Clean-Sheet Rewrite blurs the editor back to `NORMAL` mode **without discarding your unsaved draft**, showing a **`[MODIFIED]`** indicator in the live pane header. While paused, you can focus the Reference Pane (`Ctrl+H`), inspect feedback, check the Story Bible, or run commands; press `i` or `Space r w` to resume right where you left off.
+- **Save & Safe Discard (`Space b w` / `:w`, `Space b x` / `:q!`):** Save a paused or active rewrite draft with `Space b w` / `:w` (or `Ctrl+S` in `INSERT`). Discard an unsaved draft with `Space b x` / `:q!`—if the buffer is dirty, Studio prompts for explicit confirmation (`y` to discard, any other key to keep).
+
+### 2. Reference Pane Capabilities & Layout
+
+- **Three Sub-Tabs (`1·Prose`, `2·Feedback`, `3·Context`):** Switch via `Space r 1`/`2`/`3`, clicking the tab header, or pressing `1`/`2`/`3` when the Reference Pane is focused:
+  - **`1·Prose`:** Displays the resolved baseline scene with word-count delta and optional inline word-level diff.
+  - **`2·Feedback`:** Lists open comments and review feedback for the current scene; navigate with `j`/`k` and resolve directly with `r`.
+  - **`3·Context`:** Displays the scene's dramaturgy sheet plus **Curated Darlings** archived for the chapter (and other chapters).
+- **Word-Level Diff (`Space r d` / `:diff` / `--diff`):** Toggles inline word-level diffing (`[DIFF]`) between the baseline scene and your live prose (including live unsaved rewrite text).
+- **Semantic Paragraph Alignment (`Space r y` / `:sync`):** Keeps the Reference Pane scrolled to the baseline paragraph semantically aligned with your active paragraph (`[SYNC]`). Manual scrolling pauses alignment until you toggle sync or change scenes.
+- **Baseline Pinning (`Space r b` / `:baseline` / `:compare <ref>` / `--compare <ref>`):** Cycle through project snapshots (newest first) and `pre-edit` with `Space r b` (or `[` / `]` in the Reference Pane), pin a specific target with `:compare auto|pre-edit|latest|<snapshot>`, or search `Compare Snapshot: <name>` in the `Ctrl+P` Command Palette.
+- **Curated Darlings Archival (`Space r k` / `:darling`):** Stashes the active paragraph into `darlings.json` with chapter metadata so cut passages remain browsable under `3·Context`.
+- **New-Scene Bridge Context:** When you are working on a newly created scene that does not exist in the selected baseline snapshot, `1·Prose` automatically displays **Bridge Context**—the final paragraphs of the previous scene and opening paragraphs of the next scene—to keep voice and continuity anchored.
+- **Width-Driven Ultrawide Right-Pane Outer Margins:** On ultrawide terminals where the right pane is wider than your configured reading column (`--column-width`), the live prose column centers inside the right pane and renders active `attribution`, `comments`, and `tags` in its outer right margin instead of inline.
+
+### 3. Left / Right Pane Focus & Local Reference Shortcuts
+
+- **Switch Focus:** Press **`Ctrl+H`** to focus the Left Reference Pane, **`Ctrl+L`** to return to the Right Manuscript Pane, or **left-click** either pane.
+- **Reference Pane Local Keys** (active when the Left Reference Pane is focused in split mode, or in standalone `novel studio reference`):
+
+| Key | Action |
+| :--- | :--- |
+| `1`, `2`, `3` | Switch sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`) |
+| `d` | Toggle inline word-level diff (`[DIFF]`) |
+| `y` | Toggle semantic paragraph auto-sync (`[SYNC]`) |
+| `[`, `]` | Cycle baseline backward / forward across snapshots and `pre-edit` |
+| `j` / `↓`, `k` / `↑` | Scroll Reference prose/context (or move selection in `2·Feedback`) |
+| `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp`, `g`/`G` | Page scroll or jump to top / bottom of Reference pane |
+| `r` | Resolve selected open comment (in `2·Feedback`) |
+
+### 4. Standalone Multiplexer Reference Pane
+
+Run the Reference Pane as its own independent Unix pane alongside `novel studio manuscript` and your AI agent (synchronized automatically via Follow mode and `.novel/studio-state.json`):
+
+```bash
+novel studio reference --compare auto --diff
+novel studio reference --compare pre-edit
+novel studio reference --compare <snapshot>
+```
+
+You can also switch any running `novel studio` window to the standalone Reference view via `Space v r`, `:reference` (`:ref`), clicking `6:Ref`, or `novel studio focus --view reference`.
 
 ---
 
@@ -185,8 +251,8 @@ Every action keybinding, leader key, preset, column default, and theme seed colo
 - **`<leader>` Expansion:** Any binding containing `<leader>` expands to your configured `"leader"` key (`"space"` by default). Remapping `"leader": [","]` automatically rewrites every `<leader> ...` sequence and updates the Which-Key bar and Command Palette live.
 - **Single-Key Promotion:** Assign a single key to any leader action (e.g., `"toggle_zen": ["Z"]`) to promote it directly into `NORMAL` mode.
 - **Explicit Unbinds:** Assign an empty array `[]` (e.g., `"toggle_lint": []`) to disable a binding completely (it remains accessible via `Ctrl+P` and `:lint`).
-- **Classic Preset (`"keymapPreset": "classic"` or `--keymap classic`):** Restores the legacy flat single-key shortcuts (`1`–`5`, `e`/`a`/`c`/`t`/`l`/`z`/`T`, `E`, `J`, `n`/`p`/`N`/`P`, `S`, `C`, `R`, `w`/`+`/`-`, `f`, `r`) without disabling `Ctrl+P` or `:`.
-- **Retired-Key Onboarding Hints:** In `modal` mode, pressing an unbound legacy single key (such as `e`, `a`, `T`, `E`, `J`, `1`–`5`, or `z`) displays a non-intrusive status hint showing the action's current binding (including your custom remaps), `Ctrl+P`, and `:command`. Promoting a key suppresses its hint.
+- **Classic Preset (`"keymapPreset": "classic"` or `--keymap classic`):** Restores the legacy flat single-key shortcuts (`1`–`6`, `e`/`a`/`c`/`t`/`l`/`z`/`T`, `E`, `J`, `n`/`p`/`N`/`P`, `S`, `C`, `R`, `w`/`+`/`-`, `f`, `r`) without disabling `Ctrl+P` or `:`.
+- **Retired-Key Onboarding Hints:** In `modal` mode, pressing an unbound legacy single key (such as `e`, `a`, `T`, `E`, `J`, `1`–`6`, or `z`) displays a non-intrusive status hint showing the action's current binding (including your custom remaps), `Ctrl+P`, and `:command`. Promoting a key suppresses its hint.
 
 ### `novel studio keys` CLI
 
@@ -242,6 +308,11 @@ novel studio layout tmux --preset companion --agent claude -o ./studio-tmux.sh
 # Writer's Room (3-pane: Agent + Manuscript + Story Bible)
 novel studio layout herdr --preset writers-room --agent codex -o ./studio-herdr.sh
 novel studio layout zellij --preset writers-room --agent claude -o ./studio-layout.kdl
+
+# Rewrite (3-column: Agent + Reference [--compare auto] + Manuscript)
+novel studio layout herdr --preset rewrite --agent claude -o ./studio-rewrite-herdr.sh
+novel studio layout tmux --preset rewrite --agent claude -o ./studio-rewrite-tmux.sh
+novel studio layout zellij --preset rewrite --agent claude -o ./studio-rewrite.kdl
 
 # Full (4-pane: Agent + Manuscript + Story Bible + Stats)
 novel studio layout tmux --preset full --agent shell -o ./studio-full.sh

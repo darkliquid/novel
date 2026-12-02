@@ -407,7 +407,7 @@ func (m *Model) activeForm() *huh.Form {
 		if m.sceneSheetForm != nil {
 			return m.sceneSheetForm.form
 		}
-	case EditNone, EditParagraph, EditInsertBelow, EditInsertAbove:
+	case EditNone, EditParagraph, EditInsertBelow, EditInsertAbove, EditScene, EditSceneClean:
 	}
 	return nil
 }

@@ -18,6 +18,11 @@ func resetStudioCLIFlags(t *testing.T) {
 	origProject := flagProject
 	origJSON := flagJSON
 	origKeymap := studioKeymap
+	origCompare := studioCompare
+	origDiff := studioDiff
+	origPreset := studioPreset
+	origAgent := studioAgent
+	origOutputFile := studioOutputFile
 	origOnce := studioOnce
 	origWidth := studioWidth
 	origHeight := studioHeight
@@ -36,6 +41,11 @@ func resetStudioCLIFlags(t *testing.T) {
 		flagProject = origProject
 		flagJSON = origJSON
 		studioKeymap = origKeymap
+		studioCompare = origCompare
+		studioDiff = origDiff
+		studioPreset = origPreset
+		studioAgent = origAgent
+		studioOutputFile = origOutputFile
 		studioOnce = origOnce
 		studioWidth = origWidth
 		studioHeight = origHeight
@@ -54,6 +64,11 @@ func resetStudioCLIFlags(t *testing.T) {
 	flagProject = "."
 	flagJSON = false
 	studioKeymap = ""
+	studioCompare = ""
+	studioDiff = false
+	studioPreset = studio.PresetWritersRoom
+	studioAgent = studio.DefaultAgentKind
+	studioOutputFile = ""
 	studioOnce = false
 	studioWidth = 100
 	studioHeight = 32
@@ -456,7 +471,7 @@ func TestStudioKeymapFlagValidationAndOnceRender(t *testing.T) {
 	flagProject = proj.Root
 	studioKeymap = studio.KeymapPresetClassic
 	studioOnce = true
-	studioWidth = 100
+	studioWidth = 130
 	studioHeight = 30
 	out.Reset()
 	if err := studioCmd.RunE(studioCmd, []string{"manuscript"}); err != nil {
@@ -535,5 +550,97 @@ func TestStudioKeysMigratePreservesClassicPresetWhenOmittedAndRejectsFileConflic
 	studioKeysMigrateGlobal = true
 	if _, err := resolveStudioMigrateTarget(); err == nil {
 		t.Fatal("expected error when combining --file and --global")
+	}
+}
+
+func TestStudioReferenceCompareDiffAndRewriteLayoutCLI(t *testing.T) {
+	resetStudioCLIFlags(t)
+
+	projDir := filepath.Join(t.TempDir(), "rewrite-cli-novel")
+	proj, err := storage.InitProject(projDir, "Rewrite CLI Novel", "Author", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chID := proj.Manifest.ChapterOrder[0]
+	if _, err := proj.SaveChapter(chID, []core.Scene{
+		{
+			ID:          chID + ":s1",
+			ChapterID:   chID,
+			SceneInChap: 1,
+			Title:       "Opening",
+			Paragraphs: []core.Paragraph{
+				{
+					Index:     0,
+					HTML:      "<p>The rain fell across the harbor lanterns.</p>",
+					PlainText: "The rain fell across the harbor lanterns.",
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("NOVEL_PROJECT", "")
+	var out, errBuf bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&errBuf)
+	t.Cleanup(func() {
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+	})
+
+	// 1. Dual-pane split view via --compare auto --diff.
+	rootCmd.SetArgs([]string{
+		"studio", "manuscript", "--compare", "auto", "--diff",
+		"--once", "--width", "130", "--height", "36", "-p", proj.Root,
+	})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("studio manuscript --compare auto --diff --once failed: %v\nstderr=%s", err, errBuf.String())
+	}
+	splitOut := out.String()
+	for _, want := range []string{"[split]", "1·Prose", "2·Feedback", "3·Context", "[DIFF]", "harbor lanterns"} {
+		if !strings.Contains(splitOut, want) {
+			t.Fatalf("expected %q in split manuscript --once frame:\n%s", want, splitOut)
+		}
+	}
+
+	// 2. Standalone Reference Pane via `novel studio reference --compare auto --diff`.
+	resetStudioCLIFlags(t)
+	out.Reset()
+	errBuf.Reset()
+	rootCmd.SetArgs([]string{
+		"studio", "reference", "--compare", "auto", "--diff",
+		"--once", "--width", "100", "--height", "32", "-p", proj.Root,
+	})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("studio reference --compare auto --diff --once failed: %v\nstderr=%s", err, errBuf.String())
+	}
+	refOut := out.String()
+	for _, want := range []string{"6:Ref", "1·Prose", "2·Feedback", "3·Context", "[DIFF]", "harbor", "lanterns"} {
+		if !strings.Contains(refOut, want) {
+			t.Fatalf("expected %q in standalone reference --once frame:\n%s", want, refOut)
+		}
+	}
+
+	// 3. Rewrite layout preset via `novel studio layout tmux --preset rewrite`.
+	resetStudioCLIFlags(t)
+	out.Reset()
+	errBuf.Reset()
+	rootCmd.SetArgs([]string{"studio", "layout", "tmux", "--preset", "rewrite", "-p", proj.Root})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("studio layout tmux --preset rewrite failed: %v\nstderr=%s", err, errBuf.String())
+	}
+	layoutOut := out.String()
+	for _, want := range []string{
+		"#!/usr/bin/env bash",
+		`studio reference --compare auto -p`,
+		`studio manuscript -p`,
+		`tmux select-pane -t "$REF_PANE" -T "reference"`,
+		`tmux select-pane -t "$MS_PANE" -T "manuscript"`,
+	} {
+		if !strings.Contains(layoutOut, want) {
+			t.Fatalf("expected %q in tmux rewrite layout output:\n%s", want, layoutOut)
+		}
 	}
 }

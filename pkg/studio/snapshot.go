@@ -190,21 +190,28 @@ func ComputeDiskStamp(projectRoot string) string {
 	if info, err := os.Stat(filepath.Join(projectRoot, "book.json")); err == nil {
 		fmt.Fprintf(&sb, "b:%d:%d;", info.Size(), info.ModTime().UnixNano())
 	}
-	dirs := []string{
-		"chapters",
-		"notes",
-		"comments",
-		"attribution",
-		"scenes",
-		"outlines",
-		"snapshots",
+	if info, err := os.Stat(filepath.Join(projectRoot, "darlings.json")); err == nil {
+		fmt.Fprintf(&sb, "d:%d:%d;", info.Size(), info.ModTime().UnixNano())
+	}
+	dirs := []struct {
+		rel     string
+		descend bool
+	}{
+		{rel: "chapters", descend: false},
+		{rel: "notes", descend: true},
+		{rel: "comments", descend: false},
+		{rel: "attribution", descend: false},
+		{rel: "scenes", descend: false},
+		{rel: "outlines", descend: false},
+		{rel: "snapshots", descend: true},
+		{rel: filepath.Join(".novel", "versions"), descend: true},
 	}
 	for _, sub := range dirs {
 		var count int
 		var maxMod int64
 		var totalSize int64
-		accumDirStamp(filepath.Join(projectRoot, sub), &count, &maxMod, &totalSize, sub == "notes")
-		fmt.Fprintf(&sb, "%s=%d:%d:%d;", sub, count, totalSize, maxMod)
+		accumDirStamp(filepath.Join(projectRoot, sub.rel), &count, &maxMod, &totalSize, sub.descend)
+		fmt.Fprintf(&sb, "%s=%d:%d:%d;", sub.rel, count, totalSize, maxMod)
 	}
 	return sb.String()
 }

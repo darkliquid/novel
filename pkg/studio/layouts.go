@@ -13,6 +13,7 @@ import (
 const (
 	PresetCompanion   = "companion"
 	PresetWritersRoom = "writers-room"
+	PresetRewrite     = "rewrite"
 	PresetFull        = "full"
 	DefaultAgentKind  = "claude"
 
@@ -79,9 +80,9 @@ func GenerateLayoutWithAgent(multiplexer, preset, projectRoot, agentSpec string)
 		p = PresetWritersRoom
 	}
 	switch p {
-	case PresetCompanion, PresetWritersRoom, PresetFull:
+	case PresetCompanion, PresetWritersRoom, PresetRewrite, PresetFull:
 	default:
-		return "", fmt.Errorf("studio: unknown layout preset %q (want companion|writers-room|full)", preset)
+		return "", fmt.Errorf("studio: unknown layout preset %q (want companion|writers-room|rewrite|full)", preset)
 	}
 	root := strings.TrimSpace(projectRoot)
 	if root == "" {
@@ -165,19 +166,28 @@ func renderTmuxLayout(preset, root, novelBin string, ag parsedAgent) string {
 		"-n \"studio\" -c \"$PROJECT\")\"\n")
 	sb.WriteString("tmux select-pane -t \"$AGENT_PANE\" -T \"agent\"\n\n")
 
-	sb.WriteString("MS_PANE=\"$(tmux split-window -h -d -P -F '#{pane_id}' -l 58% -t \"$AGENT_PANE\" " +
-		"-c \"$PROJECT\" \"\\\"$NOVEL_BIN\\\" studio manuscript -p \\\"$PROJECT\\\"\")\"\n")
-	sb.WriteString("tmux select-pane -t \"$MS_PANE\" -T \"manuscript\"\n")
+	if preset == PresetRewrite {
+		sb.WriteString("REF_PANE=\"$(tmux split-window -h -d -P -F '#{pane_id}' -l 68% -t \"$AGENT_PANE\" " +
+			"-c \"$PROJECT\" \"\\\"$NOVEL_BIN\\\" studio reference --compare auto -p \\\"$PROJECT\\\"\")\"\n")
+		sb.WriteString("tmux select-pane -t \"$REF_PANE\" -T \"reference\"\n")
+		sb.WriteString("MS_PANE=\"$(tmux split-window -h -d -P -F '#{pane_id}' -l 50% -t \"$REF_PANE\" " +
+			"-c \"$PROJECT\" \"\\\"$NOVEL_BIN\\\" studio manuscript -p \\\"$PROJECT\\\"\")\"\n")
+		sb.WriteString("tmux select-pane -t \"$MS_PANE\" -T \"manuscript\"\n")
+	} else {
+		sb.WriteString("MS_PANE=\"$(tmux split-window -h -d -P -F '#{pane_id}' -l 58% -t \"$AGENT_PANE\" " +
+			"-c \"$PROJECT\" \"\\\"$NOVEL_BIN\\\" studio manuscript -p \\\"$PROJECT\\\"\")\"\n")
+		sb.WriteString("tmux select-pane -t \"$MS_PANE\" -T \"manuscript\"\n")
 
-	if preset == PresetWritersRoom || preset == PresetFull {
-		sb.WriteString("BIBLE_PANE=\"$(tmux split-window -v -d -P -F '#{pane_id}' -l 42% -t \"$MS_PANE\" " +
-			"-c \"$PROJECT\" \"\\\"$NOVEL_BIN\\\" studio bible -p \\\"$PROJECT\\\"\")\"\n")
-		sb.WriteString("tmux select-pane -t \"$BIBLE_PANE\" -T \"story-bible\"\n")
-	}
-	if preset == PresetFull {
-		sb.WriteString("STATS_PANE=\"$(tmux split-window -v -d -P -F '#{pane_id}' -l 35% -t \"$AGENT_PANE\" " +
-			"-c \"$PROJECT\" \"\\\"$NOVEL_BIN\\\" studio stats -p \\\"$PROJECT\\\"\")\"\n")
-		sb.WriteString("tmux select-pane -t \"$STATS_PANE\" -T \"stats\"\n")
+		if preset == PresetWritersRoom || preset == PresetFull {
+			sb.WriteString("BIBLE_PANE=\"$(tmux split-window -v -d -P -F '#{pane_id}' -l 42% -t \"$MS_PANE\" " +
+				"-c \"$PROJECT\" \"\\\"$NOVEL_BIN\\\" studio bible -p \\\"$PROJECT\\\"\")\"\n")
+			sb.WriteString("tmux select-pane -t \"$BIBLE_PANE\" -T \"story-bible\"\n")
+		}
+		if preset == PresetFull {
+			sb.WriteString("STATS_PANE=\"$(tmux split-window -v -d -P -F '#{pane_id}' -l 35% -t \"$AGENT_PANE\" " +
+				"-c \"$PROJECT\" \"\\\"$NOVEL_BIN\\\" studio stats -p \\\"$PROJECT\\\"\")\"\n")
+			sb.WriteString("tmux select-pane -t \"$STATS_PANE\" -T \"stats\"\n")
+		}
 	}
 
 	sb.WriteString("\nif [ -n \"$AGENT_CMD\" ] && [ \"$AGENT_CMD\" != \"shell\" ]; then\n")
@@ -206,32 +216,45 @@ func renderZellijLayout(preset, root, novelBin string, ag parsedAgent) string {
 	sb.WriteString("    tab name=\"Novel Studio\" focus=true {\n")
 	sb.WriteString("        pane split_direction=\"vertical\" {\n")
 
-	if preset == PresetFull {
-		sb.WriteString("            pane split_direction=\"horizontal\" size=\"42%\" {\n")
-		writeZellijAgentPane(&sb, "                ", "65%", ag)
-		fmt.Fprintf(&sb, "                pane name=\"Stats\" size=\"35%%\" command=%q {\n"+
-			"                    args \"studio\" \"stats\" \"-p\" %q\n                }\n", novelBin, root)
-		sb.WriteString("            }\n")
-	} else {
-		writeZellijAgentPane(&sb, "            ", "42%", ag)
-	}
-
-	if preset == PresetCompanion {
-		fmt.Fprintf(&sb, "            pane name=\"Manuscript\" size=\"58%%\" command=%q {\n"+
+	if preset == PresetRewrite {
+		writeZellijAgentPane(&sb, "            ", "32%", ag)
+		fmt.Fprintf(&sb, "            pane name=\"Reference\" size=\"34%%\" command=%q {\n"+
+			"                args \"studio\" \"reference\" \"--compare\" \"auto\" \"-p\" %q\n            }\n",
+			novelBin, root)
+		fmt.Fprintf(&sb, "            pane name=\"Manuscript\" size=\"34%%\" command=%q {\n"+
 			"                args \"studio\" \"manuscript\" \"-p\" %q\n            }\n", novelBin, root)
 	} else {
-		sb.WriteString("            pane split_direction=\"horizontal\" size=\"58%\" {\n")
-		fmt.Fprintf(&sb, "                pane name=\"Manuscript\" size=\"60%%\" command=%q {\n"+
-			"                    args \"studio\" \"manuscript\" \"-p\" %q\n                }\n", novelBin, root)
-		fmt.Fprintf(&sb, "                pane name=\"Story Bible\" size=\"40%%\" command=%q {\n"+
-			"                    args \"studio\" \"bible\" \"-p\" %q\n                }\n", novelBin, root)
-		sb.WriteString("            }\n")
+		writeZellijStandardPanes(&sb, preset, root, novelBin, ag)
 	}
 
 	sb.WriteString("        }\n")
 	sb.WriteString("    }\n")
 	sb.WriteString("}\n")
 	return sb.String()
+}
+
+func writeZellijStandardPanes(sb *strings.Builder, preset, root, novelBin string, ag parsedAgent) {
+	if preset == PresetFull {
+		sb.WriteString("            pane split_direction=\"horizontal\" size=\"42%\" {\n")
+		writeZellijAgentPane(sb, "                ", "65%", ag)
+		fmt.Fprintf(sb, "                pane name=\"Stats\" size=\"35%%\" command=%q {\n"+
+			"                    args \"studio\" \"stats\" \"-p\" %q\n                }\n", novelBin, root)
+		sb.WriteString("            }\n")
+	} else {
+		writeZellijAgentPane(sb, "            ", "42%", ag)
+	}
+
+	if preset == PresetCompanion {
+		fmt.Fprintf(sb, "            pane name=\"Manuscript\" size=\"58%%\" command=%q {\n"+
+			"                args \"studio\" \"manuscript\" \"-p\" %q\n            }\n", novelBin, root)
+		return
+	}
+	sb.WriteString("            pane split_direction=\"horizontal\" size=\"58%\" {\n")
+	fmt.Fprintf(sb, "                pane name=\"Manuscript\" size=\"60%%\" command=%q {\n"+
+		"                    args \"studio\" \"manuscript\" \"-p\" %q\n                }\n", novelBin, root)
+	fmt.Fprintf(sb, "                pane name=\"Story Bible\" size=\"40%%\" command=%q {\n"+
+		"                    args \"studio\" \"bible\" \"-p\" %q\n                }\n", novelBin, root)
+	sb.WriteString("            }\n")
 }
 
 func writeZellijAgentPane(sb *strings.Builder, indent, size string, ag parsedAgent) {
@@ -302,6 +325,23 @@ func writeHerdrHelpers(sb *strings.Builder) {
 }
 
 func writeHerdrPaneTopology(sb *strings.Builder, preset string) {
+	if preset == PresetRewrite {
+		sb.WriteString("REF_JSON=\"$(herdr pane split --pane \"$AGENT_PANE\" --direction right --ratio 0.68 " +
+			"--cwd \"$PROJECT\" --no-focus)\"\n")
+		sb.WriteString("REF_PANE=\"$(extract_pane_id \"$REF_JSON\")\"\n")
+		sb.WriteString("herdr pane rename \"$REF_PANE\" \"reference\" >/dev/null\n")
+		sb.WriteString("herdr pane run \"$REF_PANE\" " +
+			"\"\\\"$NOVEL_BIN\\\" studio reference --compare auto -p \\\"$PROJECT\\\"\" >/dev/null\n\n")
+
+		sb.WriteString("MS_JSON=\"$(herdr pane split --pane \"$REF_PANE\" --direction right --ratio 0.50 " +
+			"--cwd \"$PROJECT\" --no-focus)\"\n")
+		sb.WriteString("MS_PANE=\"$(extract_pane_id \"$MS_JSON\")\"\n")
+		sb.WriteString("herdr pane rename \"$MS_PANE\" \"manuscript\" >/dev/null\n")
+		sb.WriteString("herdr pane run \"$MS_PANE\" " +
+			"\"\\\"$NOVEL_BIN\\\" studio manuscript -p \\\"$PROJECT\\\"\" >/dev/null\n\n")
+		return
+	}
+
 	sb.WriteString("MS_JSON=\"$(herdr pane split --pane \"$AGENT_PANE\" --direction right --ratio 0.58 " +
 		"--cwd \"$PROJECT\" --no-focus)\"\n")
 	sb.WriteString("MS_PANE=\"$(extract_pane_id \"$MS_JSON\")\"\n")

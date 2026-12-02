@@ -2163,9 +2163,16 @@ func TestCommandPaletteFromAllModesPreservesInsertBuffer(t *testing.T) {
 		t.Fatalf("expected unsaved insert buffer preserved and refocused after palette Esc, got:\n%s",
 			ansi.Strip(m.State().EditorView))
 	}
+	// Dirty single-paragraph edit requires a second Esc to discard (first Esc warns).
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().Mode != studio.ModeInsert || m.State().EditMode != studio.EditParagraph ||
+		!strings.Contains(m.State().StatusBanner, "Unsaved changes") {
+		t.Fatalf("expected first Esc on dirty EditParagraph to warn and stay in editor, got mode=%v edit=%v banner=%q",
+			m.State().Mode, m.State().EditMode, m.State().StatusBanner)
+	}
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if m.State().Mode != studio.ModeNormal || m.State().EditMode != studio.EditNone {
-		t.Fatalf("expected Esc to exit editor back to ModeNormal, got mode=%v edit=%v",
+		t.Fatalf("expected second Esc to exit editor back to ModeNormal, got mode=%v edit=%v",
 			m.State().Mode, m.State().EditMode)
 	}
 
@@ -2647,4 +2654,759 @@ func TestQuickReviewClearedWhenLeavingManuscriptAndReenteredFromBible(t *testing
 		t.Fatalf("expected 'v' from Bible to enter Manuscript QuickReview, got view=%s review=%v mode=%v",
 			m.State().View, m.State().QuickReview, m.State().Mode)
 	}
+}
+
+func TestDualPaneLeaderFocusAndFeedbackResolve(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+
+	cmt, err := comments.AddComment(proj, core.Comment{
+		Scope:        core.ScopeParagraph,
+		TargetID:     "sc-1-1",
+		SceneNum:     1,
+		ParagraphIdx: 0,
+		Kind:         "comment",
+		Author:       "Editor",
+		Body:         "Tighten the opening bell beat.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  140,
+		Height: 30,
+	})
+
+	// Space r s opens dual-pane Split view.
+	m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
+	if !m.State().SplitOpen || m.State().FocusPane != studio.PaneRight {
+		t.Fatalf("expected Space r s to open Split on PaneRight, got split=%v focus=%v",
+			m.State().SplitOpen, m.State().FocusPane)
+	}
+
+	// Ctrl+H focuses Left Reference Pane.
+	m.Update(tea.KeyPressMsg{Code: 'h', Mod: tea.ModCtrl})
+	if m.State().FocusPane != studio.PaneLeft {
+		t.Fatalf("expected Ctrl+H to focus PaneLeft, got %v", m.State().FocusPane)
+	}
+
+	// '2' switches to 2·Feedback, and 'r' resolves the open scene comment on disk.
+	m.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
+	if m.State().RefTab != studio.RefTabFeedback {
+		t.Fatalf("expected '2' in left pane to switch to RefTabFeedback, got %v", m.State().RefTab)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	if m.State().StatusBanner != "resolved comment" {
+		t.Fatalf("expected StatusBanner %q, got %q", "resolved comment", m.State().StatusBanner)
+	}
+	diskCmts, err := comments.LoadComments(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedOnDisk := false
+	for _, c := range diskCmts {
+		if c.ID == cmt.ID && c.Status == core.CommentResolved {
+			resolvedOnDisk = true
+		}
+	}
+	if !resolvedOnDisk {
+		t.Fatalf("expected comment %s to be resolved on disk, got %+v", cmt.ID, diskCmts)
+	}
+
+	// '1' switches back to 1·Prose, 'd' toggles diff, 'j' sets manual scroll, 'y' re-enables auto-sync.
+	m.Update(tea.KeyPressMsg{Code: '1', Text: "1"})
+	if m.State().RefTab != studio.RefTabProse {
+		t.Fatalf("expected '1' to switch to RefTabProse, got %v", m.State().RefTab)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	if !m.State().RefDiff {
+		t.Fatal("expected 'd' to toggle RefDiff ON")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if !m.State().RefManualScroll {
+		t.Fatal("expected 'j' in left pane to set RefManualScroll=true")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	if !m.State().RefAutoSync || m.State().RefManualScroll {
+		t.Fatalf("expected 'y' to re-enable auto-sync and clear manual scroll, got sync=%v manual=%v",
+			m.State().RefAutoSync, m.State().RefManualScroll)
+	}
+
+	// Ctrl+L returns focus to Right Pane.
+	m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
+	if m.State().FocusPane != studio.PaneRight {
+		t.Fatalf("expected Ctrl+L to focus PaneRight, got %v", m.State().FocusPane)
+	}
+
+	// ComputeDiskStamp detects darlings.json, snapshots/, and .novel/versions/ changes.
+	stamp0 := studio.ComputeDiskStamp(proj.Root)
+	m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	stamp1 := studio.ComputeDiskStamp(proj.Root)
+	if stamp1 == stamp0 {
+		t.Fatal("expected ComputeDiskStamp to change after archiving darling to darlings.json")
+	}
+	if _, err := snapshot.SaveChapterVersion(proj, proj.Manifest.ChapterOrder[0], "pre"); err != nil {
+		t.Fatal(err)
+	}
+	stamp2 := studio.ComputeDiskStamp(proj.Root)
+	if stamp2 == stamp1 {
+		t.Fatal("expected ComputeDiskStamp to change after saving .novel/versions/ chapter version")
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "check"); err != nil {
+		t.Fatal(err)
+	}
+	stamp3 := studio.ComputeDiskStamp(proj.Root)
+	if stamp3 == stamp2 {
+		t.Fatal("expected ComputeDiskStamp to change after creating a snapshot")
+	}
+}
+
+func TestCommandPaletteDynamicSnapshotCompare(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+
+	snapInfo, err := snapshot.CreateSnapshot(proj, "draft1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  140,
+		Height: 30,
+	})
+
+	// Open Command Palette via Ctrl+P and verify dynamic snapshot compare entry appears.
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	if !m.State().PaletteOpen {
+		t.Fatal("expected Ctrl+P to open Command Palette")
+	}
+	wantTitlePrefix := "Compare Snapshot: " + snapInfo.Name
+	foundIdx := -1
+	for i, e := range m.State().PaletteEntries {
+		if e.ActionID == "compare:"+snapInfo.Name && strings.HasPrefix(e.Title, wantTitlePrefix) {
+			foundIdx = i
+			break
+		}
+	}
+	if foundIdx < 0 {
+		t.Fatalf(
+			"expected Command Palette to include %q, got %d entries",
+			wantTitlePrefix,
+			len(m.State().PaletteEntries),
+		)
+	}
+
+	// Filter for the snapshot name and press Enter to pin it and open Split.
+	for _, r := range snapInfo.Name {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	st := m.State()
+	if st.PaletteOpen {
+		t.Fatal("expected Enter to close Command Palette")
+	}
+	if !st.SplitOpen {
+		t.Fatal("expected selecting Compare Snapshot entry to open Split")
+	}
+	if st.RefBaseline.Mode != studio.BaselineSnapshot || st.RefBaseline.SnapshotName != snapInfo.Name {
+		t.Fatalf("expected pinned snapshot %q, got %+v", snapInfo.Name, st.RefBaseline)
+	}
+	if !st.RefResolved.HasScene {
+		t.Fatalf("expected RefResolved.HasScene=true for snapshot %q", snapInfo.Name)
+	}
+
+	// Running toggle_ref_diff from Ctrl+P during active rewrite must not cancel EditScene.
+	if !m.ExecuteJump(":rewrite") {
+		t.Fatal("expected :rewrite to succeed")
+	}
+	if m.State().EditMode != studio.EditScene {
+		t.Fatalf("expected EditScene, got %v", m.State().EditMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	for _, r := range "toggle_ref_diff" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().EditMode != studio.EditScene || !m.State().RefDiff {
+		t.Fatalf(
+			"expected Ctrl+P toggle_ref_diff during rewrite to keep EditScene and enable RefDiff, got edit=%v diff=%v",
+			m.State().EditMode, m.State().RefDiff,
+		)
+	}
+}
+
+func TestDirtyRewriteNavigationQuitAndDiscardConfirmation(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewManuscript,
+		Width:  140,
+		Height: 30,
+	})
+
+	// Enter full-scene rewrite via Space r w, make buffer dirty, then pause with Esc.
+	m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	m.Update(tea.KeyPressMsg{Code: 'w', Text: "w"})
+	if m.State().EditMode != studio.EditScene || m.State().Mode != studio.ModeInsert {
+		t.Fatalf("expected EditScene in ModeInsert, got edit=%v mode=%v", m.State().EditMode, m.State().Mode)
+	}
+	for _, r := range " Revised line." {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.State().DraftPaused || !m.State().EditorDirty || m.State().Mode != studio.ModeNormal {
+		t.Fatalf("expected paused dirty draft in ModeNormal, got paused=%v dirty=%v mode=%v",
+			m.State().DraftPaused, m.State().EditorDirty, m.State().Mode)
+	}
+
+	// Scene switch via ']' is blocked with dirty warning banner.
+	m.Update(tea.KeyPressMsg{Code: ']', Text: "]"})
+	if m.State().SceneIdx != 0 || !strings.Contains(m.State().StatusBanner, "Unsaved rewrite") {
+		t.Fatalf("expected ']' blocked while dirty, got scene=%d banner=%q",
+			m.State().SceneIdx, m.State().StatusBanner)
+	}
+
+	// Jump ':1.2' is also blocked while dirty.
+	m.ExecuteJump(":1.2")
+	if m.State().SceneIdx != 0 || !strings.Contains(m.State().StatusBanner, "Unsaved rewrite") {
+		t.Fatalf("expected :1.2 blocked while dirty, got scene=%d banner=%q",
+			m.State().SceneIdx, m.State().StatusBanner)
+	}
+
+	// Pressing 'q' is blocked while dirty (no tea.Quit cmd).
+	_, quitCmd := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
+	if quitCmd != nil || !strings.Contains(m.State().StatusBanner, "Unsaved rewrite") {
+		t.Fatalf("expected 'q' blocked while dirty, got cmd=%v banner=%q", quitCmd != nil, m.State().StatusBanner)
+	}
+
+	// ':q!' prompts for confirmation; pressing 'n' keeps the unsaved draft.
+	m.ExecuteJump(":q!")
+	if !strings.Contains(m.State().StatusBanner, "Press y to discard") {
+		t.Fatalf("expected discard confirmation prompt, got %q", m.State().StatusBanner)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	if m.State().EditMode != studio.EditScene || !m.State().EditorDirty ||
+		m.State().StatusBanner != "kept unsaved rewrite" {
+		t.Fatalf("expected 'n' to keep draft, got edit=%v dirty=%v banner=%q",
+			m.State().EditMode, m.State().EditorDirty, m.State().StatusBanner)
+	}
+
+	// ':q!' followed by 'y' discards draft and releases chapter lease.
+	m.ExecuteJump(":q!")
+	m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	if m.State().EditMode != studio.EditNone || m.State().DraftPaused || m.State().EditorDirty {
+		t.Fatalf("expected ':q!' + 'y' to clear draft, got edit=%v paused=%v dirty=%v",
+			m.State().EditMode, m.State().DraftPaused, m.State().EditorDirty)
+	}
+	leases, err := lock.NewManager(proj.Root).ListLeases(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leases) != 0 {
+		t.Fatalf("expected chapter lease released after discard, got %+v", leases)
+	}
+
+	// Start rewrite again, edit, pause, and save cleanly with ':w'.
+	m.ExecuteJump(":rewrite")
+	for _, r := range " Saved ending." {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.ExecuteJump(":w")
+	if m.State().EditMode != studio.EditNone || m.State().EditorDirty {
+		t.Fatalf("expected :w to commit rewrite cleanly, got edit=%v dirty=%v banner=%q",
+			m.State().EditMode, m.State().EditorDirty, m.State().StatusBanner)
+	}
+	reloaded, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chaps, err := reloaded.LoadAllChapters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(chaps[0].Scenes[0].PlainText, "Saved ending.") {
+		t.Fatalf("expected saved rewrite on disk, got %q", chaps[0].Scenes[0].PlainText)
+	}
+	m.Update(tea.KeyPressMsg{Code: ']', Text: "]"})
+	if m.State().SceneIdx != 1 {
+		t.Fatalf("expected ']' to advance to scene 1 after :w save, got %d", m.State().SceneIdx)
+	}
+}
+
+func TestStandaloneReferenceFollowSyncAndMouse(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "ref-sync-novel")
+	proj, err := storage.InitProject(dir, "Ref Sync Book", "Clara", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chID := proj.Manifest.ChapterOrder[0]
+	proj.Manifest.ChapterTitles[chID] = "Long Hallway"
+	_ = proj.SaveManifest()
+
+	paras := make([]core.Paragraph, 12)
+	for i := range paras {
+		txt := "Paragraph " + string(rune('A'+i)) +
+			" describes the lantern light across the stone corridor in careful detail."
+		paras[i] = core.Paragraph{
+			Index:     i,
+			HTML:      "<p>" + txt + "</p>",
+			PlainText: txt,
+		}
+	}
+	sc1 := core.Scene{
+		ID:          "sc-1-1",
+		ChapterID:   chID,
+		ChapterNum:  1,
+		SceneInChap: 1,
+		GlobalNum:   1,
+		Title:       "Corridor",
+		Paragraphs:  paras,
+	}
+	sc2 := core.Scene{
+		ID:          "sc-1-2",
+		ChapterID:   chID,
+		ChapterNum:  1,
+		SceneInChap: 2,
+		GlobalNum:   2,
+		Title:       "Vault",
+		Paragraphs: []core.Paragraph{{
+			Index:     0,
+			HTML:      "<p>The iron door swung open.</p>",
+			PlainText: "The iron door swung open.",
+		}},
+	}
+	if _, err := proj.SaveChapter(chID, []core.Scene{sc1, sc2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "base"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := comments.AddComment(proj, core.Comment{
+		Scope: core.ScopeParagraph, TargetID: "sc-1-1", SceneNum: 1, ParagraphIdx: 0,
+		Kind: "comment", Author: "Human", Body: "First feedback item.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := comments.AddComment(proj, core.Comment{
+		Scope: core.ScopeParagraph, TargetID: "sc-1-1", SceneNum: 1, ParagraphIdx: 3,
+		Kind: "comment", Author: "AI", Body: "Second feedback item.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Standalone ViewReference follows studio-state.json without leaving ViewReference and aligns RefScrollOffset.
+	refModel := studio.NewModel(snap, studio.Options{
+		View:   studio.ViewReference,
+		Follow: true,
+		Width:  120,
+		Height: 18,
+	})
+	refModel.ApplyFocus(studio.FocusState{
+		View:         studio.ViewManuscript,
+		SceneID:      "sc-1-1",
+		ParagraphIdx: 9,
+		Source:       "studio:manuscript",
+	}, true)
+	if refModel.State().View != studio.ViewReference {
+		t.Fatalf("expected ViewReference to remain ViewReference on ApplyFocus, got %s", refModel.State().View)
+	}
+	if refModel.State().ParaIdx != 9 || refModel.State().RefScrollOffset <= 0 {
+		t.Fatalf("expected ParaIdx=9 and aligned RefScrollOffset>0, got para=%d off=%d",
+			refModel.State().ParaIdx, refModel.State().RefScrollOffset)
+	}
+
+	// 2. Mouse clicks on Reference tabs (2·Feedback, 3·Context, 1·Prose) and feedback item selection.
+	findHeaderCoords := func(frame, token string) (int, int) {
+		t.Helper()
+		for y, line := range strings.Split(ansi.Strip(frame), "\n") {
+			if before, _, ok := strings.Cut(line, token); ok {
+				return lipgloss.Width(before) + 1, y
+			}
+		}
+		t.Fatalf("token %q not found in rendered frame:\n%s", token, ansi.Strip(frame))
+		return 0, 0
+	}
+	frame := studio.RenderFrame(snap, refModel.State())
+	fbX, hdrY := findHeaderCoords(frame, "2·Feedback")
+	refModel.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: fbX, Y: hdrY})
+	if refModel.State().RefTab != studio.RefTabFeedback {
+		t.Fatalf("expected click on 2·Feedback to switch tab, got %v", refModel.State().RefTab)
+	}
+	fbFrame := studio.RenderFrame(snap, refModel.State())
+	item2X, item2Y := findHeaderCoords(fbFrame, "Second feedback item.")
+	refModel.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: item2X, Y: item2Y})
+	if refModel.State().RefFeedbackIdx != 1 {
+		t.Fatalf("expected click on second feedback item to set RefFeedbackIdx=1, got %d",
+			refModel.State().RefFeedbackIdx)
+	}
+	ctxX, _ := findHeaderCoords(fbFrame, "3·Context")
+	refModel.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: ctxX, Y: hdrY})
+	if refModel.State().RefTab != studio.RefTabContext {
+		t.Fatalf("expected click on 3·Context to switch tab, got %v", refModel.State().RefTab)
+	}
+	proseX, _ := findHeaderCoords(fbFrame, "1·Prose")
+	refModel.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: proseX, Y: hdrY})
+	if refModel.State().RefTab != studio.RefTabProse {
+		t.Fatalf("expected click on 1·Prose to switch tab, got %v", refModel.State().RefTab)
+	}
+
+	// 3. Split Manuscript mouse focus click, resume-on-right-click when paused, and independent wheel scrolling.
+	splitModel := studio.NewModel(snap, studio.Options{
+		View:    studio.ViewManuscript,
+		Compare: "auto",
+		Width:   140,
+		Height:  18,
+	})
+	if !splitModel.State().SplitOpen || splitModel.State().FocusPane != studio.PaneRight {
+		t.Fatalf("expected Compare='auto' to open Split on PaneRight, got split=%v focus=%v",
+			splitModel.State().SplitOpen, splitModel.State().FocusPane)
+	}
+	splitFrame := studio.RenderFrame(snap, splitModel.State())
+	_, splitHdrY := findHeaderCoords(splitFrame, "1·Prose")
+	splitModel.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: 10, Y: splitHdrY + 3})
+	if splitModel.State().FocusPane != studio.PaneLeft {
+		t.Fatalf("expected left-half click to focus PaneLeft, got %v", splitModel.State().FocusPane)
+	}
+
+	// Start rewrite, pause with Esc, focus left, then click right half to resume INSERT.
+	splitModel.ExecuteJump(":rewrite")
+	splitModel.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	splitModel.Update(tea.KeyPressMsg{Code: 'h', Mod: tea.ModCtrl})
+	if !splitModel.State().DraftPaused || splitModel.State().FocusPane != studio.PaneLeft {
+		t.Fatalf("expected paused draft focused on PaneLeft, got paused=%v focus=%v",
+			splitModel.State().DraftPaused, splitModel.State().FocusPane)
+	}
+	splitModel.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: 110, Y: splitHdrY + 3})
+	if splitModel.State().FocusPane != studio.PaneRight ||
+		splitModel.State().DraftPaused || splitModel.State().Mode != studio.ModeInsert {
+		t.Fatalf("expected right-half click while paused to resume INSERT on PaneRight, got focus=%v paused=%v mode=%v",
+			splitModel.State().FocusPane, splitModel.State().DraftPaused, splitModel.State().Mode)
+	}
+	// Cleanly exit unmodified rewrite.
+	splitModel.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	splitModel.ExecuteJump(":q!")
+
+	// Independent wheel scrolling: left half scrolls RefScrollOffset (manual), right half scrolls Manuscript ParaIdx.
+	splitModel.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 10, Y: splitHdrY + 3})
+	splitModel.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 10, Y: splitHdrY + 3})
+	leftOff := splitModel.State().RefScrollOffset
+	if !splitModel.State().RefManualScroll || leftOff == 0 || splitModel.State().ParaIdx != 0 {
+		t.Fatalf(
+			"expected left-half wheel to scroll RefScrollOffset manually without moving ParaIdx, "+
+				"got manual=%v off=%d para=%d",
+			splitModel.State().RefManualScroll, leftOff, splitModel.State().ParaIdx,
+		)
+	}
+	splitModel.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 110, Y: splitHdrY + 3})
+	if splitModel.State().ParaIdx != 1 || splitModel.State().RefScrollOffset != leftOff {
+		t.Fatalf(
+			"expected right-half wheel to advance ParaIdx independently without fighting left pane, "+
+				"got para=%d off=%d (want %d)",
+			splitModel.State().ParaIdx, splitModel.State().RefScrollOffset, leftOff,
+		)
+	}
+}
+
+func TestPhase2Task5ReviewRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("discard prompt cleared by mouse resume so typing y inserts prose", func(t *testing.T) {
+		t.Parallel()
+		proj := setupStudioProject(t)
+		snap, err := studio.BuildDataSnapshot(proj, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := studio.NewModel(snap, studio.Options{
+			View:    studio.ViewManuscript,
+			Compare: "auto",
+			Width:   140,
+			Height:  24,
+		})
+		m.ExecuteJump(":rewrite")
+		for _, r := range " draft" {
+			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		m.ExecuteJump(":q!")
+		if !strings.Contains(m.State().StatusBanner, "Press y to discard") {
+			t.Fatalf("expected discard confirmation prompt, got %q", m.State().StatusBanner)
+		}
+
+		// Click right pane inside body to resume INSERT; confirmDiscard must be cleared.
+		frame := ansi.Strip(studio.RenderFrame(snap, m.State()))
+		hdrY := -1
+		for y, line := range strings.Split(frame, "\n") {
+			if strings.Contains(line, "1·Prose") {
+				hdrY = y
+				break
+			}
+		}
+		if hdrY < 0 {
+			t.Fatalf("expected split header row in frame:\n%s", frame)
+		}
+		m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: 110, Y: hdrY + 3})
+		if m.State().DraftPaused || m.State().Mode != studio.ModeInsert {
+			t.Fatalf("expected right-pane click to resume INSERT, got paused=%v mode=%v",
+				m.State().DraftPaused, m.State().Mode)
+		}
+
+		// Typing 'y' must insert 'y' into prose instead of discarding the rewrite!
+		m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+		if m.State().EditMode != studio.EditScene || !m.State().EditorDirty ||
+			!strings.HasSuffix(strings.TrimSpace(m.State().EditorLivePlain), "drafty") {
+			t.Fatalf(
+				"expected typing 'y' after mouse resume to keep EditScene and append 'y', "+
+					"got edit=%v dirty=%v plain=%q",
+				m.State().EditMode, m.State().EditorDirty, m.State().EditorLivePlain,
+			)
+		}
+	})
+
+	t.Run("palette Quit during active dirty EditScene pauses and blocks quit preserving lease", func(t *testing.T) {
+		t.Parallel()
+		proj := setupStudioProject(t)
+		snap, err := studio.BuildDataSnapshot(proj, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := studio.NewModel(snap, studio.Options{
+			View:   studio.ViewManuscript,
+			Width:  140,
+			Height: 24,
+		})
+		m.ExecuteJump(":rewrite")
+		for _, r := range " unsaved treasure" {
+			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+		if m.State().EditMode != studio.EditScene || !m.State().EditorDirty || m.State().DraftPaused {
+			t.Fatalf("expected active dirty EditScene, got edit=%v dirty=%v paused=%v",
+				m.State().EditMode, m.State().EditorDirty, m.State().DraftPaused)
+		}
+
+		// Open Command Palette and run Quit Studio.
+		m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+		for _, r := range "Quit Studio" {
+			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+		_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if cmd != nil {
+			t.Fatal("expected palette Quit during active dirty EditScene to be blocked (cmd == nil)")
+		}
+		st := m.State()
+		if st.EditMode != studio.EditScene || !st.DraftPaused || !st.EditorDirty {
+			t.Fatalf("expected dirty rewrite paused and preserved, got edit=%v paused=%v dirty=%v",
+				st.EditMode, st.DraftPaused, st.EditorDirty)
+		}
+		if !strings.Contains(st.EditorLivePlain, "unsaved treasure") {
+			t.Fatalf("expected unsaved prose preserved, got %q", st.EditorLivePlain)
+		}
+		if !strings.Contains(st.StatusBanner, "Unsaved rewrite") {
+			t.Fatalf("expected dirty rewrite guard banner, got %q", st.StatusBanner)
+		}
+		leases, err := lock.NewManager(proj.Root).ListLeases(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(leases) != 1 {
+			t.Fatalf("expected chapter edit lease preserved, got %+v", leases)
+		}
+	})
+
+	t.Run("standalone ViewReference resolving comment never clobbers studio-state.json", func(t *testing.T) {
+		t.Parallel()
+		proj := setupStudioProject(t)
+		if _, err := comments.AddComment(proj, core.Comment{
+			Scope: core.ScopeParagraph, TargetID: "sc-1-1", SceneNum: 1, ParagraphIdx: 0,
+			Kind: "comment", Author: "Editor", Body: "Trim opening.",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		wantState := studio.FocusState{
+			View:         studio.ViewManuscript,
+			ChapterID:    proj.Manifest.ChapterOrder[0],
+			SceneID:      "sc-1-1",
+			SceneNum:     1,
+			ParagraphIdx: 1,
+			QuickReview:  true,
+			Source:       "studio:manuscript",
+		}
+		if err := studio.SaveState(proj.Root, wantState); err != nil {
+			t.Fatal(err)
+		}
+
+		snap, err := studio.BuildDataSnapshot(proj, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := studio.NewModel(snap, studio.Options{
+			View:   studio.ViewReference,
+			Follow: true,
+			Width:  120,
+			Height: 24,
+		})
+		m.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
+		m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+		if m.State().StatusBanner != "resolved comment" {
+			t.Fatalf("expected resolved comment banner, got %q", m.State().StatusBanner)
+		}
+
+		gotState, ok, err := studio.LoadState(proj.Root)
+		if err != nil || !ok {
+			t.Fatalf("expected studio-state.json to remain readable, ok=%v err=%v", ok, err)
+		}
+		if gotState.View != studio.ViewManuscript || !gotState.QuickReview ||
+			gotState.Source != "studio:manuscript" || gotState.ParagraphIdx != 1 {
+			t.Fatalf("expected standalone ViewReference not to clobber studio-state.json, got %+v", gotState)
+		}
+	})
+
+	t.Run("WindowSizeMsg narrow shrink resets FocusPane and clamps oversized RefScrollOffset", func(t *testing.T) {
+		t.Parallel()
+		proj := setupStudioProject(t)
+		chID := proj.Manifest.ChapterOrder[0]
+		paras := make([]core.Paragraph, 12)
+		for i := range paras {
+			txt := "Line " + string(rune('A'+i)) + " of a long scene for scroll clamping verification."
+			paras[i] = core.Paragraph{Index: i, HTML: "<p>" + txt + "</p>", PlainText: txt}
+		}
+		if _, err := proj.SaveChapter(chID, []core.Scene{{
+			ID: "sc-1-1", ChapterID: chID, ChapterNum: 1, SceneInChap: 1, GlobalNum: 1,
+			Title: "Long", Paragraphs: paras,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := studio.BuildDataSnapshot(proj, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := studio.NewModel(snap, studio.Options{
+			View:    studio.ViewManuscript,
+			Compare: "pre-edit",
+			Width:   140,
+			Height:  16,
+		})
+		m.Update(tea.KeyPressMsg{Code: 'h', Mod: tea.ModCtrl})
+		m.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+		if m.State().FocusPane != studio.PaneLeft || m.State().RefScrollOffset <= 0 {
+			t.Fatalf("expected PaneLeft with scrolled RefScrollOffset>0, got focus=%v off=%d",
+				m.State().FocusPane, m.State().RefScrollOffset)
+		}
+
+		// Shrink width below minSplitWidth and expand height so old RefScrollOffset overflows maxOffset.
+		m.Update(tea.WindowSizeMsg{Width: 90, Height: 60})
+		if m.State().FocusPane != studio.PaneRight {
+			t.Fatalf("expected WindowSizeMsg < 100 to reset FocusPane to PaneRight, got %v", m.State().FocusPane)
+		}
+		if m.State().RefScrollOffset != 0 {
+			t.Fatalf("expected oversized RefScrollOffset clamped to 0 at height 60, got %d",
+				m.State().RefScrollOffset)
+		}
+	})
+
+	t.Run("deleting sole initial snapshot invalidates snapCache and reload refreshes RefResolved", func(t *testing.T) {
+		t.Parallel()
+		proj := setupStudioProject(t)
+		onlySnap, err := snapshot.CreateSnapshot(proj, "only")
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := studio.BuildDataSnapshot(proj, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := studio.NewModel(snap, studio.Options{
+			View:    studio.ViewManuscript,
+			Compare: onlySnap.Name,
+			Width:   140,
+			Height:  24,
+		})
+		if m.State().RefResolved.Mode != studio.BaselineSnapshot ||
+			m.State().RefResolved.SnapshotName != onlySnap.Name {
+			t.Fatalf("expected initial pinned snapshot %q, got %+v", onlySnap.Name, m.State().RefResolved)
+		}
+
+		// Delete the sole initial snapshot on disk and run a real tick sync.
+		if err := os.RemoveAll(onlySnap.Path); err != nil {
+			t.Fatal(err)
+		}
+		m.Update(m.Init()())
+		if m.State().RefResolved.Mode == studio.BaselineSnapshot ||
+			!strings.Contains(m.State().RefResolved.Warning, "not found") {
+			t.Fatalf("expected sole snapshot deletion to invalidate snapCache and fall back, got %+v",
+				m.State().RefResolved)
+		}
+
+		// Create a new snapshot and switch to auto; explicit :reload must refresh RefResolved.
+		m.ExecuteJump(":compare auto")
+		if m.State().RefResolved.Mode != studio.BaselinePreEdit {
+			t.Fatalf("expected auto baseline with no snapshots to resolve pre-edit, got %+v",
+				m.State().RefResolved)
+		}
+		freshSnap, err := snapshot.CreateSnapshot(proj, "fresh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.ExecuteJump(":reload")
+		if m.State().RefResolved.Mode != studio.BaselineSnapshot ||
+			m.State().RefResolved.SnapshotName != freshSnap.Name {
+			t.Fatalf("expected :reload to refresh RefResolved to %q, got %+v",
+				freshSnap.Name, m.State().RefResolved)
+		}
+	})
+
+	t.Run("footer click below body does not focus panes or resume paused draft", func(t *testing.T) {
+		t.Parallel()
+		proj := setupStudioProject(t)
+		snap, err := studio.BuildDataSnapshot(proj, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := studio.NewModel(snap, studio.Options{
+			View:    studio.ViewManuscript,
+			Compare: "pre-edit",
+			Width:   140,
+			Height:  20,
+		})
+		m.ExecuteJump(":rewrite")
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		m.Update(tea.KeyPressMsg{Code: 'h', Mod: tea.ModCtrl})
+		if !m.State().DraftPaused || m.State().FocusPane != studio.PaneLeft {
+			t.Fatalf("expected paused draft on PaneLeft, got paused=%v focus=%v",
+				m.State().DraftPaused, m.State().FocusPane)
+		}
+
+		// Click bottom footer row (Y = Height - 1 = 19) on the right side.
+		m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: 110, Y: 19})
+		if m.State().FocusPane != studio.PaneLeft || !m.State().DraftPaused || m.State().Mode != studio.ModeNormal {
+			t.Fatalf("expected footer click not to change focus or resume draft, got focus=%v paused=%v mode=%v",
+				m.State().FocusPane, m.State().DraftPaused, m.State().Mode)
+		}
+	})
 }

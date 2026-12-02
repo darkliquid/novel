@@ -12,7 +12,6 @@ import (
 
 const (
 	scrollbarGutter         = 2
-	topChromeTabCount       = 5
 	statsBodyHeaderLines    = 2
 	panelPadTopRows         = 1
 	bibleHeaderRowIdx       = 4
@@ -129,6 +128,9 @@ func topBarTitleLimit(width int) int {
 	if width > 0 && width < wideProgressThreshold {
 		limit = max(titleMinRunes, titleMaxRunes-(wideProgressThreshold-width)/bibleColSplitDivisor)
 	}
+	if width > 0 && width <= defaultWidth {
+		limit = min(limit, titleMinRunes)
+	}
 	return limit
 }
 
@@ -139,30 +141,6 @@ func topBarInteractiveBounds(
 	st ViewState,
 	width int,
 ) ([]xHitSpan, xHitSpan, xHitSpan) {
-	tabs := []struct {
-		mode  ViewMode
-		label string
-	}{
-		{ViewManuscript, "1:Manuscript"},
-		{ViewBible, "2:Bible"},
-		{ViewOutline, "3:Outline"},
-		{ViewStats, "4:Stats"},
-		{ViewSearch, "5:Search"},
-	}
-	prefixW := lipgloss.Width(pal.brand.Render("✦ STUDIO")) + 1 +
-		lipgloss.Width(pal.header.Render(truncateRunes(title, topBarTitleLimit(width)))) + 1
-	x := prefixW
-	tabSpans := make([]xHitSpan, topChromeTabCount)
-	for i, t := range tabs {
-		rendered := pal.tabIdle.Render(t.label)
-		if st.View == t.mode {
-			rendered = pal.tabActive.Render(t.label)
-		}
-		w := lipgloss.Width(rendered)
-		tabSpans[i] = xHitSpan{start: x, end: x + w}
-		x += w + 1
-	}
-
 	colLbl := pal.widthBadge.Render("col:" + FormatColumnWidthLabel(st.ColumnWidth, width))
 	followLbl := pal.followOff.Render("follow:OFF")
 	if st.Follow {
@@ -178,6 +156,24 @@ func topBarInteractiveBounds(
 	followW := lipgloss.Width(followLbl)
 	colSpan := xHitSpan{start: rx, end: rx + colW}
 	followSpan := xHitSpan{start: rx + colW + 1, end: rx + colW + 1 + followW}
+
+	tabs := topBarTabs(width)
+	prefixW := lipgloss.Width(pal.brand.Render("✦ STUDIO")) + 1 +
+		lipgloss.Width(pal.header.Render(truncateRunes(title, topBarTitleLimit(width)))) + 1
+	maxLeft := max(0, width-rightW-1)
+	x := prefixW
+	tabSpans := make([]xHitSpan, len(tabs))
+	for i, t := range tabs {
+		rendered := pal.tabIdle.Render(t.label)
+		if st.View == t.mode {
+			rendered = pal.tabActive.Render(t.label)
+		}
+		w := lipgloss.Width(rendered)
+		if x < maxLeft {
+			tabSpans[i] = xHitSpan{start: x, end: min(x+w, maxLeft)}
+		}
+		x += w + 1
+	}
 	return tabSpans, colSpan, followSpan
 }
 
@@ -221,6 +217,7 @@ func subBarLayerPillBounds(pal studioPalette, st ViewState) []xHitSpan {
 }
 
 func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
+	m.confirmDiscard = false
 	if m.state.PaletteOpen {
 		return m.handlePaletteMouseClick(msg)
 	}
@@ -243,12 +240,13 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	if isZenManuscript(m.state) {
 		bodyY = 0
 	}
-	if msg.Y >= bodyY {
-		if m.handleBodyClick(msg.X, msg.Y-bodyY, pal, width, colWidth, innerHeight) {
+	if msg.Y >= bodyY && msg.Y < bodyY+innerHeight {
+		if handled, cmd := m.handleBodyClick(msg.X, msg.Y-bodyY, pal, width, colWidth, innerHeight); handled {
 			m.state.LeaderPrefix = nil
 			m.syncMode()
 			m.keepManuscriptCursorVisible()
 			m.broadcastFocus()
+			return m, cmd
 		}
 	}
 	return m, nil
@@ -279,7 +277,7 @@ func (m *Model) handlePaletteMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.C
 }
 
 func (m *Model) hasActiveModalInput() bool {
-	return m.state.EditMode != EditNone || m.state.PromptMode != PromptNone ||
+	return (m.state.EditMode != EditNone && !m.state.DraftPaused) || m.state.PromptMode != PromptNone ||
 		m.bibleFilterInput.Focused() || m.searchInput.Focused() || m.jumpInput.Focused()
 }
 
@@ -300,13 +298,6 @@ func (m *Model) handleTopBarRowClick(x int, pal studioPalette, width int) bool {
 		title = m.snap.Project.Manifest.Title
 	}
 	tabSpans, colSpan, followSpan := topBarInteractiveBounds(pal, title, m.snap, m.state, width)
-	modes := []ViewMode{ViewManuscript, ViewBible, ViewOutline, ViewStats, ViewSearch}
-	for i, sp := range tabSpans {
-		if sp.contains(x) {
-			m.setView(modes[i])
-			return true
-		}
-	}
 	if colSpan.contains(x) {
 		m.cycleColumnWidth()
 		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
@@ -315,6 +306,13 @@ func (m *Model) handleTopBarRowClick(x int, pal studioPalette, width int) bool {
 	if followSpan.contains(x) {
 		m.state.Follow = !m.state.Follow
 		return true
+	}
+	tabs := topBarTabs(width)
+	for i, sp := range tabSpans {
+		if sp.contains(x) {
+			m.setView(tabs[i].mode)
+			return true
+		}
 	}
 	return false
 }
@@ -370,23 +368,25 @@ func centeredSpanLeftPad(termWidth, spanW int) int {
 	return max(0, (termWidth-spanW)/bibleColSplitDivisor)
 }
 
-func (m *Model) handleBodyClick(x, relY int, pal studioPalette, width, colWidth, innerHeight int) bool {
+func (m *Model) handleBodyClick(x, relY int, pal studioPalette, width, colWidth, innerHeight int) (bool, tea.Cmd) {
 	if m.snap == nil {
-		return false
+		return false, nil
 	}
 	switch m.state.View {
 	case ViewStats:
-		return m.handleStatsClick(x, relY, pal, width, colWidth)
+		return m.handleStatsClick(x, relY, pal, width, colWidth), nil
 	case ViewBible:
-		return m.handleBibleClick(x, relY, pal, width, colWidth, innerHeight)
+		return m.handleBibleClick(x, relY, pal, width, colWidth, innerHeight), nil
 	case ViewOutline:
-		return m.handleOutlineClick(x, relY, width, colWidth, innerHeight)
+		return m.handleOutlineClick(x, relY, width, colWidth, innerHeight), nil
 	case ViewSearch:
-		return m.handleSearchClick(x, relY, width, colWidth, innerHeight)
+		return m.handleSearchClick(x, relY, width, colWidth, innerHeight), nil
 	case ViewManuscript:
-		return m.handleManuscriptClick(x, relY)
+		return m.handleManuscriptClick(x, relY, pal, width, innerHeight)
+	case ViewReference:
+		return m.handleReferenceBodyClick(x, relY, pal, width, innerHeight, true), nil
 	}
-	return false
+	return false, nil
 }
 
 func (m *Model) handleStatsClick(x, relY int, pal studioPalette, width, colWidth int) bool {
@@ -603,12 +603,25 @@ func (m *Model) handleOutlineClick(x, relY, width, colWidth, innerHeight int) bo
 	start, end := windowRange(cursor, len(m.snap.Scenes), listLimit)
 	idx := relY - proseGutterWidth
 	if idx >= 0 && idx < end-start {
-		m.state.OutlineIdx = start + idx
-		m.state.SceneIdx = m.state.OutlineIdx
-		m.state.ParaIdx = 0
-		return true
+		return m.selectOutlineScene(start + idx)
 	}
 	return false
+}
+
+func (m *Model) selectOutlineScene(idx int) bool {
+	if idx != m.state.SceneIdx && m.hasDirtySceneRewrite() {
+		m.state.StatusBanner = dirtyRewriteGuardBanner
+		return false
+	}
+	sceneChanged := idx != m.state.SceneIdx
+	m.state.OutlineIdx = idx
+	m.state.SceneIdx = idx
+	m.state.ParaIdx = 0
+	m.state.ScrollOffset = 0
+	if sceneChanged {
+		m.refreshRefPaneState(true)
+	}
+	return true
 }
 
 func (m *Model) handleOutlineSplitClick(x, relY, spanW, leftPad, innerHeight int) bool {
@@ -632,11 +645,7 @@ func (m *Model) handleOutlineSplitClick(x, relY, spanW, leftPad, innerHeight int
 		m.activateCurrentItem(false)
 		return true
 	}
-	m.state.OutlineIdx = clicked
-	m.state.SceneIdx = clicked
-	m.state.ParaIdx = 0
-	m.state.ScrollOffset = 0
-	return true
+	return m.selectOutlineScene(clicked)
 }
 
 func (m *Model) handleOutlineCorkboardClick(x, relY, spanW, leftPad int) bool {
@@ -682,10 +691,7 @@ func (m *Model) handleOutlineCorkboardClick(x, relY, spanW, leftPad int) bool {
 			cardH = corkboardCardHeightSyn
 		}
 		if relY >= curY && relY < curY+cardH-1 {
-			m.state.OutlineIdx = scIdx
-			m.state.SceneIdx = scIdx
-			m.state.ParaIdx = 0
-			return true
+			return m.selectOutlineScene(scIdx)
 		}
 		curY += cardH
 	}
@@ -722,19 +728,90 @@ func (m *Model) handleSearchClick(x, relY, width, colWidth, innerHeight int) boo
 	return true
 }
 
-func (m *Model) handleManuscriptClick(x, relY int) bool {
-	if !m.state.SpineOpen || m.state.ZenMode || len(m.snap.Scenes) == 0 {
-		return false
+func (m *Model) handleManuscriptClick(x, relY int, pal studioPalette, width, innerHeight int) (bool, tea.Cmd) {
+	if isSplitLayoutActive(m.state, width) {
+		return m.handleSplitManuscriptClick(x, relY, pal, width, innerHeight)
 	}
-	width := max(defaultWidth, m.state.Width)
+	if !m.state.SpineOpen || m.state.ZenMode || len(m.snap.Scenes) == 0 {
+		return false, nil
+	}
 	if width < spineSplitMinWidth || x >= resolveSpineWidth(width) {
-		return false
+		return false, nil
 	}
 	if relY == panelPadTopRows {
 		m.state.SpineOpen = false
-		return true
+		return true, nil
 	}
-	return m.jumpSpineRowAt(relY)
+	return m.jumpSpineRowAt(relY), nil
+}
+
+func (m *Model) handleSplitManuscriptClick(
+	x, relY int,
+	pal studioPalette,
+	width, innerHeight int,
+) (bool, tea.Cmd) {
+	if relY < 0 || relY >= innerHeight {
+		return false, nil
+	}
+	leftW, _, ok := SplitRewriteWidths(width)
+	if !ok {
+		return false, nil
+	}
+	if x < leftW {
+		wasFocused := m.state.FocusPane == PaneLeft
+		m.state.FocusPane = PaneLeft
+		m.handleReferenceBodyClick(x, relY, pal, leftW, innerHeight, wasFocused)
+		return true, nil
+	}
+	if x < leftW+splitGutterWidth {
+		return false, nil
+	}
+	m.state.FocusPane = PaneRight
+	if m.state.DraftPaused && isSceneRewriteMode(m.state.EditMode) {
+		return true, m.resumeSceneRewrite()
+	}
+	return true, nil
+}
+
+func (m *Model) handleReferenceBodyClick(
+	x, relY int,
+	pal studioPalette,
+	paneW, innerHeight int,
+	wasFocused bool,
+) bool {
+	if relY < 0 || relY >= innerHeight {
+		return false
+	}
+	if relY == 0 {
+		tabs := [refTabCount]RefTab{RefTabProse, RefTabFeedback, RefTabContext}
+		spans := refTabHitSpans(pal, wasFocused, m.state.RefTab)
+		for i, sp := range spans {
+			if i < len(tabs) && sp.contains(x) {
+				m.setRefTab(tabs[i])
+				return true
+			}
+		}
+		return false
+	}
+	if relY < refPaneHeaderLines || m.state.RefTab != RefTabFeedback || m.snap == nil || len(m.snap.Scenes) == 0 {
+		return false
+	}
+	availLines := max(1, innerHeight-refPaneHeaderLines)
+	contentW := max(1, paneW-scrollbarGutter)
+	sv := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
+	starts, ends, totalLines := refFeedbackItemLineBounds(pal, sv, m.state.RefFeedbackIdx, contentW)
+	if len(starts) == 0 {
+		return false
+	}
+	scrollOff := clampRange(m.state.RefScrollOffset, 0, max(0, totalLines-availLines))
+	lineIdx := scrollOff + (relY - refPaneHeaderLines)
+	for i := range starts {
+		if lineIdx >= starts[i] && lineIdx < ends[i] {
+			m.state.RefFeedbackIdx = i
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Model) jumpSpineRowAt(relY int) bool {
@@ -817,6 +894,8 @@ func (m *Model) handleMouseWheelMsg(msg tea.MouseWheelMsg) *Model {
 				m.state.SearchIdx = clampIndex(m.state.SearchIdx+delta, len(hits))
 			}
 		}
+	case ViewReference:
+		m.scrollRefPane(delta)
 	}
 	m.broadcastFocus()
 	return m
@@ -827,6 +906,12 @@ func (m *Model) handleManuscriptWheel(msg tea.MouseWheelMsg, delta int) {
 		return
 	}
 	width := max(defaultWidth, m.state.Width)
+	if isSplitLayoutActive(m.state, width) {
+		if leftW, _, ok := SplitRewriteWidths(width); ok && msg.X < leftW {
+			m.scrollRefPane(delta)
+			return
+		}
+	}
 	if m.state.SpineOpen && !m.state.ZenMode && width >= spineSplitMinWidth && msg.X < resolveSpineWidth(width) {
 		m.stepScene(delta)
 		m.keepManuscriptCursorVisible()

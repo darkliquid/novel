@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
@@ -51,6 +52,9 @@ const (
 	paletteRowGapWidth     = 2
 	configMigrateFilePerm  = 0o600
 	themeTitleWordCapSplit = "-"
+
+	fixedComparePaletteEntries = 2
+	actionPrefixCompare        = "compare:"
 )
 
 // StudioMode identifies the active modal input state of novel studio.
@@ -153,6 +157,56 @@ func BuildPaletteEntries(km studioKeyMap, extraDynamic []PaletteEntry) []Palette
 
 	out = append(out, extraDynamic...)
 	return out
+}
+
+// BuildSnapshotPaletteEntries builds dynamic Command Palette compare entries for auto,
+// pre-edit, and every available project snapshot.
+func BuildSnapshotPaletteEntries(snaps []snapshot.Info) []PaletteEntry {
+	out := make([]PaletteEntry, 0, len(snaps)+fixedComparePaletteEntries)
+	out = append(out,
+		PaletteEntry{
+			ActionID: actionPrefixCompare + baselineAutoText,
+			Category: catCompare,
+			Title:    "Compare: Auto (Latest Snapshot)",
+			Keywords: "compare baseline snapshot latest auto reference diff",
+			Shortcut: ":compare " + baselineAutoText,
+		},
+		PaletteEntry{
+			ActionID: actionPrefixCompare + baselinePreEditText,
+			Category: catCompare,
+			Title:    "Compare: Pre-Edit Baseline",
+			Keywords: "compare baseline pre-edit original reference diff",
+			Shortcut: ":compare " + baselinePreEditText,
+		},
+	)
+	for _, info := range snaps {
+		if strings.TrimSpace(info.Name) == "" {
+			continue
+		}
+		out = append(out, PaletteEntry{
+			ActionID: actionPrefixCompare + info.Name,
+			Category: catCompare,
+			Title:    formatSnapshotPaletteTitle(info),
+			Keywords: strings.TrimSpace(fmt.Sprintf("compare snapshot baseline reference %s %s", info.Name, info.Kind)),
+			Shortcut: ":compare " + info.Name,
+		})
+	}
+	return out
+}
+
+func formatSnapshotPaletteTitle(info snapshot.Info) string {
+	title := "Compare Snapshot: " + info.Name
+	kind := strings.TrimSpace(info.Kind)
+	switch {
+	case kind != "" && info.TotalWords > 0:
+		return fmt.Sprintf("%s (%s, %dw)", title, kind, info.TotalWords)
+	case kind != "":
+		return fmt.Sprintf("%s (%s)", title, kind)
+	case info.TotalWords > 0:
+		return fmt.Sprintf("%s (%dw)", title, info.TotalWords)
+	default:
+		return title
+	}
 }
 
 func isPaletteSkippedAction(actionID string) bool {
@@ -679,6 +733,8 @@ func modalNormalCoreKeys(leaderKey string) map[string]string {
 		"0":      "scene_start",
 		"$":      "scene_end",
 		"ctrl+p": actionCommandPalette,
+		"ctrl+h": actionFocusLeft,
+		"ctrl+l": actionFocusRight,
 	}
 	if leaderKey != "" {
 		coreKeys[leaderKey] = actionLeader
