@@ -11,33 +11,33 @@ vale = "3.24.0"
 [tasks.build]
 description = "Build the static pure-Go novel binary"
 run = "mkdir -p .tmp && go build -trimpath -o novel ./cmd/novel"
-sources = ["**/*.go", "pkg/lint/assets/**/*"]
+sources = ["**/*.go", "pkg/lint/assets/**/*", "pkg/lint/forensic/rules/**/*", "pkg/skills/assets/**/*"]
 outputs = ["novel"]
 
 [tasks.test]
 description = "Run unit and integration tests"
 run = "mkdir -p .tmp && go test -v -count=1 ./..."
-sources = ["**/*.go", "pkg/lint/assets/**/*"]
+sources = ["**/*.go", "pkg/lint/assets/**/*", "pkg/lint/forensic/rules/**/*", "pkg/skills/assets/**/*"]
 
 [tasks.race]
 description = "Run pure-Go data race detection tests (CGO_ENABLED=0)"
 run = "mkdir -p .tmp && racedetector test -short -count=1 ./..."
-sources = ["**/*.go", "pkg/lint/assets/**/*"]
+sources = ["**/*.go", "pkg/lint/assets/**/*", "pkg/lint/forensic/rules/**/*", "pkg/skills/assets/**/*"]
 
 [tasks.e2e]
 description = "Run the 7-act multi-author end-to-end test suite"
 run = "mkdir -p .tmp && go test -v -count=1 ./pkg/e2e/..."
-sources = ["**/*.go", "pkg/lint/assets/**/*"]
+sources = ["**/*.go", "pkg/lint/assets/**/*", "pkg/lint/forensic/rules/**/*", "pkg/skills/assets/**/*"]
 
 [tasks.demo]
 description = "Record the split-pane multi-author product demo to docs/demo"
 run = "mkdir -p .tmp docs/demo && go build -trimpath -o novel ./cmd/novel && ./novel demo --out-dir docs/demo"
-sources = ["**/*.go", "pkg/lint/assets/**/*"]
+sources = ["**/*.go", "pkg/lint/assets/**/*", "pkg/lint/forensic/rules/**/*", "pkg/skills/assets/**/*"]
 
 [tasks.studio-demo]
 description = "Record the interactive novel studio TUI demo to docs/demo"
 run = "mkdir -p .tmp docs/demo && go build -trimpath -o novel ./cmd/novel && ./novel demo --studio --out-dir docs/demo"
-sources = ["**/*.go", "pkg/lint/assets/**/*"]
+sources = ["**/*.go", "pkg/lint/assets/**/*", "pkg/lint/forensic/rules/**/*", "pkg/skills/assets/**/*"]
 
 [tasks.fuzz]
 description = "Run fuzz smoke tests on parsers, linker, and comment re-anchoring"

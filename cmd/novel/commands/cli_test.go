@@ -3,11 +3,13 @@ package commands_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/interop"
+	"github.com/darkliquid/novel/pkg/lint/forensic"
 	"github.com/darkliquid/novel/pkg/skills"
 	"github.com/darkliquid/novel/pkg/stats"
 	"github.com/darkliquid/novel/pkg/storage"
@@ -71,5 +73,44 @@ func TestExportEPUBAndSiblingSDRSync(t *testing.T) {
 	}
 	if res.Created != 1 || res.Unmatched != 0 {
 		t.Fatalf("unexpected sync result: %+v", res)
+	}
+}
+
+func TestForensicLintProjectAndFailOnGate(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "forensic-cli")
+	proj, err := storage.InitProject(dir, "Forensic Smoke", "Author", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chID := proj.Manifest.ChapterOrder[0]
+	if _, err := proj.SaveChapter(chID, []core.Scene{{
+		ID: chID + "#s1",
+		Paragraphs: []core.Paragraph{
+			{
+				HTML:      `<p>No warning, no mercy—just silence. Not a single lamp burned—only shadows remained—still and sharp.</p>`,
+				PlainText: `No warning, no mercy—just silence. Not a single lamp burned—only shadows remained—still and sharp.`,
+			},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := forensic.AnalyzeProject(proj, forensic.Options{IncludeDossiers: true})
+	if err != nil {
+		t.Fatalf("AnalyzeProject: %v", err)
+	}
+	if rep.Verdict != forensic.VerdictFail {
+		t.Fatalf("expected failing verdict on high-tell sample, got %q", rep.Verdict)
+	}
+	if !forensic.ShouldFailExit(rep.Verdict, forensic.FailOnFail) {
+		t.Fatal("expected ShouldFailExit(fail, fail) to be true")
+	}
+	if forensic.ShouldFailExit(rep.Verdict, forensic.FailOnNone) {
+		t.Fatal("expected ShouldFailExit(fail, none) to be false")
+	}
+	out := forensic.FormatText(rep)
+	if !strings.Contains(out, "negative_parallelism") || !strings.Contains(out, "Verdict: FAIL") {
+		t.Fatalf("unexpected FormatText output:\n%s", out)
 	}
 }

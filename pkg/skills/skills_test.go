@@ -16,8 +16,8 @@ func TestListGetAndExportSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(all) != 7 {
-		t.Fatalf("expected 7 embedded skills, got %d", len(all))
+	if len(all) != 8 {
+		t.Fatalf("expected 8 embedded skills, got %d", len(all))
 	}
 
 	byShort, err := skills.Get("writer")
@@ -36,13 +36,31 @@ func TestListGetAndExportSkills(t *testing.T) {
 		t.Fatalf("unexpected drafter skill: %+v", byFull)
 	}
 
+	hygiene, err := skills.Get("prose-hygiene")
+	if err != nil {
+		t.Fatalf("Get(prose-hygiene): %v", err)
+	}
+	if hygiene.Name != "novel-prose-hygiene" || len(hygiene.References) != 1 {
+		t.Fatalf("unexpected prose-hygiene skill: %+v", hygiene)
+	}
+	ref, err := hygiene.GetReference("references/forensic-audit-gate.md")
+	if err != nil {
+		t.Fatalf("GetReference: %v", err)
+	}
+	if !strings.Contains(ref.Content, "novel lint forensic") || !strings.Contains(ref.Content, "forensic_lint") {
+		t.Fatalf("unexpected forensic-audit-gate content: %q", ref.Content)
+	}
+	if _, missingErr := hygiene.GetReference("references/nonexistent.md"); missingErr == nil {
+		t.Fatal("expected error for missing reference")
+	}
+
 	dest := t.TempDir()
-	written, err := skills.Export(dest, []string{"drafter", "novel-dev-editor"})
+	written, err := skills.Export(dest, []string{"drafter", "novel-dev-editor", "prose-hygiene"})
 	if err != nil {
 		t.Fatalf("Export: %v", err)
 	}
-	if len(written) != 2 {
-		t.Fatalf("expected 2 exported skills, got %d", len(written))
+	if len(written) != 4 {
+		t.Fatalf("expected 4 exported files (3 SKILL.md + 1 reference), got %d: %v", len(written), written)
 	}
 	for _, p := range written {
 		if _, statErr := os.Stat(p); statErr != nil {
@@ -51,5 +69,10 @@ func TestListGetAndExportSkills(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(dest, "novel-drafter", "SKILL.md")); statErr != nil {
 		t.Fatalf("expected novel-drafter/SKILL.md: %v", statErr)
+	}
+	if _, statErr := os.Stat(
+		filepath.Join(dest, "novel-prose-hygiene", "references", "forensic-audit-gate.md"),
+	); statErr != nil {
+		t.Fatalf("expected novel-prose-hygiene/references/forensic-audit-gate.md: %v", statErr)
 	}
 }

@@ -1,0 +1,835 @@
+version: 1
+language: en
+stemmer: english
+
+quote_pairs:
+  - ["“", "”"]
+  - ["\"", "\""]
+
+abbreviations:
+  - "Mr."
+  - "Mrs."
+  - "Ms."
+  - "Mx."
+  - "Dr."
+  - "St."
+  - "Prof."
+  - "Sgt."
+  - "Lt."
+  - "Capt."
+  - "Det."
+  - "Insp."
+  - "Col."
+  - "Gen."
+  - "Rev."
+  - "Jr."
+  - "Sr."
+  - "vs."
+  - "etc."
+  - "e.g."
+  - "i.e."
+  - "a.m."
+  - "p.m."
+  - "U.S."
+  - "U.K."
+
+stopwords:
+  - a
+  - about
+  - above
+  - across
+  - after
+  - again
+  - against
+  - all
+  - almost
+  - along
+  - already
+  - also
+  - always
+  - am
+  - among
+  - an
+  - and
+  - another
+  - any
+  - anyone
+  - anything
+  - are
+  - around
+  - as
+  - at
+  - away
+  - back
+  - be
+  - because
+  - been
+  - before
+  - behind
+  - being
+  - below
+  - beneath
+  - beside
+  - between
+  - beyond
+  - both
+  - but
+  - by
+  - came
+  - can
+  - could
+  - did
+  - do
+  - does
+  - down
+  - during
+  - each
+  - either
+  - enough
+  - even
+  - every
+  - everyone
+  - everything
+  - except
+  - for
+  - from
+  - get
+  - got
+  - had
+  - has
+  - have
+  - he
+  - her
+  - here
+  - hers
+  - herself
+  - him
+  - himself
+  - his
+  - how
+  - however
+  - i
+  - if
+  - in
+  - inside
+  - instead
+  - into
+  - is
+  - it
+  - its
+  - itself
+  - just
+  - like
+  - made
+  - make
+  - me
+  - might
+  - more
+  - most
+  - much
+  - must
+  - my
+  - myself
+  - near
+  - neither
+  - never
+  - no
+  - not
+  - nothing
+  - now
+  - of
+  - off
+  - on
+  - once
+  - one
+  - only
+  - onto
+  - or
+  - other
+  - our
+  - out
+  - outside
+  - over
+  - own
+  - past
+  - perhaps
+  - really
+  - same
+  - said
+  - several
+  - she
+  - should
+  - since
+  - so
+  - some
+  - someone
+  - something
+  - somewhere
+  - still
+  - such
+  - than
+  - that
+  - the
+  - their
+  - them
+  - themselves
+  - then
+  - there
+  - these
+  - they
+  - this
+  - those
+  - though
+  - through
+  - throughout
+  - to
+  - too
+  - toward
+  - towards
+  - under
+  - underneath
+  - unless
+  - until
+  - up
+  - upon
+  - us
+  - very
+  - was
+  - way
+  - we
+  - well
+  - were
+  - what
+  - whatever
+  - when
+  - whenever
+  - where
+  - wherever
+  - which
+  - while
+  - who
+  - whom
+  - why
+  - will
+  - with
+  - within
+  - without
+  - would
+  - you
+  - your
+  - yourself
+
+personal_pronouns:
+  - i
+  - he
+  - she
+  - we
+  - they
+  - you
+  - who
+  - someone
+  - somebody
+  - nobody
+  - everyone
+  - man
+  - woman
+  - boy
+  - girl
+
+irregular_lemmas:
+  clung: cling
+  spat: spit
+  sat: sit
+  said: say
+  spoke: speak
+  spoken: speak
+  kept: keep
+  held: hold
+  felt: feel
+  knew: know
+  thought: think
+  heard: hear
+  saw: see
+  seen: see
+
+rules:
+  - id: participial_tails
+    name: "Trailing ', [verb]ing' clauses"
+    category: syntax
+    scope: narrative
+    kind: regex
+    patterns:
+      - ',\s+([\p{L}]{3,}ing)\b[^.!?\n]{0,80}[.!?…]'
+    capture_word_group: 1
+    exclude_words:
+      - during
+      - including
+      - regarding
+      - concerning
+      - morning
+      - evening
+      - ceiling
+      - nothing
+      - something
+      - anything
+      - everything
+      - building
+      - wedding
+      - meeting
+      - feeling
+      - meaning
+      - warning
+      - lighting
+      - railing
+      - landing
+      - bedding
+      - clothing
+      - crossing
+      - drawing
+      - ending
+      - footing
+      - heading
+      - herring
+      - lodging
+      - opening
+      - painting
+      - parking
+      - paving
+      - pudding
+      - reading
+      - rigging
+      - setting
+      - shilling
+      - siding
+      - stocking
+      - thing
+      - timing
+      - training
+      - wiring
+      - writing
+    unit: per_10k
+    direction: max
+    ceiling: 75.0
+    target: 60.0
+    weight: 2
+    why: "Excessive trailing participial clauses produce a mechanical, uniform sentence cadence."
+    guidance: "Convert trailing ', [verb]ing' tails into concrete finite verbs or separate sentences; restructure syntax rather than swapping synonyms."
+
+  - id: mid_quote_choreography
+    name: "Mid-quote action choreography"
+    category: dialogue
+    scope: full
+    kind: regex
+    patterns:
+      - '[”"][^.!?\n]{0,50}\b(?:said|asked|replied|answered|muttered|snapped|murmured|whispered|called|added|continued|growled|sighed|grunted|barked|breathed)\s*,\s*([\p{L}]{3,}ing)\b[^\n]{0,80}[“"]'
+    capture_word_group: 1
+    exclude_words:
+      - during
+      - morning
+      - evening
+      - nothing
+      - something
+      - anything
+      - everything
+    unit: per_10k
+    direction: max
+    ceiling: 28.0
+    target: 22.0
+    weight: 2
+    why: "Automatic stage-blocking inside split quotes interrupts spoken rhythm and feels choreographed."
+    guidance: "Let rapid dialogue run naked or with plain 'said' for 3-6 lines; keep mid-quote blocking only when movement shifts subtext or power."
+
+  - id: em_dashes
+    name: "Em-dashes (—)"
+    category: punctuation
+    scope: full
+    kind: regex
+    patterns:
+      - '—|--'
+    unit: per_10k
+    direction: max
+    ceiling: 40.0
+    target: 32.0
+    weight: 2
+    why: "Over-reliance on em-dashes flattens syntactic variety and is a strong AI-prose rhythm tell."
+    guidance: "Replace non-essential em-dashes with full stops, commas, or reordered clauses; reserve em-dashes for abrupt interruptions and pivots."
+
+  - id: narrative_colons
+    name: "Narrative colons"
+    category: punctuation
+    scope: narrative
+    kind: regex
+    patterns:
+      - '[\p{L}]+:\s+'
+    exclude_patterns:
+      - '\b\d{1,2}:\d{2}(?::\d{2})?\b'
+      - '(?i)\b(?:https?|ftp|mailto):\S*'
+      - '\b\d+:\d+\b'
+      - '(?m)^\s*(?:@[\p{L}0-9_.-]{1,24}|[A-Z][\p{L}0-9_.-]{1,18}):\s+'
+    unit: per_10k
+    direction: max
+    ceiling: 18.0
+    target: 14.0
+    weight: 1
+    why: "Frequent rhetorical colons create an essayistic 'setup: punchline' cadence in narrative prose."
+    guidance: "Rewrite rhetorical colons as full stops, subordinate clauses, or direct concrete imagery; keep colons for readouts, quotes, or true lists."
+
+  - id: speech_tag_adverbs
+    name: "Speech-tag adverbs & tone adjectives"
+    category: dialogue
+    scope: dialogue_adjacent
+    kind: regex
+    dialogue_window_tokens: 12
+    patterns:
+      - '(?i)\b(?:said|asked|replied|answered|whispered|murmured|muttered|snapped|shouted|yelled|called|added|continued|growled|hissed|sighed|grunted|groaned|breathed)\s+([\p{L}]{3,}ly)\b'
+      - '(?i)\b([\p{L}]{3,}ly)\s+(?:said|asked|replied|answered|whispered|murmured|muttered|snapped|shouted|yelled)\b'
+      - '(?i)\b(?:said|asked|replied|answered|spoke|whispered|muttered|murmured)\s+(?:low|flat|dry|soft|quiet|plain|cool|even|sharp|cold|hard|stiff|tight|short|blunt|hoarse|thick|rough|bright|warm)\b'
+    capture_word_group: 1
+    exclude_words:
+      - only
+      - early
+      - family
+      - reply
+      - belly
+      - ally
+      - tally
+      - rally
+      - daily
+      - silly
+      - jolly
+      - billy
+      - kelly
+      - molly
+      - sally
+      - holly
+      - emily
+      - lily
+    unit: per_10k
+    direction: max
+    ceiling: 2.0
+    target: 1.0
+    weight: 2
+    why: "Manner adverbs and tone adjectives on speech tags tell the reader how to hear a line instead of letting the dialogue carry its own tone."
+    guidance: "Cut the adverb or tone adjective and let word choice, subtext, or a brief concrete action convey attitude."
+
+  - id: expressive_vocal_tags
+    name: "Expressive vocal tags"
+    category: dialogue
+    scope: dialogue_adjacent
+    kind: lexicon
+    dialogue_window_tokens: 12
+    terms:
+      - grunt
+      - mutter
+      - snap
+      - murmur
+      - croak
+      - hiss
+      - spit
+      - pant
+      - bark
+      - growl
+      - rasp
+      - snarl
+      - wheeze
+      - scoff
+      - sneer
+    exact_terms:
+      - breathed
+      - breathing
+    unit: per_10k
+    direction: max
+    ceiling: 22.0
+    target: 16.0
+    weight: 1
+    why: "Heavy use of theatrical vocal tags turns dialogue into melodrama and fatigues the reader."
+    guidance: "Default to plain 'said', 'asked', or unattributed exchanges; reserve expressive vocal verbs for genuine acoustic shifts."
+
+  - id: negative_parallelism
+    name: "'no X, no Y' / negative parallelism"
+    category: syntax
+    scope: narrative
+    kind: regex
+    patterns:
+      - '(?i)\bno\s+[^,.!?\n]{1,30},\s+no\s+[^,.!?\n]{1,30}[,—–-]\s*(?:just|only)\b'
+      - '(?i)\bno\s+[^.!?\n]{1,25}\.\s+no\s+[^.!?\n]{1,25}\.\s+(?:just|only)\b'
+      - '(?i)\bnot\s+[^.!?\n]{1,40}(?:—|--)\s*just\b'
+      - '(?i)\bnot\s+(?:one|a\s+single)\b'
+      - '(?i)\bnot\s+(?:just|merely|only)\s+[^.!?\n]{1,60},\s*but\b'
+      - '(?i)\b(?:it\s+)?wasn[''’]t\s+just\s+[^.!?\n]{1,60},\s*it\s+was\b'
+    unit: per_10k
+    direction: max
+    ceiling: 2.5
+    target: 1.5
+    weight: 3
+    why: "Symmetrical negation formulas ('no X, no Y—just Z', 'not just A, but B') are a signature LLM rhetorical tic."
+    guidance: "State directly what is present instead of defining it by what is absent; reserve negation symmetry for one or two landmark turns."
+
+  - id: short_fragments
+    name: "Short fragments (≤ 4 words)"
+    category: structure
+    scope: narrative
+    kind: metric
+    metric: short_fragments
+    max_words: 4
+    unit: pct
+    direction: range
+    target_min: 12.0
+    target_max: 16.0
+    ceiling: 18.0
+    weight: 1
+    why: "Overusing clipped fragments across quiet or reflective scenes creates staccato, synthetic pacing."
+    guidance: "Keep short fragments concentrated in high-velocity action or shock beats; combine choppy fragments into fuller clauses in quiet scenes."
+
+  - id: subordination_crutches
+    name: "Subordination crutches"
+    category: syntax
+    scope: narrative
+    kind: regex
+    patterns:
+      - '(?i)\b(?:without|before)\s+([\p{L}]{3,}ing)\b'
+      - '(?i)\bwhile\s+(?:he|she|they|i|we|you|[A-Z][\p{L}''’-]{1,20}|(?:the|his|her|their)\s+[\p{L}]{2,20})\s+(?:[\p{L}]{3,}ed|sat|stood|ran|held|kept|took|gave|made|came|went|saw|heard|felt|knew|told|spoke|drew|drove|rode|wrote|read|slept|woke|lit|led|hid|dug|cut|set|put|let|got|left|lost|sent|spent|built|bent|lent|meant|dealt|burst|cast|hit|hurt|shut|split|spread|swung|clung|hung|flung|slung|wrung|struck|stuck|spun|won|shook|broke|chose|froze|stole|wore|tore|swore|bore|flew|grew|threw|blew|fell|beat|bit|ate|drank|sang|sank|sprang|swam|began|rang|shrank|brought|bought|caught|fought|sought|taught|thought)\b'
+    capture_word_group: 1
+    exclude_words:
+      - warning
+      - feeling
+      - meaning
+      - morning
+      - evening
+      - nothing
+      - something
+      - anything
+      - everything
+      - building
+      - meeting
+      - wedding
+    unit: per_10k
+    direction: max
+    ceiling: 14.0
+    target: 10.0
+    weight: 1
+    why: "Habitual 'without [verb]ing', 'before [verb]ing', and 'while [subj] [verb]ed' chains create repetitive simultaneous-action syntax."
+    guidance: "Sequence actions cleanly in separate finite sentences or cut redundant simultaneous beats."
+
+  - id: gritty_monosyllables
+    name: "Core gritty monosyllables (13 adj)"
+    category: lexical
+    scope: narrative
+    kind: lexicon
+    exact_terms:
+      - hard
+      - harder
+      - hardest
+      - sharp
+      - sharper
+      - sharpest
+      - cold
+      - colder
+      - coldest
+      - clean
+      - cleaner
+      - cleanest
+      - thin
+      - thinner
+      - thinnest
+      - tight
+      - tighter
+      - tightest
+      - dry
+      - drier
+      - driest
+      - dryer
+      - pale
+      - paler
+      - palest
+      - flat
+      - flatter
+      - flattest
+      - dull
+      - duller
+      - dullest
+      - raw
+      - rawer
+      - rawest
+      - steady
+      - steadier
+      - steadiest
+      - neat
+      - neater
+      - neatest
+    exclude_patterns:
+      - '(?i)\b(?:a|the|my|his|her|their|our|your|this|that|one|small|tiny|upstairs|downstairs|basement|rented|empty)\s+flat\b'
+      - '(?i)\b(?:a|the)\s+cold\b'
+      - '(?i)\bto\s+(?:clean|dry|thin|steady)\b'
+      - '(?i)\b(?:clean|dry)\s+(?:up|off|out|down|the|his|her|their|my|your|it|them)\b'
+    unit: per_10k
+    direction: max
+    ceiling: 75.0
+    target: 60.0
+    weight: 1
+    why: "Over-saturation of a tiny pool of gritty monosyllabic adjectives ('hard', 'sharp', 'cold', 'tight', 'flat') makes prose texture repetitive."
+    guidance: "Replace default gritty modifiers with scene-specific physical nouns, verbs, or fresh sensory particulars."
+
+  - id: crisp_mechanical_verbs
+    name: "Crisp mechanical verbs + 'straight/clean [prep]'"
+    category: lexical
+    scope: narrative
+    kind: lexicon
+    terms:
+      - snap
+      - crack
+      - click
+      - hiss
+      - hum
+      - cling
+      - peel
+      - slice
+      - scrape
+      - rattle
+      - tap
+      - brace
+      - coil
+      - whip
+    patterns:
+      - '(?i)\b(?:straight|clean)\s+(?:into|through|across|over|off|out|down|up|past|against|from|to)\b'
+    unit: per_10k
+    direction: max
+    ceiling: 45.0
+    target: 35.0
+    weight: 1
+    why: "A narrow palette of staccato mechanical verbs ('snapped', 'clicked', 'scraped', 'coiled') makes physical action read like a template."
+    guidance: "Vary physical blocking verbs and cut repetitive 'straight/clean [preposition]' intensifiers."
+
+  - id: somatic_anatomy
+    name: "Somatic anatomy cluster"
+    category: lexical
+    scope: narrative
+    kind: lexicon
+    terms:
+      - rib
+      - sternum
+      - spine
+      - collarbone
+      - jaw
+      - knuckle
+      - throat
+      - palm
+      - shoulder
+    unit: per_10k
+    direction: max
+    ceiling: 35.0
+    target: 28.0
+    weight: 1
+    why: "Repeated anatomical stress cues ('jaw', 'knuckles', 'sternum', 'throat') substitute stock physical shorthand for genuine character reaction."
+    guidance: "Express internal shifts through decisions, understated dialogue, and outward interaction with the scene instead of anatomy beats."
+
+  - id: exact_telemetry
+    name: "Exact telemetry & micro-counts"
+    category: lexical
+    scope: narrative
+    kind: regex
+    patterns:
+      - '(?i)\b(?:half\s+an?|a\s+quarter(?:\s+of\s+an?)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|\d+(?:\.\d+)?)\s+(?:inch(?:es)?|feet|foot|paces?|yards?|met(?:er|re)s?|centimet(?:er|re)s?|millimet(?:er|re)s?|miles?|steps?|seconds?|minutes?|beats?)\b'
+      - '(?i)\b(?:twice|thrice|three\s+times|four\s+times)\b'
+      - '(?:[£$€]\s?\d+(?:,\d{3})*(?:\.\d{1,2})?|\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|hundred)\s+(?:pounds?|pence|dollars?|cents?|quid|bucks?|euros?)\b)'
+    unit: per_10k
+    direction: max
+    ceiling: 25.0
+    target: 18.0
+    weight: 1
+    why: "Stacking exact distances, timed silence counts, and routine prices gives narration an artificial telemetry feel."
+    guidance: "Use natural human approximation ('a few paces', 'half an hour') unless forensic precision directly serves the plot."
+
+  - id: passive_sat_props
+    name: "Passive 'sat' prop staging"
+    category: staging
+    scope: narrative
+    kind: regex
+    suppress_after_character: true
+    patterns:
+      - '(?i)\bsat\s+(?:on|in|by|beside|behind|beneath|under|against|flush|bolted|fused|strapped|half-full|empty|quiet|dark)\b'
+    unit: per_10k
+    direction: max
+    ceiling: 4.0
+    target: 2.5
+    weight: 1
+    why: "Describing inanimate props with 'sat on/beside/under' produces static set-dressing prose."
+    guidance: "Place objects through character interaction, sightline, or specific physical verbs ('wedged', 'tilted', 'bolted', 'leaned')."
+
+  - id: triadic_lists
+    name: "Triadic concrete lists (A, B, and C)"
+    category: syntax
+    scope: narrative
+    kind: regex
+    patterns:
+      - '(?i)\b[\p{L}][\p{L}''’-]{0,20}(?:\s+[\p{L}''’-]{1,20}){0,3},\s+[\p{L}][\p{L}''’-]{0,20}(?:\s+[\p{L}''’-]{1,20}){0,3},?\s+and\s+[\p{L}][\p{L}''’-]{0,20}(?:\s+[\p{L}''’-]{1,20}){0,3}\b'
+    exclude_patterns:
+      - '(?i)\b(?:said|asked|replied|answered|whispered|muttered|snapped)\b'
+    unit: per_10k
+    direction: max
+    ceiling: 12.0
+    target: 9.0
+    weight: 1
+    why: "Habitual rule-of-three noun/smell/sound chains telegraph synthetic rhythm."
+    guidance: "Anchor beats with one telling concrete detail—or vary between single images, pairs, and occasional lists."
+
+  - id: incidental_colour_fabric
+    name: "Incidental colour/fabric tagging"
+    category: lexical
+    scope: narrative
+    kind: lexicon
+    exact_terms:
+      - navy
+      - olive
+      - charcoal
+      - slate
+      - waxed
+      - faded
+      - tartan
+      - mustard
+      - burgundy
+      - teal
+    extra_context_pattern: '(?i)\b(?:a|an|the|some|another)\s+(?:man|woman|boy|girl|kid|guard|clerk|driver|stranger|passerby|commuter|shopper|waiter|waitress|courier|officer|bystander|figure|couple|teenager|jogger)\b|\b(?:coat|jacket|parka|scarf|jumper|sweater|cardigan|hoodie|anorak|overcoat|blazer|cap|beanie|trench|raincoat|vest|trousers|slacks|skirt|dress|shirt|blouse|boots|shoes)\b'
+    unit: per_10k
+    direction: max
+    ceiling: 14.0
+    target: 10.0
+    weight: 1
+    why: "Assigning colour-and-fabric swatches to background clothing and nameless passersby clutters scenes with generic AI texture."
+    guidance: "Leave incidental passersby uncoloured unless clothing tracks a clue, tactic, or recurring character."
+
+  - id: chapter_length_cv
+    name: "Chapter word-count uniformity (CV)"
+    category: structure
+    scope: manuscript
+    kind: metric
+    metric: chapter_length_cv
+    unit: cv_pct
+    direction: min
+    ceiling: 10.0
+    target: 14.0
+    weight: 2
+    why: "Uniform chapter word counts (CV < 10%) signal mechanical pacing without contrast between set pieces and quiet aftermath."
+    guidance: "Vary chapter lengths by ±25-35% (target CV ≥ 14%) by pairing longer set-piece chapters with shorter, breathier aftermath chapters."
+
+dossiers:
+  weather:
+    wet_terms:
+      - rain
+      - rainwater
+      - drizzle
+      - damp
+      - mist
+      - wet
+      - soggy
+      - puddle
+      - downpour
+      - sleet
+      - overcast
+      - shower
+      - soaked
+      - storm
+    dry_terms:
+      - dry
+      - sun
+      - sunny
+      - bright
+      - clear
+      - crisp
+      - frost
+      - frosty
+      - warm
+      - dust
+      - dusty
+      - cloudless
+      - indoor
+      - indoors
+    warn_wet_chapter_share_pct: 50.0
+    fail_wet_chapter_share_pct: 70.0
+  openers:
+    weather_atmosphere_terms:
+      - rain
+      - rainwater
+      - wind
+      - sun
+      - glare
+      - fog
+      - mist
+      - frost
+      - cloud
+      - grey
+      - gray
+      - sky
+      - smell
+      - scent
+      - odour
+      - odor
+      - air
+      - damp
+      - cold
+      - heat
+      - light
+      - dawn
+      - dusk
+      - drizzle
+      - shadow
+      - morning
+      - evening
+    thought_verbs:
+      - thought
+      - knew
+      - wondered
+      - remembered
+      - felt
+      - hated
+      - wished
+      - realized
+      - realised
+      - supposed
+      - figured
+    max_weather_share_pct: 25.0
+  closers:
+    templates:
+      - name: phone_ping
+        pattern: '(?i)\b(?:phone|screen|mobile|handset)\b[^.!?\n]{0,60}\b(?:pinged|buzzed|vibrated|lit\s+up|chimed|flashed|rang)\b|\b(?:text|message|notification)\s+(?:came\s+through|arrived|popped\s+up|flashed)\b'
+      - name: walk_off_dark
+        pattern: '(?i)\b(?:hood|collar)\b[^.!?\n]{0,60}\b(?:walked|stepped|turned|headed|disappeared|vanished|slipped)\b|\b(?:walked|stepped|disappeared|vanished)\s+(?:off\s+)?into\s+the\s+(?:dark|night|rain|fog|mist|street|alley|shadows?)\b'
+  echo_watchlist:
+    - "stared at"
+    - "let out a"
+    - "both palms"
+    - "clicked shut"
+    - "chest heaving"
+    - "voice cracked"
+    - "hard enough to"
+    - "for a beat"
+    - "half a second"
+    - "like smoke"
+    - "razor-"
+    - "didn't shout"
+  pov_interiority_verbs:
+    - thought
+    - knew
+    - realized
+    - realised
+    - wondered
+    - felt
+    - remembered
+    - hoped
+    - feared
+    - sensed
+    - wished
+    - guessed
+    - assumed
+    - suspected
+  timeline_patterns:
+    dates: '(?i)\b(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s*\d{4})?|(?:19|20)\d{2})\b'
+    elapsed: '(?i)\b(?:(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|\d+)\s+(?:hours?|days?|weeks?|months?|years?)\s+(?:later|earlier|ago|back|before|after|on)|(?:the\s+)?(?:next|following|previous)\s+(?:morning|afternoon|evening|night|day|week|month))\b'
+    ages: '(?i)\b(?:turned\s+(?:\d{1,3}|(?:eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\s-](?:one|two|three|four|five|six|seven|eight|nine))?)|(?:[\p{L}-]+|\d{1,3})[\s-]years?[\s-]old|age\s+(?:of\s+)?\d{1,3}|in\s+(?:his|her|their)\s+(?:early|mid|late)?[\s-]?(?:twenties|thirties|forties|fifties|sixties|seventies|eighties))\b'
+
+semantic_checklist:
+  - "Character surprise continuity: verify no character acts surprised by a fact established in an earlier chapter."
+  - "Institutional & jurisdiction realism: confirm police, legal, medical, and regulatory bodies hold real-world authority for the actions shown."
+  - "Access & climax causality: verify revoked access stays revoked and climactic turns rely on human agency or earned ally setups."
+  - "Antagonist nuance: check that institutional/corporate antagonists remain calm, polite, and right about at least one real constraint."
+  - "Set-piece differentiation: ensure recurring action sequences add a new constraint, strip a safety net, or include a genuine protagonist failure."

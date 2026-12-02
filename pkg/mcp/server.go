@@ -19,6 +19,7 @@ import (
 	"github.com/darkliquid/novel/pkg/interop"
 	"github.com/darkliquid/novel/pkg/linker"
 	"github.com/darkliquid/novel/pkg/lint"
+	"github.com/darkliquid/novel/pkg/lint/forensic"
 	"github.com/darkliquid/novel/pkg/lock"
 	"github.com/darkliquid/novel/pkg/outline"
 	"github.com/darkliquid/novel/pkg/rag"
@@ -275,6 +276,13 @@ type (
 		Scene           string `json:"scene,omitempty"           jsonschema:"Optional scene ref; omit to lint full manuscript"`
 		IncludeDialogue bool   `json:"includeDialogue,omitempty" jsonschema:"Include quoted dialogue in lint rules"`
 		RunVale         bool   `json:"runVale,omitempty"         jsonschema:"Run Vale NovelCraft + AITells rules if vale is installed"`
+	}
+	forensicLintIn struct {
+		Lang            string   `json:"lang,omitempty"            jsonschema:"Optional language code (default: auto or 'en')"`
+		RulesPath       string   `json:"rulesPath,omitempty"       jsonschema:"Optional custom YAML rule pack or override file path"`
+		IncludeDossiers *bool    `json:"includeDossiers,omitempty" jsonschema:"Include qualitative dossiers (openers/closers, weather, n-grams, motifs, POV head-hops, timeline); defaults to true"`
+		MaxHotspots     int      `json:"maxHotspots,omitempty"     jsonschema:"Maximum ranked scene/paragraph hotspots (default 15)"`
+		RuleFilter      []string `json:"ruleFilter,omitempty"      jsonschema:"Optional list of rule IDs to filter metrics and expand examples"`
 	}
 	auditOut struct {
 		Issues  []linker.HygieneIssue `json:"issues"`
@@ -586,6 +594,11 @@ func (s *Server) registerReadTools() {
 		Description: "Run native fiction/AI-tell diagnostics and optional Vale rules with dialogue masking.",
 		Annotations: readOnlyAnnotations(),
 	}, s.handleLintProse)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "forensic_lint",
+		Description: "Run offline deterministic forensic audit gate (17 quantitative ceilings, cut budgets, ranked hotspots, and 6 qualitative dossiers) using YAML rule packs.",
+		Annotations: readOnlyAnnotations(),
+	}, s.handleForensicLint)
 	mcp.AddTool(s.mcpServer, &mcp.Tool{
 		Name:        "audit_project",
 		Description: "Audit link hygiene, meta-card leaks, uncarded recurring proper nouns, and orphan Bible cards.",
@@ -1234,6 +1247,32 @@ func (s *Server) handleLintProse(
 		Native:       lint.AnalyzeNative(plain, in.IncludeDialogue),
 		Vale:         valeRep,
 	}, nil
+}
+
+func (s *Server) handleForensicLint(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in forensicLintIn,
+) (*mcp.CallToolResult, forensic.Report, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, forensic.Report{}, err
+	}
+	includeDossiers := true
+	if in.IncludeDossiers != nil {
+		includeDossiers = *in.IncludeDossiers
+	}
+	rep, err := forensic.AnalyzeProject(proj, forensic.Options{
+		Lang:            in.Lang,
+		RulesPath:       in.RulesPath,
+		IncludeDossiers: includeDossiers,
+		MaxHotspots:     in.MaxHotspots,
+		RuleFilter:      in.RuleFilter,
+	})
+	if err != nil {
+		return nil, forensic.Report{}, err
+	}
+	return nil, rep, nil
 }
 
 func (s *Server) handleAuditProject(
