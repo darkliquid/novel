@@ -34,6 +34,8 @@ var (
 	studioHeight            int
 	studioColWidth          string
 	studioKeymap            string
+	studioCompare           string
+	studioDiff              bool
 	studioFocusView         string
 	studioFocusCh           string
 	studioFocusScene        string
@@ -55,7 +57,7 @@ var (
 )
 
 var studioCmd = &cobra.Command{
-	Use:   "studio [manuscript|bible|outline|stats|search]",
+	Use:   "studio [manuscript|bible|outline|stats|search|reference]",
 	Short: "Launch a focused single-view TUI pane (or companion layout helpers)",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -95,6 +97,8 @@ var studioCmd = &cobra.Command{
 			Follow:       studioFollow,
 			ColumnWidth:  colWidth,
 			KeymapPreset: keymapPreset,
+			Compare:      studioCompare,
+			Diff:         studioDiff,
 			Interactive:  !studioOnce,
 			Width:        studioWidth,
 			Height:       studioHeight,
@@ -254,7 +258,7 @@ var studioLayoutCmd = &cobra.Command{
 	Use:   "layout [tmux|zellij|herdr]",
 	Short: "Generate turnkey multi-pane multiplexer layout for novel studio",
 	Args:  cobra.MaximumNArgs(1),
-	RunE: func(_ *cobra.Command, args []string) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		mux := "tmux"
 		if len(args) == 1 {
 			mux = args[0]
@@ -284,11 +288,11 @@ var studioLayoutCmd = &cobra.Command{
 			if err := storage.WriteFileAtomic(studioOutputFile, []byte(out), perm); err != nil {
 				return err
 			}
-			fmt.Printf("Wrote %s (%s) layout to %s\n", mux, studioPreset, studioOutputFile)
-			return nil
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Wrote %s (%s) layout to %s\n", mux, studioPreset, studioOutputFile)
+			return err
 		}
-		fmt.Print(out)
-		return nil
+		_, err = fmt.Fprint(cmd.OutOrStdout(), out)
+		return err
 	},
 }
 
@@ -613,9 +617,17 @@ func init() {
 		&studioKeymap, "keymap", "",
 		"Keymap preset: modal (default) or classic",
 	)
+	studioCmd.Flags().StringVar(
+		&studioCompare, "compare", "",
+		"Baseline reference for Dual-Pane Rewrite or Reference view: auto|pre-edit|latest|<snapshot>",
+	)
+	studioCmd.Flags().BoolVar(
+		&studioDiff, "diff", false,
+		"Enable inline word-level diff on the Reference pane",
+	)
 
 	studioFocusCmd.Flags().StringVar(
-		&studioFocusView, "view", "", "Target view (manuscript|bible|outline|stats|search)",
+		&studioFocusView, "view", "", "Target view (manuscript|bible|outline|stats|search|reference)",
 	)
 	studioFocusCmd.Flags().StringVar(&studioFocusCh, "chapter", "", "Target chapter ref")
 	studioFocusCmd.Flags().StringVarP(&studioFocusScene, "scene", "s", "", "Target scene ref")
@@ -627,7 +639,7 @@ func init() {
 
 	studioLayoutCmd.Flags().StringVar(
 		&studioPreset, "preset", studio.PresetWritersRoom,
-		"Layout preset: companion | writers-room | full",
+		"Layout preset: companion | writers-room | rewrite | full",
 	)
 	studioLayoutCmd.Flags().StringVarP(
 		&studioAgent, "agent", "a", studio.DefaultAgentKind,
