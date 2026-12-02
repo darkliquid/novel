@@ -21,11 +21,14 @@ Always separate narrator voice from character dialogue before flagging filter wo
   - Do **not** just swap isolated synonyms; perform genuine syntactic restructuring on flagged paragraphs.
   - Reorder clauses, vary sentence lengths (mix sharp beats with longer complex sentences), convert trailing participial clauses (`", sending..."`) into finite verbs, trim excessive em-dashes, and replace abstract clichés with scene-specific sensory detail.
 
-## 3. Inspect Quantitative Rhythm
-- **CLI:** `novel stats --granularity scene --format json`
-- **MCP:** `get_granular_stats`
+## 3. Run the Deterministic Post-Draft Forensic Audit Gate
+After per-scene `novel lint` and `novel stats --granularity scene --format json` (`get_granular_stats`), run the offline manuscript-wide forensic scanner instead of counting tells manually:
+- **CLI:** `novel lint forensic --json` (add `--rule <id>` to drill into one metric, `--fail-on fail` for gate enforcement, or `--dump-rules` / `--rules <path>` for custom or non-English YAML rule packs)
+- **MCP:** `forensic_lint`
+- **Workflow reference:** `novel-prose-hygiene`'s [`references/forensic-audit-gate.md`](../novel-prose-hygiene/references/forensic-audit-gate.md)
 
-Check per-scene `SentenceLength.Burstiness` (target natural variation rather than uniform ~15-word cadence), `MATTR100` lexical variety, `EmDashesPer1k`, and `DialogueRatioPct`.
+Use the returned `metrics` cut budgets (`hitsToCeiling`, `hitsToTarget`), `why`/`guidance`, ranked `sceneHotspots`/`paragraphHotspots`, and `dossiers` (`openingsClosings`, `weather`, `ngrams`, `motifs`, `povHeadHops`, `timeline`) to target syntactic rewrites—then verify the remaining `semanticChecklist` items by judgment.
+- Also check per-scene `SentenceLength.Burstiness`, `MATTR100` lexical variety, `EmDashesPer1k`, and `DialogueRatioPct`.
 
 ## 4. Propose or Apply Line Edits
 - Under `comment-only` policy or review passes:

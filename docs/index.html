@@ -990,6 +990,7 @@ $ novel comment import ./ash-clock.epub -p ./ash-clock
 # Deterministic offline craft checks &amp; snapshot tracking
 $ novel stats -p ./ash-clock --granularity scene --format csv --out scenes.csv
 $ novel lint -p ./ash-clock --scene 1
+$ novel lint forensic -p ./ash-clock --fail-on fail
 $ novel snapshot create -p ./ash-clock -m "Act I polish"</code></pre>
         </div>
       </div>
@@ -1002,7 +1003,7 @@ $ novel snapshot create -p ./ash-clock -m "Act I polish"</code></pre>
               Prefer Neovim, VS Code, or NEO Editor for writing while giving Antigravity, Claude Code, Codex CLI, Cursor, or Claude Desktop structured continuity superpowers? Run <code>novel mcp</code> standalone without opening Studio.
             </p>
             <p>
-              When launched from your workspace root (<code>pwd</code>), <code>novel mcp</code> discovers <code>book.json</code> and <code>.novel.json</code> upward automatically. Connect agents with <strong>40 MCP tools</strong> and export all <strong>7 bundled SOP skills</strong> (<code>novel-writer</code>, <code>novel-architect</code>, <code>novel-drafter</code>, <code>novel-dev-editor</code>, <code>novel-line-editor</code>, <code>novel-voice-study</code>, <code>novel-atelier</code>), governed by 3 write policies:
+              When launched from your workspace root (<code>pwd</code>), <code>novel mcp</code> discovers <code>book.json</code> and <code>.novel.json</code> upward automatically. Connect agents with <strong>41 MCP tools</strong> and export all <strong>8 bundled SOP skills</strong> (<code>novel-writer</code>, <code>novel-architect</code>, <code>novel-drafter</code>, <code>novel-dev-editor</code>, <code>novel-line-editor</code>, <code>novel-prose-hygiene</code>, <code>novel-voice-study</code>, <code>novel-atelier</code>), governed by 3 write policies:
             </p>
             <ul>
               <li><code>ask</code> <em>(default)</em> — read &amp; analysis tools only; comments, review tags, and mutations blocked.</li>
@@ -1393,13 +1394,13 @@ $ novel config set -p ./ash-clock --author "Clara" --sync-transport git</code></
         <details class="doc-item" name="docs-accordion">
           <summary><span>Complete 40-Tool MCP Server Reference</span></summary>
           <div class="doc-panel">
-            <div class="table-wrapper" tabindex="0" role="region" aria-label="Complete 40 MCP tools table">
+            <div class="table-wrapper" tabindex="0" role="region" aria-label="Complete 41 MCP tools table">
               <table>
                 <thead>
                   <tr><th>Tier</th><th>Tool Name</th><th>Purpose</th></tr>
                 </thead>
                 <tbody>
-                  <tr><th>Read (23)</th><td data-label="Tool"><code>project_overview</code>, <code>read_chapter</code>, <code>read_scene</code>, <code>list_notes</code>, <code>read_note</code>, <code>search_hybrid</code>, <code>get_drafting_context</code>, <code>get_stats</code>, <code>get_granular_stats</code>, <code>compare_stats</code>, <code>lint_prose</code>, <code>audit_project</code>, <code>list_comments</code>, <code>get_review_tags</code>, <code>visualize_graph</code>, <code>assemble_asset_prompt</code>, <code>list_snapshots</code>, <code>series_overview</code>, <code>series_search</code>, <code>series_stats</code>, <code>get_attribution</code>, <code>studio_status</code>, <code>studio_focus</code></td><td data-label="Purpose">Project metadata, scene/chapter ETags, Bible notes, RRF hybrid RAG search, budgeted context packets, telemetry, native+Vale lint, hygiene audits, comments &amp; quick-review tags, graphs, asset prompts, snapshots, series queries, 2D attribution reads, and live Studio pane inspection/focus.</td></tr>
+                  <tr><th>Read (24)</th><td data-label="Tool"><code>project_overview</code>, <code>read_chapter</code>, <code>read_scene</code>, <code>list_notes</code>, <code>read_note</code>, <code>search_hybrid</code>, <code>get_drafting_context</code>, <code>get_stats</code>, <code>get_granular_stats</code>, <code>compare_stats</code>, <code>lint_prose</code>, <code>forensic_lint</code>, <code>audit_project</code>, <code>list_comments</code>, <code>get_review_tags</code>, <code>visualize_graph</code>, <code>assemble_asset_prompt</code>, <code>list_snapshots</code>, <code>series_overview</code>, <code>series_search</code>, <code>series_stats</code>, <code>get_attribution</code>, <code>studio_status</code>, <code>studio_focus</code></td><td data-label="Purpose">Project metadata, scene/chapter ETags, Bible notes, RRF hybrid RAG search, budgeted context packets, telemetry, native+Vale lint, offline forensic audit gate, hygiene audits, comments &amp; quick-review tags, graphs, asset prompts, snapshots, series queries, 2D attribution reads, and live Studio pane inspection/focus.</td></tr>
                   <tr><th>Annotate (3)</th><td data-label="Tool"><code>add_comment</code>, <code>resolve_comment</code>, <code>set_review_tag</code></td><td data-label="Purpose">Attach scoped todos, continuity flags, suggested replacements, and quick-review paragraph tags (<code>SLOW</code>, <code>CONFUSING</code>, <code>CLUNKY</code>) in <code>comments/comments.jsonl</code> without altering chapter prose (allowed in <code>comment-only</code>).</td></tr>
                   <tr><th>Mutate (12)</th><td data-label="Tool"><code>apply_comment_suggestion</code>, <code>write_scene</code>, <code>replace_passage</code>, <code>set_scene_sheet</code>, <code>create_chapter</code>, <code>upsert_note</code>, <code>derive_bible</code>, <code>link_entities</code>, <code>assign_outline_beat</code>, <code>create_snapshot</code>, <code>stamp_attribution</code>, <code>sync_project</code></td><td data-label="Purpose">Revisions with automatic pre-edit versions, darling archives, 3-way paragraph merge, Story Bible derivation/edges, outline beats, snapshots, explicit attribution stamping, and hub/Git sync (requires <code>autonomous</code> policy).</td></tr>
                   <tr><th>Lease (2)</th><td data-label="Tool"><code>acquire_lock</code>, <code>release_lock</code></td><td data-label="Purpose">Cooperative time-bounded resource leases coordinated with OS <code>flock</code> and external <code>verrous/</code> locks.</td></tr>

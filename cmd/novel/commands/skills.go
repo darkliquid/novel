@@ -9,7 +9,10 @@ import (
 	"github.com/darkliquid/novel/pkg/skills"
 )
 
-var skillsExportNames []string
+var (
+	skillsExportNames []string
+	skillsShowRef     string
+)
 
 var skillsCmd = &cobra.Command{
 	Use:   "skills",
@@ -28,7 +31,7 @@ var skillsListCmd = &cobra.Command{
 			return printJSON(all)
 		}
 		for _, sk := range all {
-			fmt.Printf("%-18s %s\n", sk.Name, sk.Description)
+			fmt.Printf("%-20s %s\n", sk.Name, sk.Description)
 		}
 		return nil
 	},
@@ -36,12 +39,26 @@ var skillsListCmd = &cobra.Command{
 
 var skillsShowCmd = &cobra.Command{
 	Use:   "show <name>",
-	Short: "Print an embedded SKILL.md document to stdout",
+	Short: "Print an embedded SKILL.md document (or --ref sibling file) to stdout",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(_ *cobra.Command, args []string) error {
 		sk, err := skills.Get(args[0])
 		if err != nil {
 			return err
+		}
+		if strings.TrimSpace(skillsShowRef) != "" {
+			ref, refErr := sk.GetReference(skillsShowRef)
+			if refErr != nil {
+				return refErr
+			}
+			if flagJSON {
+				return printJSON(ref)
+			}
+			fmt.Print(ref.Content)
+			if !strings.HasSuffix(ref.Content, "\n") {
+				fmt.Println()
+			}
+			return nil
 		}
 		if flagJSON {
 			return printJSON(sk)
@@ -70,7 +87,7 @@ var skillsExportCmd = &cobra.Command{
 		if flagJSON {
 			return printJSON(map[string]any{"dir": dest, "files": written})
 		}
-		fmt.Printf("Exported %d skill(s) to %s\n", len(written), dest)
+		fmt.Printf("Exported %d skill file(s) to %s\n", len(written), dest)
 		for _, p := range written {
 			fmt.Printf("- %s\n", p)
 		}
@@ -79,6 +96,8 @@ var skillsExportCmd = &cobra.Command{
 }
 
 func init() {
+	skillsShowCmd.Flags().
+		StringVar(&skillsShowRef, "ref", "", "Optional relative reference file path (e.g. references/forensic-audit-gate.md)")
 	skillsExportCmd.Flags().
 		StringSliceVar(&skillsExportNames, "names", nil, "Specific skill names to export (defaults to all)")
 	skillsCmd.AddCommand(skillsListCmd, skillsShowCmd, skillsExportCmd)

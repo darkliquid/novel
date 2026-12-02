@@ -150,8 +150,9 @@ novel scene write -p ./harbor-shadows 1 --file scene1.md
 # 6. Pull a compact drafting context packet before writing Scene 2
 novel context -p ./harbor-shadows --scene 1 --tail-words 300 --rag-top-k 5 --json
 
-# 7. Lint prose (native de-AI + embedded Vale rules with dialogue masked out)
+# 7. Lint prose (native de-AI + embedded Vale rules, plus offline forensic audit gate)
 novel lint -p ./harbor-shadows --scene 1
+novel lint forensic -p ./harbor-shadows --fail-on fail
 
 # 8. Export scene-by-scene telemetry to CSV for external charting, then snapshot
 novel stats -p ./harbor-shadows --granularity scene --format csv --out scenes.csv
@@ -182,12 +183,13 @@ novel mcp -p /path/to/my-novel --policy comment-only
 
 ### Exporting Embedded Agent Skills (`SKILL.md`)
 
-`novel` bundles 7 domain-specific agent skills (`novel-writer`, `novel-architect`, `novel-drafter`, `novel-dev-editor`, `novel-line-editor`, `novel-voice-study`, `novel-atelier`) so your coding/writing harness follows strict POV, alias, dialogue-masking, and locking conventions out of the box:
+`novel` bundles 8 domain-specific agent skills (`novel-writer`, `novel-architect`, `novel-drafter`, `novel-dev-editor`, `novel-line-editor`, `novel-prose-hygiene`, `novel-voice-study`, `novel-atelier`) — including disclosed sibling `references/` files — so your coding/writing harness follows strict POV, prose hygiene, alias, dialogue-masking, and locking conventions out of the box:
 
 ```bash
-novel skills list                          # List all bundled skills
-novel skills show novel-drafter            # Print a SKILL.md to stdout
-novel skills export .agents/skills         # Export all SKILL.md folders (or .claude/skills)
+novel skills list                                                                 # List all bundled skills
+novel skills show novel-drafter                                                   # Print a SKILL.md to stdout
+novel skills show prose-hygiene --ref references/forensic-audit-gate.md           # Print a disclosed reference file
+novel skills export .agents/skills                                                # Export all SKILL.md + references/ folders
 ```
 
 ### Layered Project & User Configuration (`.novel.json`)
@@ -406,17 +408,22 @@ novel stats trajectory --granularity scene --format csv --out scene-deltas.csv
 novel stats compare --from earliest --to working --granularity chapter
 ```
 
-### 7. Fiction Craft & De-AI Linting (Native + Vale)
+### 7. Fiction Craft, De-AI Linting & Deterministic Forensic Audit Gate
 
 `novel lint` masks out quoted dialogue by default (unless `--include-dialogue` is passed) so character speech patterns aren't falsely flagged for narrator issues:
 
-- **Native diagnostics:** Filter verbs (`saw`, `felt`, `heard`, `realized`), `-ly` adverbs and dialogue tags, weak modifiers, repeated sentence openers, punctuation anomalies, and AI-tell clichés/buzzwords.
+- **Native diagnostics:** Filter verbs (`saw`, `felt`, `heard`, `realized`), `-ly` adverbs and dialogue tags, weak modifiers, repeated sentence openers, punctuation anomalies, stylometric fingerprints, and AI-tell clichés/buzzwords.
 - **Embedded Vale (`NovelCraft` + `AITells`):** 12 YAML rule suites shipped directly inside the binary and extracted to `.novel/vale/` automatically when `vale` is installed.
+- **Deterministic Forensic Audit Gate (`novel lint forensic`):** Runs entirely offline (zero AI, pure-Go Snowball stemming across ~20 languages + declarative YAML rule packs) to audit **17 manuscript-wide quantitative ceilings** (with cut budgets, ranked scene/paragraph hotspots, Story-Bible Gazetteer disambiguation, and `.novel/forensic.yaml` justified scene exemptions) plus **6 qualitative dossiers** (chapter opener/closer line-up, weather monoculture map, top-30 Bible-masked content 2/3-grams, motif recurrence tracker, POV head-hop heuristic, and chronological timeline/age ledger).
 
 ```bash
-novel lint                    # Full manuscript, narrator prose only
-novel lint --scene 1 --json   # Single scene, structured JSON output
-novel lint --include-dialogue # Check inside dialogue too
+novel lint                          # Full manuscript, narrator prose only
+novel lint --scene 1 --json         # Single scene, structured JSON output
+novel lint --include-dialogue       # Check inside dialogue too
+novel lint forensic                 # Full deterministic forensic audit gate + 6 dossiers
+novel lint forensic --fail-on fail  # CI / pre-publish gate (exits non-zero on fail)
+novel lint forensic --dump-rules    # Export active YAML rule pack (to customize or translate)
+novel lint forensic --rules fr.yaml # Run a custom or non-English YAML rule pack
 ```
 
 ### 8. Hierarchical Comments & Todos
@@ -514,6 +521,7 @@ See **[docs/MULTI_AUTHOR.md](docs/MULTI_AUTHOR.md)** for risks, folder layout, F
 | **Read** | `get_granular_stats` | Readability & stylometrics at `novel`/`act`/`chapter`/`scene`/`all` (`json`/`csv`/`tsv`/`ndjson`) |
 | **Read** | `compare_stats` | Sequential trajectory (`scene`/`chapter`/`act`) or snapshot-to-snapshot version diffs |
 | **Read** | `lint_prose` | Native craft/AI-tell checks + embedded Vale (`NovelCraft` + `AITells`) with dialogue masking |
+| **Read** | `forensic_lint` | Offline deterministic forensic audit gate (17 ceilings, cut budgets, hotspots, 6 dossiers, YAML rule packs) |
 | **Read** | `audit_project` | Link hygiene, secret meta-card leaks, orphan cards, and uncarded recurring proper nouns |
 | **Read** | `list_comments` | List editorial todos/comments filtered by scope, target, status, or kind |
 | **Read** | `visualize_graph` | Generate filterable Graphviz DOT or Mermaid diagrams |

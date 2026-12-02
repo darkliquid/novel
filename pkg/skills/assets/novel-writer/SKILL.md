@@ -36,8 +36,9 @@ Enforce `writePolicy` before mutating anything:
 
 ## 5. Workflow Routing
 - **Outlining & Story Bible design:** load `novel-architect`.
-- **Drafting or expanding scenes:** load `novel-drafter`.
+- **Drafting or expanding scenes:** load `novel-drafter` (and `novel-prose-hygiene` for positive drafting defaults).
 - **Structural, pacing, or continuity audits:** load `novel-dev-editor`.
-- **Prose polish, dialogue tightening, & Vale de-AI checks:** load `novel-line-editor`.
+- **Prose polish, dialogue tightening, & de-AI forensic checks:** load `novel-line-editor` and run `forensic_lint` / `novel lint forensic` (see `novel-prose-hygiene` `references/forensic-audit-gate.md`).
+- **Standalone prose hygiene & anti-tell reference:** load `novel-prose-hygiene`.
 - **Style profiling & voice capture:** load `novel-voice-study`.
 - **Importing EPUB/Markdown/MondoWrite, snapshots, multi-author sync, comments triage, & visual prompts:** load `novel-atelier`.

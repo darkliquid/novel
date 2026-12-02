@@ -1,23 +1,27 @@
 package commands
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/darkliquid/novel/pkg/index"
 	"github.com/darkliquid/novel/pkg/lint"
+	"github.com/darkliquid/novel/pkg/lint/forensic"
 	"github.com/darkliquid/novel/pkg/rag"
 	"github.com/darkliquid/novel/pkg/stats"
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
 const (
-	defaultSearchLimit    = 10
-	defaultContextTailW   = 300
-	defaultContextRAGTopK = 5
-	statsExportFilePerm   = 0o600
+	defaultSearchLimit      = 10
+	defaultContextTailW     = 300
+	defaultContextRAGTopK   = 5
+	statsExportFilePerm     = 0o600
+	defaultForensicHotspots = 15
 )
 
 var (
@@ -316,6 +320,14 @@ var (
 	lintIncludeDialogue bool
 	lintNoVale          bool
 	lintValeConfig      string
+
+	forensicLang        string
+	forensicRulesPath   string
+	forensicFailOn      string
+	forensicRuleFilter  []string
+	forensicNoDossiers  bool
+	forensicMaxHotspots int
+	forensicDumpRules   bool
 )
 
 var lintCmd = &cobra.Command{
@@ -390,6 +402,75 @@ var lintCmd = &cobra.Command{
 	},
 }
 
+var lintForensicCmd = &cobra.Command{
+	Use:   "forensic",
+	Short: "Run offline deterministic forensic audit gate (17 quantitative ceilings + 6 qualitative dossiers)",
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return runLintForensic(cmd.OutOrStdout())
+	},
+}
+
+func runLintForensic(out io.Writer) error {
+	failOn, err := forensic.ParseFailOnMode(forensicFailOn)
+	if err != nil {
+		return err
+	}
+	if forensicDumpRules {
+		return runForensicDumpRules(out)
+	}
+	proj, err := openProj()
+	if err != nil {
+		return err
+	}
+	rep, err := forensic.AnalyzeProject(proj, forensic.Options{
+		Lang:            forensicLang,
+		RulesPath:       forensicRulesPath,
+		IncludeDossiers: !forensicNoDossiers,
+		MaxHotspots:     forensicMaxHotspots,
+		RuleFilter:      forensicRuleFilter,
+	})
+	if err != nil {
+		return err
+	}
+	if flagJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if jErr := enc.Encode(rep); jErr != nil {
+			return jErr
+		}
+	} else {
+		_, _ = fmt.Fprint(out, forensic.FormatText(rep))
+	}
+	if forensic.ShouldFailExit(rep.Verdict, failOn) {
+		return fmt.Errorf("forensic gate %s (fail-on=%s)", rep.Verdict, failOn)
+	}
+	return nil
+}
+
+func runForensicDumpRules(out io.Writer) error {
+	projRoot := ""
+	projLang := ""
+	if proj, err := openProj(); err == nil && proj != nil {
+		projRoot = proj.Root
+		if proj.Manifest.Novel != nil {
+			projLang = proj.Manifest.Novel.EPUB.Language
+		}
+		if projLang == "" {
+			projLang = proj.Config.EPUB.Language
+		}
+	}
+	pack, err := forensic.LoadRulePack(projRoot, forensicLang, projLang, forensicRulesPath)
+	if err != nil {
+		return err
+	}
+	raw, err := forensic.DumpPackYAML(pack.Pack)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprint(out, string(raw))
+	return nil
+}
+
 func init() {
 	searchCmd.Flags().IntVar(&searchLimit, "limit", defaultSearchLimit, "Maximum search hits")
 	searchCmd.Flags().StringVar(&searchType, "type", "", "Source filter: prose or note")
@@ -415,6 +496,22 @@ func init() {
 	lintCmd.Flags().BoolVar(&lintIncludeDialogue, "include-dialogue", false, "Include quoted dialogue in lint rules")
 	lintCmd.Flags().BoolVar(&lintNoVale, "no-vale", false, "Skip Vale execution and run native diagnostics only")
 	lintCmd.Flags().StringVar(&lintValeConfig, "vale-config", "", "Custom .vale.ini path")
+
+	lintForensicCmd.Flags().
+		StringVar(&forensicLang, "lang", "", "Rule-pack language code (default: auto or 'en')")
+	lintForensicCmd.Flags().
+		StringVar(&forensicRulesPath, "rules", "", "Optional custom YAML rule pack or override file")
+	lintForensicCmd.Flags().
+		StringVar(&forensicFailOn, "fail-on", "none", "Exit non-zero on gate verdict: none | fail | warn")
+	lintForensicCmd.Flags().
+		StringSliceVar(&forensicRuleFilter, "rule", nil, "Optional rule ID filter (expands per-rule examples)")
+	lintForensicCmd.Flags().
+		BoolVar(&forensicNoDossiers, "no-dossiers", false, "Omit qualitative dossiers and print scorecard/hotspots only")
+	lintForensicCmd.Flags().
+		IntVar(&forensicMaxHotspots, "max-hotspots", defaultForensicHotspots, "Maximum ranked scene/paragraph hotspots")
+	lintForensicCmd.Flags().
+		BoolVar(&forensicDumpRules, "dump-rules", false, "Print the resolved YAML rule pack to stdout and exit")
+	lintCmd.AddCommand(lintForensicCmd)
 
 	rootCmd.AddCommand(searchCmd, contextCmd, statsCmd, lintCmd)
 }

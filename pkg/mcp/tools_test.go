@@ -43,7 +43,7 @@ func TestMCPToolAnnotationsCompleteAndValid(t *testing.T) {
 
 	ro := expectedToolHints{readOnly: true, destructive: false, idempotent: true, openWorld: false}
 	expected := map[string]expectedToolHints{
-		// Read-only tools (22).
+		// Read-only tools (23).
 		"project_overview":      ro,
 		"read_chapter":          ro,
 		"read_scene":            ro,
@@ -55,6 +55,7 @@ func TestMCPToolAnnotationsCompleteAndValid(t *testing.T) {
 		"get_granular_stats":    ro,
 		"compare_stats":         ro,
 		"lint_prose":            ro,
+		"forensic_lint":         ro,
 		"audit_project":         ro,
 		"list_comments":         ro,
 		"get_review_tags":       ro,
@@ -260,6 +261,14 @@ func TestMCPReadAndProseTools(t *testing.T) {
 	auditTxt := callToolOK(ctx, t, cs, "audit_project", nil)
 	if !strings.Contains(auditTxt, "issues") {
 		t.Fatalf("unexpected audit_project output: %s", auditTxt)
+	}
+
+	// forensic_lint returns deterministic quantitative scorecard and dossiers.
+	forensicTxt := callToolOK(ctx, t, cs, "forensic_lint", map[string]any{
+		"lang": "en",
+	})
+	if !strings.Contains(forensicTxt, "participial_tails") || !strings.Contains(forensicTxt, "semanticChecklist") {
+		t.Fatalf("unexpected forensic_lint output: %s", forensicTxt)
 	}
 
 	// create_snapshot + list_snapshots.
