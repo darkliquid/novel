@@ -15,7 +15,9 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
@@ -29,6 +31,8 @@ const (
 	dotSpecParts            = 2
 	legacyKeybindingsBanner = "Legacy keybindings detected — run 'novel studio keys migrate' or press ?"
 	unboundSequenceBanner   = "unbound sequence"
+	dirtyRewriteGuardBanner = "Unsaved rewrite — :w to save or :q! to discard"
+	discardConfirmBanner    = "Press y to discard unsaved rewrite, any other key to keep"
 )
 
 // Options configures how novel studio initializes and synchronizes focus.
@@ -43,6 +47,8 @@ type Options struct {
 	Theme        core.StudioThemeConfig
 	KeymapPreset string
 	KeyOverrides map[string][]string
+	Compare      string
+	Diff         bool
 	Interactive  bool
 	Width        int
 	Height       int
@@ -63,12 +69,15 @@ type Model struct {
 	bibleFilterInput    textinput.Model
 	paletteInput        textinput.Model
 	palettePrevMode     StudioMode
+	paletteDynamic      []PaletteEntry
 	editor              textarea.Model
 	editorOriginal      string
 	draftSceneID        string
 	confirmEscSingle    bool
+	confirmDiscard      bool
 	preEditCache        map[string][]core.Scene
 	snapCache           map[string][]core.Scene
+	lastSnapNames       []string
 	bibleForm           *bibleFormState
 	sceneSheetForm      *sceneSheetFormState
 	keys                studioKeyMap
@@ -179,6 +188,8 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 			KeymapPreset:      preset,
 			ShowOnboardingTip: opts.Interactive && preset == KeymapPresetModal,
 			ParaIdx:           opts.ParaIdx,
+			RefAutoSync:       true,
+			RefDiff:           opts.Diff,
 			Layers:            layers,
 			Follow:            opts.Follow,
 			ColumnWidth:       colW,
@@ -189,11 +200,19 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 			Height:            h,
 		},
 	}
+	if strings.TrimSpace(opts.Compare) != "" {
+		m.state.RefBaseline = ParseBaselineRef(opts.Compare)
+		if view == ViewManuscript {
+			m.state.SplitOpen = true
+			m.state.SpineOpen = false
+		}
+	}
 	if len(km.LegacyWarnings) > 0 && m.state.StatusBanner == "" {
 		m.state.StatusBanner = legacyKeybindingsBanner
 	}
 	m.initEditorAndPrompt(w, h, colW)
 	m.applyInitialFocus(snap, opts)
+	m.refreshRefPaneState(true)
 	m.keepManuscriptCursorVisible()
 	return m
 }
@@ -288,6 +307,14 @@ func (m *Model) buildCurrentManuscriptViewport() (viewport.Model, int, int, bool
 
 	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	sv := m.snap.Scenes[sIdx]
+	if isSplitLayoutActive(m.state, width) {
+		if _, rightW, ok := SplitRewriteWidths(width); ok {
+			rightColW := resolveColumnWidth(rightW, m.state.ColumnWidth)
+			rightBodyH := max(1, innerHeight-1)
+			lay := buildSplitManuscriptViewport(pal, m.snap, sv, m.state, sIdx, rightW, rightColW, rightBodyH)
+			return lay.vp, lay.totalLines, lay.availLines, true
+		}
+	}
 	var headerLines, drawerLines int
 	if !m.state.ZenMode {
 		_, headerLines = renderManuscriptHeader(pal, sv, m.state, colWidth)
@@ -354,10 +381,18 @@ func (m *Model) openCommandPalette() tea.Cmd {
 	m.state.PaletteOpen = true
 	m.state.PaletteIdx = 0
 	m.state.Mode = ModeCommand
+	m.paletteDynamic = BuildSnapshotPaletteEntries(m.currentSnapshots())
 	m.paletteInput.SetValue("")
 	cmd := m.paletteInput.Focus()
 	m.refreshPaletteEntries()
 	return cmd
+}
+
+func (m *Model) currentSnapshots() []snapshot.Info {
+	if m.snap == nil {
+		return nil
+	}
+	return listProjectSnapshots(m.snap.Project, m.snap)
 }
 
 func (m *Model) cancelActiveEdit() {
@@ -370,17 +405,21 @@ func (m *Model) cancelActiveEdit() {
 }
 
 func isSafeDuringEdit(actionID string, editMode EditKind) bool {
-	if strings.HasPrefix(actionID, "theme:") {
+	if strings.HasPrefix(actionID, "theme:") || strings.HasPrefix(actionID, "compare:") {
 		return true
 	}
 	switch resolveCanonicalActionID(actionID) {
 	case actionToggleEntities, actionToggleAttr, actionToggleComments,
 		actionToggleTags, actionToggleLint,
 		actionCycleWidth, actionWidenCol, actionNarrowCol,
-		actionToggleFollow, actionHelp:
+		actionToggleFollow, actionHelp,
+		actionToggleRefDiff, actionToggleRefSync, actionCycleRefBaseline,
+		actionRefTabProse, actionRefTabFeedback, actionRefTabContext:
 		return true
 	case actionToggleZen, actionToggleSpine:
 		return isManuscriptEditMode(editMode)
+	case actionSaveDraft, actionDiscardDraft:
+		return isSceneRewriteMode(editMode)
 	default:
 		return false
 	}
@@ -389,6 +428,7 @@ func isSafeDuringEdit(actionID string, editMode EditKind) bool {
 func (m *Model) closeCommandPalette(restoreFocus bool) tea.Cmd {
 	m.paletteInput.Blur()
 	m.paletteInput.SetValue("")
+	m.paletteDynamic = nil
 	m.state.PaletteOpen = false
 	m.state.PaletteQuery = ""
 	m.state.PaletteIdx = 0
@@ -408,7 +448,11 @@ func (m *Model) closeCommandPalette(restoreFocus bool) tea.Cmd {
 func (m *Model) refreshPaletteEntries() {
 	m.state.PaletteQuery = m.paletteInput.Value()
 	m.state.PaletteView = m.paletteInput.View()
-	m.state.PaletteEntries = FuzzyMatchPalette(BuildPaletteEntries(m.keys, nil), m.state.PaletteQuery)
+	if m.paletteDynamic == nil {
+		m.paletteDynamic = BuildSnapshotPaletteEntries(m.currentSnapshots())
+	}
+	entries := BuildPaletteEntries(m.keys, m.paletteDynamic)
+	m.state.PaletteEntries = FuzzyMatchPalette(entries, m.state.PaletteQuery)
 	m.state.PaletteIdx = clampIndex(m.state.PaletteIdx, len(m.state.PaletteEntries))
 }
 
@@ -462,6 +506,17 @@ func (m *Model) handlePaletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.confirmDiscard {
+		m.confirmDiscard = false
+		if msg.String() == "y" || msg.String() == "Y" {
+			m.discardSceneRewrite()
+			m.refreshRefPaneState(false)
+		} else {
+			m.state.StatusBanner = "kept unsaved rewrite"
+		}
+		m.syncMode()
+		return m, nil
+	}
 	if m.state.PaletteOpen {
 		return m.handlePaletteKey(msg)
 	}
@@ -614,6 +669,9 @@ func (m *Model) handleReviewTagOrCommentKey(keyStr string) (tea.Cmd, bool) {
 }
 
 func (m *Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if m.isRefPaneFocused() && m.handleRefPaneLocalKey(msg) {
+		return nil, true
+	}
 	if cmd, handled := m.handleOverlayOrActionKey(msg); handled {
 		return cmd, true
 	}
@@ -635,9 +693,18 @@ func (m *Model) executeActionID(actionID string) tea.Cmd {
 		}
 		return nil
 	}
+	if ref, ok := strings.CutPrefix(actionID, "compare:"); ok {
+		m.executeCompareRef(ref)
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+		return nil
+	}
 	id := resolveCanonicalActionID(actionID)
 	if m.executeViewAction(id) || m.executeLayerOrToggleAction(id) {
 		return nil
+	}
+	if cmd, handled := m.executeRewriteAction(id); handled {
+		return cmd
 	}
 	if cmd, handled := m.executePromptOrEditAction(id); handled {
 		return cmd
@@ -658,6 +725,8 @@ func (m *Model) executeViewAction(id string) bool {
 		m.switchView(ViewStats)
 	case actionViewSearch:
 		m.switchView(ViewSearch)
+	case actionViewReference:
+		m.switchView(ViewReference)
 	case actionNextView:
 		m.cycleView(1)
 		m.afterViewChange()
@@ -668,6 +737,54 @@ func (m *Model) executeViewAction(id string) bool {
 		return false
 	}
 	return true
+}
+
+func (m *Model) executeRewriteAction(id string) (tea.Cmd, bool) {
+	switch id {
+	case actionFocusLeft:
+		if isSplitLayoutActive(m.state, m.state.Width) {
+			m.state.FocusPane = PaneLeft
+		}
+	case actionFocusRight:
+		if isSplitLayoutActive(m.state, m.state.Width) {
+			m.state.FocusPane = PaneRight
+		}
+	case actionToggleSplit:
+		m.toggleSplitPane()
+	case actionRewriteScene:
+		cmd := m.beginSceneRewrite(false)
+		if isSceneRewriteMode(m.state.EditMode) {
+			m.refreshRefPaneState(true)
+		}
+		return cmd, true
+	case actionRewriteSceneClean:
+		cmd := m.beginSceneRewrite(true)
+		if isSceneRewriteMode(m.state.EditMode) {
+			m.refreshRefPaneState(true)
+		}
+		return cmd, true
+	case actionToggleRefDiff:
+		m.toggleRefDiff()
+	case actionToggleRefSync:
+		m.toggleRefAutoSync()
+	case actionCycleRefBaseline:
+		m.cycleRefBaseline(1)
+	case actionArchiveDarling:
+		m.archiveActiveParagraphDarling()
+	case actionRefTabProse:
+		m.setRefTab(RefTabProse)
+	case actionRefTabFeedback:
+		m.setRefTab(RefTabFeedback)
+	case actionRefTabContext:
+		m.setRefTab(RefTabContext)
+	case actionSaveDraft:
+		m.saveActiveRewriteDraft()
+	case actionDiscardDraft:
+		m.requestDiscardRewriteDraft()
+	default:
+		return nil, false
+	}
+	return nil, true
 }
 
 func (m *Model) executeLayerOrToggleAction(id string) bool {
@@ -686,6 +803,11 @@ func (m *Model) executeLayerOrToggleAction(id string) bool {
 		m.toggleZenMode()
 	case actionToggleSpine:
 		m.state.SpineOpen = !m.state.SpineOpen
+		if m.state.SpineOpen && m.state.SplitOpen {
+			m.state.SplitOpen = false
+			m.state.FocusPane = PaneRight
+			m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+		}
 		m.state.View = ViewManuscript
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
@@ -741,6 +863,10 @@ func (m *Model) executeLayerOrToggleAction(id string) bool {
 func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 	switch id {
 	case actionQuit:
+		if m.hasDirtySceneRewrite() {
+			m.state.StatusBanner = dirtyRewriteGuardBanner
+			return nil, true
+		}
 		m.releaseEditLease()
 		return tea.Quit, true
 	case actionCommandPalette:
@@ -850,6 +976,9 @@ func (m *Model) setView(v ViewMode) {
 	if v == ViewStats && m.snap != nil {
 		m.snap.EnsureStats()
 	}
+	if v == ViewReference {
+		m.refreshRefPaneState(true)
+	}
 	m.syncMode()
 }
 
@@ -864,6 +993,9 @@ func (m *Model) afterViewChange() {
 	}
 	if m.state.View == ViewStats && m.snap != nil {
 		m.snap.EnsureStats()
+	}
+	if m.state.View == ViewReference {
+		m.refreshRefPaneState(false)
 	}
 	m.syncMode()
 	m.keepManuscriptCursorVisible()
@@ -986,7 +1118,9 @@ func (m *Model) stepTaggedParagraph(dir int, filterTag core.ReviewTag) {
 		}
 		return
 	}
-	m.jumpToSceneIndex(scIdx, pIdx)
+	if !m.jumpToSceneIndex(scIdx, pIdx) {
+		return
+	}
 	m.state.View = ViewManuscript
 	sv := m.snap.Scenes[scIdx]
 	m.state.StatusBanner = fmt.Sprintf("→ [%s] Sc %d.%d ¶%d", tag, sv.ChapterNum, sv.Scene.SceneInChap, pIdx+1)
@@ -1012,6 +1146,10 @@ func (m *Model) toggleZenMode() {
 
 func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
+	case key.Matches(msg, m.keys.FocusLeft):
+		return m.executeActionID(actionFocusLeft), true
+	case key.Matches(msg, m.keys.FocusRight):
+		return m.executeActionID(actionFocusRight), true
 	case key.Matches(msg, m.keys.ToggleZen):
 		return m.executeActionID(actionToggleZen), true
 	case key.Matches(msg, m.keys.ToggleSpine) && m.state.View == ViewManuscript:
@@ -1070,6 +1208,8 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 		m.setView(ViewStats)
 	case key.Matches(msg, m.keys.View5):
 		m.setView(ViewSearch)
+	case key.Matches(msg, m.keys.View6):
+		m.setView(ViewReference)
 	case key.Matches(msg, m.keys.ToggleEntity, m.keys.ToggleAttr, m.keys.ToggleComment, m.keys.ToggleTags, m.keys.ToggleLint):
 		m.toggleLayerKey(msg)
 	case m.isMovementKey(msg):
@@ -1315,14 +1455,24 @@ func (m *Model) moveManuscriptCursor(delta int, scope moveScope) {
 }
 
 func (m *Model) moveOutlineCursor(delta int, scope moveScope) {
+	var next int
 	if scope == scopeSceneEdge || scope == scopeNovelEdge {
-		m.state.OutlineIdx = edgeIndex(delta, len(m.snap.Scenes))
+		next = edgeIndex(delta, len(m.snap.Scenes))
 	} else {
-		m.state.OutlineIdx = clampIndex(m.state.OutlineIdx+delta, len(m.snap.Scenes))
+		next = clampIndex(m.state.OutlineIdx+delta, len(m.snap.Scenes))
 	}
-	m.state.SceneIdx = m.state.OutlineIdx
+	if next != m.state.SceneIdx && m.hasDirtySceneRewrite() {
+		m.state.StatusBanner = dirtyRewriteGuardBanner
+		return
+	}
+	sceneChanged := next != m.state.SceneIdx
+	m.state.OutlineIdx = next
+	m.state.SceneIdx = next
 	m.state.ParaIdx = 0
 	m.state.ScrollOffset = 0
+	if sceneChanged {
+		m.refreshRefPaneState(true)
+	}
 }
 
 func (m *Model) parseMovementKey(msg tea.KeyPressMsg) (int, moveScope) {
@@ -1439,7 +1589,9 @@ func (m *Model) jumpNovelStart() {
 	if len(m.snap.Scenes) == 0 {
 		return
 	}
-	m.jumpToSceneIndex(0, 0)
+	if !m.jumpToSceneIndex(0, 0) {
+		return
+	}
 	m.state.StatusBanner = "jumped to start of novel"
 }
 
@@ -1449,15 +1601,22 @@ func (m *Model) jumpNovelEnd() {
 	}
 	lastScene := len(m.snap.Scenes) - 1
 	lastPara := max(0, len(m.snap.Scenes[lastScene].Scene.Paragraphs)-1)
-	m.jumpToSceneIndex(lastScene, lastPara)
+	if !m.jumpToSceneIndex(lastScene, lastPara) {
+		return
+	}
 	m.state.StatusBanner = "jumped to end of novel"
 }
 
-func (m *Model) jumpToSceneIndex(sceneIdx, paraIdx int) {
+func (m *Model) jumpToSceneIndex(sceneIdx, paraIdx int) bool {
 	if len(m.snap.Scenes) == 0 {
-		return
+		return false
 	}
 	idx := clampIndex(sceneIdx, len(m.snap.Scenes))
+	if idx != m.state.SceneIdx && m.hasDirtySceneRewrite() {
+		m.state.StatusBanner = dirtyRewriteGuardBanner
+		return false
+	}
+	sceneChanged := idx != m.state.SceneIdx
 	m.state.SceneIdx = idx
 	m.state.OutlineIdx = idx
 	paras := m.snap.Scenes[idx].Scene.Paragraphs
@@ -1467,6 +1626,12 @@ func (m *Model) jumpToSceneIndex(sceneIdx, paraIdx int) {
 		m.state.ParaIdx = 0
 	}
 	m.state.ScrollOffset = 0
+	if sceneChanged {
+		m.refreshRefPaneState(true)
+	} else {
+		m.alignRefScrollIfSynced()
+	}
+	return true
 }
 
 func (m *Model) cycleColumnWidth() {
@@ -1500,6 +1665,9 @@ func (m *Model) ExecuteJump(raw string) bool {
 }
 
 func colonCommandActionID(q string) (string, bool) {
+	if id, ok := colonRewriteActionID(q); ok {
+		return id, true
+	}
 	switch q {
 	case "entities":
 		return actionToggleEntities, true
@@ -1529,6 +1697,8 @@ func colonCommandActionID(q string) (string, bool) {
 		return actionViewStats, true
 	case "search":
 		return actionViewSearch, true
+	case "reference", "ref":
+		return actionViewReference, true
 	case cmdNameComment:
 		return actionAddComment, true
 	case "resolve":
@@ -1550,19 +1720,57 @@ func colonCommandActionID(q string) (string, bool) {
 	}
 }
 
+func colonRewriteActionID(q string) (string, bool) {
+	switch q {
+	case "split":
+		return actionToggleSplit, true
+	case "rewrite":
+		return actionRewriteScene, true
+	case "clean":
+		return actionRewriteSceneClean, true
+	case "diff":
+		return actionToggleRefDiff, true
+	case "sync":
+		return actionToggleRefSync, true
+	case "baseline":
+		return actionCycleRefBaseline, true
+	case "darling":
+		return actionArchiveDarling, true
+	case "w":
+		return actionSaveDraft, true
+	case "q!":
+		return actionDiscardDraft, true
+	default:
+		return "", false
+	}
+}
+
 func (m *Model) applyJumpQuery(raw string) (tea.Cmd, bool) {
-	q := strings.ToLower(strings.TrimSpace(raw))
-	if q == "" {
+	rawTrim := strings.TrimSpace(raw)
+	if rawTrim == "" {
 		return nil, false
 	}
-	if rest, hasColon := strings.CutPrefix(q, ":"); hasColon {
+	if rest, hasColon := strings.CutPrefix(rawTrim, ":"); hasColon {
 		trimmedRest := strings.TrimSpace(rest)
 		if n, err := strconv.Atoi(trimmedRest); err != nil || n <= 0 {
-			q = trimmedRest
+			rawTrim = trimmedRest
 		}
 	}
+	q := strings.ToLower(rawTrim)
 	if q == "" {
 		return nil, false
+	}
+	if q == "nosplit" {
+		m.closeSplitPane()
+		return nil, true
+	}
+	if q == "compare" {
+		m.executeCompareRef(baselineAutoText)
+		return nil, true
+	}
+	if strings.HasPrefix(q, "compare ") {
+		m.executeCompareRef(strings.TrimSpace(rawTrim[len("compare"):]))
+		return nil, true
 	}
 	if rest, ok := strings.CutPrefix(q, "theme:"); ok {
 		preset := strings.TrimSpace(rest)
@@ -1635,9 +1843,10 @@ func (m *Model) jumpByPrefix(q string, prefixes []string, finder func(int) int) 
 			continue
 		}
 		if idx := finder(n); idx >= 0 {
-			m.jumpToSceneIndex(idx, 0)
-			m.state.View = ViewManuscript
-			m.state.StatusBanner = "jumped to " + q
+			if m.jumpToSceneIndex(idx, 0) {
+				m.state.View = ViewManuscript
+				m.state.StatusBanner = "jumped to " + q
+			}
 			return true
 		}
 	}
@@ -1652,9 +1861,10 @@ func (m *Model) jumpChapterSceneDot(q string) bool {
 		return false
 	}
 	if idx := m.snap.FindSceneByChapterAndScene(cNum, sNum); idx >= 0 {
-		m.jumpToSceneIndex(idx, 0)
-		m.state.View = ViewManuscript
-		m.state.StatusBanner = "jumped to " + q
+		if m.jumpToSceneIndex(idx, 0) {
+			m.state.View = ViewManuscript
+			m.state.StatusBanner = "jumped to " + q
+		}
 		return true
 	}
 	return false
@@ -1664,24 +1874,27 @@ func (m *Model) executeParaOrSceneJump(q string) bool {
 	for _, prefix := range []string{"p", "¶", ":"} {
 		if rest, ok := strings.CutPrefix(q, prefix); ok {
 			if n, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil && n > 0 {
-				m.jumpToSceneIndex(m.state.SceneIdx, n-1)
-				m.state.View = ViewManuscript
-				m.state.StatusBanner = "jumped to ¶" + strconv.Itoa(n)
+				if m.jumpToSceneIndex(m.state.SceneIdx, n-1) {
+					m.state.View = ViewManuscript
+					m.state.StatusBanner = "jumped to ¶" + strconv.Itoa(n)
+				}
 				return true
 			}
 		}
 	}
 	trimmed := strings.TrimPrefix(strings.TrimPrefix(q, "#"), "s")
 	if idx := m.snap.FindSceneIndex(trimmed); idx >= 0 {
-		m.jumpToSceneIndex(idx, 0)
-		m.state.View = ViewManuscript
-		m.state.StatusBanner = "jumped to " + q
+		if m.jumpToSceneIndex(idx, 0) {
+			m.state.View = ViewManuscript
+			m.state.StatusBanner = "jumped to " + q
+		}
 		return true
 	}
 	if n, err := strconv.Atoi(trimmed); err == nil && n >= 1 && n <= len(m.snap.Scenes) {
-		m.jumpToSceneIndex(n-1, 0)
-		m.state.View = ViewManuscript
-		m.state.StatusBanner = "jumped to scene " + strconv.Itoa(n)
+		if m.jumpToSceneIndex(n-1, 0) {
+			m.state.View = ViewManuscript
+			m.state.StatusBanner = "jumped to scene " + strconv.Itoa(n)
+		}
 		return true
 	}
 	m.state.StatusBanner = "unknown target: " + q
@@ -1701,6 +1914,7 @@ func (m *Model) jumpParaEdge(jumpEdge int) {
 	}
 	sv := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
 	m.state.ParaIdx = edgeIndex(jumpEdge, len(sv.Scene.Paragraphs))
+	m.alignRefScrollIfSynced()
 }
 
 func (m *Model) stepScene(delta int) {
@@ -1708,12 +1922,18 @@ func (m *Model) stepScene(delta int) {
 		return
 	}
 	next := clampIndex(m.state.SceneIdx+delta, len(m.snap.Scenes))
-	if next != m.state.SceneIdx {
-		m.state.SceneIdx = next
-		m.state.OutlineIdx = next
-		m.state.ParaIdx = 0
-		m.state.ScrollOffset = 0
+	if next == m.state.SceneIdx {
+		return
 	}
+	if m.hasDirtySceneRewrite() {
+		m.state.StatusBanner = dirtyRewriteGuardBanner
+		return
+	}
+	m.state.SceneIdx = next
+	m.state.OutlineIdx = next
+	m.state.ParaIdx = 0
+	m.state.ScrollOffset = 0
+	m.refreshRefPaneState(true)
 }
 
 func (m *Model) stepPara(delta int) {
@@ -1726,17 +1946,27 @@ func (m *Model) stepPara(delta int) {
 	}
 	next := m.state.ParaIdx + delta
 	if next < 0 && m.state.SceneIdx > 0 {
+		if m.hasDirtySceneRewrite() {
+			m.state.StatusBanner = dirtyRewriteGuardBanner
+			return
+		}
 		m.stepScene(-1)
 		prev := m.snap.Scenes[m.state.SceneIdx]
 		m.state.ParaIdx = max(0, len(prev.Scene.Paragraphs)-1)
 		m.state.ScrollOffset = 0
+		m.alignRefScrollIfSynced()
 		return
 	}
 	if next >= len(sv.Scene.Paragraphs) && m.state.SceneIdx+1 < len(m.snap.Scenes) {
+		if m.hasDirtySceneRewrite() {
+			m.state.StatusBanner = dirtyRewriteGuardBanner
+			return
+		}
 		m.stepScene(1)
 		return
 	}
 	m.state.ParaIdx = clampIndex(next, len(sv.Scene.Paragraphs))
+	m.alignRefScrollIfSynced()
 }
 
 func (m *Model) keepManuscriptCursorVisible() {
@@ -1761,45 +1991,53 @@ func (m *Model) activateCurrentItem(switchToBible bool) {
 			}
 		}
 	case ViewOutline:
-		if len(m.snap.Scenes) > 0 {
-			m.state.SceneIdx = clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
-			m.state.ParaIdx = 0
+		if len(m.snap.Scenes) > 0 && m.jumpToSceneIndex(m.state.OutlineIdx, 0) {
 			m.setView(ViewManuscript)
 		}
 	case ViewSearch:
-		hits := m.snap.SearchLocal(m.state.SearchQuery)
-		if len(hits) == 0 {
-			return
-		}
-		h := hits[clampIndex(m.state.SearchIdx, len(hits))]
-		if h.Kind == "scene" && h.SceneIdx >= 0 {
-			m.state.SceneIdx = h.SceneIdx
-			m.state.ParaIdx = h.ParaIdx
-			m.setView(ViewManuscript)
-		} else if h.Kind == searchKindNote && h.NoteIdx >= 0 {
-			m.state.NoteIdx = h.NoteIdx
-			m.setView(ViewBible)
-		}
+		m.activateSearchHit()
 	case ViewBible:
-		if len(m.snap.Notes) == 0 {
-			return
-		}
-		cur := m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))]
-		links := m.snap.LinkedEntitiesForNote(cur.ID)
-		if len(links) == 0 {
-			return
-		}
-		target := links[clampIndex(m.state.BibleLinkIdx, len(links))]
-		if idx := m.snap.FindNoteIndex(target.NoteID); idx >= 0 {
-			m.state.NoteHistory = append(m.state.NoteHistory, clampIndex(m.state.NoteIdx, len(m.snap.Notes)))
-			m.state.NoteIdx = idx
-			m.state.BibleLinkIdx = 0
-			m.state.BibleScrollOffset = 0
-			m.state.StatusBanner = "jumped to " + target.Title
-		}
+		m.activateBibleLink()
 	case ViewStats:
 		m.activateStatsChapter()
 	case ViewReference:
+	}
+}
+
+func (m *Model) activateSearchHit() {
+	hits := m.snap.SearchLocal(m.state.SearchQuery)
+	if len(hits) == 0 {
+		return
+	}
+	h := hits[clampIndex(m.state.SearchIdx, len(hits))]
+	if h.Kind == "scene" && h.SceneIdx >= 0 {
+		if m.jumpToSceneIndex(h.SceneIdx, h.ParaIdx) {
+			m.setView(ViewManuscript)
+		}
+		return
+	}
+	if h.Kind == searchKindNote && h.NoteIdx >= 0 {
+		m.state.NoteIdx = h.NoteIdx
+		m.setView(ViewBible)
+	}
+}
+
+func (m *Model) activateBibleLink() {
+	if len(m.snap.Notes) == 0 {
+		return
+	}
+	cur := m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))]
+	links := m.snap.LinkedEntitiesForNote(cur.ID)
+	if len(links) == 0 {
+		return
+	}
+	target := links[clampIndex(m.state.BibleLinkIdx, len(links))]
+	if idx := m.snap.FindNoteIndex(target.NoteID); idx >= 0 {
+		m.state.NoteHistory = append(m.state.NoteHistory, clampIndex(m.state.NoteIdx, len(m.snap.Notes)))
+		m.state.NoteIdx = idx
+		m.state.BibleLinkIdx = 0
+		m.state.BibleScrollOffset = 0
+		m.state.StatusBanner = "jumped to " + target.Title
 	}
 }
 
@@ -1812,7 +2050,9 @@ func (m *Model) activateStatsChapter() {
 		return
 	}
 	ch := chaps[clampIndex(m.state.StatsChapIdx, len(chaps))]
-	m.jumpToSceneIndex(ch.firstSceneIdx, 0)
+	if !m.jumpToSceneIndex(ch.firstSceneIdx, 0) {
+		return
+	}
 	m.state.View = ViewManuscript
 	m.state.StatusBanner = fmt.Sprintf("opened Ch %02d", ch.num)
 }
@@ -1845,7 +2085,7 @@ func (m *Model) popNoteHistory() {
 }
 
 func (m *Model) cycleView(delta int) {
-	order := []ViewMode{ViewManuscript, ViewBible, ViewOutline, ViewStats, ViewSearch}
+	order := []ViewMode{ViewManuscript, ViewBible, ViewOutline, ViewStats, ViewSearch, ViewReference}
 	idx := 0
 	for i, v := range order {
 		if v == m.state.View {
@@ -1859,11 +2099,16 @@ func (m *Model) cycleView(delta int) {
 
 // ApplyFocus applies an external FocusState (from MCP or a sibling studio pane) to this pane.
 func (m *Model) ApplyFocus(st FocusState, applyView bool) {
-	if applyView && st.View != "" {
+	prevSceneIdx := m.state.SceneIdx
+	if applyView && st.View != "" && m.state.View != ViewReference {
 		m.state.View = st.View
 	}
 	m.applySceneAndParaFocus(st)
 	m.applyNoteAndOverlayFocus(st)
+	sceneChanged := m.state.SceneIdx != prevSceneIdx
+	if m.state.View == ViewReference || m.state.SplitOpen {
+		m.refreshRefPaneState(sceneChanged)
+	}
 	m.keepManuscriptCursorVisible()
 	m.syncMode()
 }
@@ -1969,6 +2214,14 @@ func (m *Model) syncExternal() {
 	}
 	if ComputeDiskStamp(m.projectRoot) != m.snap.DiskStamp {
 		m.reloadSnapshot()
+		if m.state.View == ViewReference || m.state.SplitOpen || len(m.snapCache) > 0 {
+			newNames := snapshotNamesList(m.currentSnapshots())
+			if !slices.Equal(m.lastSnapNames, newNames) {
+				clear(m.snapCache)
+				m.lastSnapNames = newNames
+			}
+			m.refreshRefPaneState(false)
+		}
 	}
 	if !m.state.Follow {
 		return
@@ -2018,6 +2271,13 @@ func (m *Model) reloadSnapshot() {
 		m.state.SceneIdx = clampIndex(m.state.SceneIdx, len(fresh.Scenes))
 		m.state.OutlineIdx = clampIndex(m.state.OutlineIdx, len(fresh.Scenes))
 		m.state.NoteIdx = clampIndex(m.state.NoteIdx, len(fresh.Notes))
+		return
+	}
+	if fresh.DiskStamp != m.snap.DiskStamp {
+		m.snap.DiskStamp = fresh.DiskStamp
+		m.snap.SnapshotsLoaded = false
+		m.snap.Snapshots = nil
+		m.snap.SnapshotComparisons = nil
 	}
 }
 
@@ -2029,10 +2289,421 @@ func focusFingerprint(st FocusState) string {
 	b.WriteByte('|')
 	b.WriteString(st.SceneID)
 	b.WriteByte('|')
+	b.WriteString(strconv.Itoa(st.ParagraphIdx))
+	b.WriteByte('|')
 	b.WriteString(st.NoteID)
 	b.WriteByte('|')
 	b.WriteString(st.HoveredEntity)
 	return b.String()
+}
+
+func snapshotNamesList(snaps []snapshot.Info) []string {
+	out := make([]string, len(snaps))
+	for i, s := range snaps {
+		out[i] = s.Name
+	}
+	return out
+}
+
+func (m *Model) hasDirtySceneRewrite() bool {
+	return isSceneRewriteMode(m.state.EditMode) && m.state.EditorDirty
+}
+
+func (m *Model) isRefPaneFocused() bool {
+	return m.state.View == ViewReference ||
+		(m.state.View == ViewManuscript && isSplitLayoutActive(m.state, m.state.Width) && m.state.FocusPane == PaneLeft)
+}
+
+func (m *Model) refPaneGeometry() (studioPalette, int, int) {
+	pal, width, _, innerHeight, _, _ := computeInnerHeight(m.snap, m.state)
+	if m.state.View == ViewReference {
+		return pal, width, innerHeight
+	}
+	if isSplitLayoutActive(m.state, width) {
+		if leftW, _, ok := SplitRewriteWidths(width); ok {
+			return pal, leftW, innerHeight
+		}
+	}
+	return pal, width, innerHeight
+}
+
+func (m *Model) refreshRefPaneState(resetManual bool) {
+	if m.state.View != ViewReference && !m.state.SplitOpen {
+		return
+	}
+	m.refreshRefBaseline()
+	if m.snap != nil && len(m.snap.Scenes) > 0 && m.snap.Project != nil {
+		sv := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
+		m.state.RefActiveDarlings, m.state.RefOtherDarlings = LoadChapterDarlings(m.snap.Project, sv.ChapterID)
+		m.state.RefDarlingsLoaded = true
+		items := OpenSceneFeedback(sv)
+		if resetManual || len(items) == 0 {
+			m.state.RefFeedbackIdx = 0
+		} else {
+			m.state.RefFeedbackIdx = clampIndex(m.state.RefFeedbackIdx, len(items))
+		}
+	} else {
+		m.state.RefActiveDarlings = nil
+		m.state.RefOtherDarlings = nil
+		m.state.RefDarlingsLoaded = true
+		m.state.RefFeedbackIdx = 0
+	}
+	if resetManual {
+		m.state.RefManualScroll = false
+		m.state.RefScrollOffset = 0
+	}
+	m.alignRefScrollIfSynced()
+}
+
+func (m *Model) alignRefScrollIfSynced() {
+	if !m.state.RefAutoSync || m.state.RefManualScroll || m.state.RefTab != RefTabProse ||
+		!m.state.RefResolved.HasScene || m.snap == nil || len(m.snap.Scenes) == 0 {
+		return
+	}
+	if m.state.View != ViewReference && !m.state.SplitOpen {
+		return
+	}
+	sv := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
+	baseParas := m.state.RefResolved.Scene.Paragraphs
+	baseTexts := make([]string, len(baseParas))
+	for i, p := range baseParas {
+		baseTexts[i] = p.PlainText
+	}
+	liveText := ""
+	if len(sv.Scene.Paragraphs) > 0 {
+		liveText = sv.Scene.Paragraphs[clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))].PlainText
+	}
+	targetIdx := AlignParagraph(baseTexts, liveText, m.state.ParaIdx, len(sv.Scene.Paragraphs))
+	pal, refW, refH := m.refPaneGeometry()
+	_, totalLines, availLines, paraLineStarts := renderReferencePane(
+		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), refW, refH,
+	)
+	if targetIdx >= 0 && targetIdx < len(paraLineStarts) {
+		maxOffset := max(0, totalLines-availLines)
+		m.state.RefScrollOffset = clampRange(paraLineStarts[targetIdx], 0, maxOffset)
+		return
+	}
+	m.state.RefScrollOffset = 0
+}
+
+func (m *Model) scrollRefPane(delta int) {
+	pal, refW, refH := m.refPaneGeometry()
+	_, totalLines, availLines, _ := renderReferencePane(
+		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), refW, refH,
+	)
+	maxOffset := max(0, totalLines-availLines)
+	m.state.RefScrollOffset = clampRange(m.state.RefScrollOffset+delta, 0, maxOffset)
+	m.state.RefManualScroll = true
+}
+
+func refFeedbackItemLineBounds(pal studioPalette, sv SceneViewData, selIdx, contentW int) ([]int, []int, int) {
+	items := OpenSceneFeedback(sv)
+	if len(items) == 0 {
+		return nil, nil, 0
+	}
+	clampedSel := clampIndex(selIdx, len(items))
+	starts := make([]int, len(items))
+	ends := make([]int, len(items))
+	cur := 0
+	for i, c := range items {
+		if i > 0 {
+			cur++
+		}
+		starts[i] = cur
+		cur += len(renderFeedbackItemLines(pal, c, i == clampedSel, contentW))
+		ends[i] = cur
+	}
+	return starts, ends, cur
+}
+
+func (m *Model) scrollRefFeedbackIntoView() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
+		return
+	}
+	pal, refW, refH := m.refPaneGeometry()
+	availLines := max(1, refH-refPaneHeaderLines)
+	contentW := max(1, refW-scrollbarGutter)
+	sv := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
+	starts, ends, totalLines := refFeedbackItemLineBounds(pal, sv, m.state.RefFeedbackIdx, contentW)
+	if len(starts) == 0 {
+		m.state.RefScrollOffset = 0
+		return
+	}
+	sel := clampIndex(m.state.RefFeedbackIdx, len(starts))
+	maxOffset := max(0, totalLines-availLines)
+	off := clampRange(m.state.RefScrollOffset, 0, maxOffset)
+	if starts[sel] < off {
+		off = starts[sel]
+	} else if ends[sel] > off+availLines {
+		off = ends[sel] - availLines
+	}
+	m.state.RefScrollOffset = clampRange(off, 0, maxOffset)
+}
+
+func (m *Model) handleRefPaneLocalKey(msg tea.KeyPressMsg) bool {
+	keyStr := normalizeKeyToken(msg.String())
+	switch keyStr {
+	case "1":
+		m.setRefTab(RefTabProse)
+		return true
+	case "2":
+		m.setRefTab(RefTabFeedback)
+		return true
+	case "3":
+		m.setRefTab(RefTabContext)
+		return true
+	case "d":
+		m.toggleRefDiff()
+		return true
+	case "y":
+		m.toggleRefAutoSync()
+		return true
+	case "[":
+		m.cycleRefBaseline(-1)
+		return true
+	case "]":
+		m.cycleRefBaseline(1)
+		return true
+	case "r":
+		if m.state.RefTab == RefTabFeedback {
+			m.resolveSelectedRefFeedback()
+			return true
+		}
+		return false
+	default:
+		return m.handleRefPaneScrollKey(keyStr)
+	}
+}
+
+func (m *Model) handleRefPaneScrollKey(keyStr string) bool {
+	var delta int
+	var edge int
+	switch keyStr {
+	case "j", keyNameDown:
+		delta = 1
+	case "k", keyNameUp:
+		delta = -1
+	case "ctrl+d", keyNamePgDown:
+		delta = pageJumpCount
+	case "ctrl+u", keyNamePgUp:
+		delta = -pageJumpCount
+	case "g":
+		edge = -1
+	case "G":
+		edge = 1
+	default:
+		return false
+	}
+	m.state.StatusBanner = ""
+	if m.state.RefTab == RefTabFeedback {
+		m.moveRefFeedbackSelection(delta, edge)
+		return true
+	}
+	if edge < 0 {
+		m.state.RefScrollOffset = 0
+		m.state.RefManualScroll = true
+		return true
+	}
+	if edge > 0 {
+		pal, refW, refH := m.refPaneGeometry()
+		_, totalLines, availLines, _ := renderReferencePane(
+			pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), refW, refH,
+		)
+		m.state.RefScrollOffset = max(0, totalLines-availLines)
+		m.state.RefManualScroll = true
+		return true
+	}
+	m.scrollRefPane(delta)
+	return true
+}
+
+func (m *Model) moveRefFeedbackSelection(delta, edge int) {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
+		return
+	}
+	sv := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
+	items := OpenSceneFeedback(sv)
+	if len(items) == 0 {
+		m.state.RefFeedbackIdx = 0
+		return
+	}
+	switch {
+	case edge < 0:
+		m.state.RefFeedbackIdx = 0
+	case edge > 0:
+		m.state.RefFeedbackIdx = len(items) - 1
+	default:
+		m.state.RefFeedbackIdx = clampIndex(m.state.RefFeedbackIdx+delta, len(items))
+	}
+	m.scrollRefFeedbackIntoView()
+}
+
+func (m *Model) resolveSelectedRefFeedback() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 || m.projectRoot == "" {
+		return
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	items := OpenSceneFeedback(sv)
+	if len(items) == 0 {
+		m.state.StatusBanner = "no open comments in scene"
+		return
+	}
+	selIdx := clampIndex(m.state.RefFeedbackIdx, len(items))
+	target := items[selIdx]
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		m.state.StatusBanner = "open failed: " + err.Error()
+		return
+	}
+	if _, err := comments.ResolveComment(proj, target.ID, core.CommentResolved); err != nil {
+		m.state.StatusBanner = "resolve failed: " + err.Error()
+		return
+	}
+	m.forceReloadSnapshot()
+	if len(m.snap.Scenes) > 0 {
+		updatedSV := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
+		updatedItems := OpenSceneFeedback(updatedSV)
+		if len(updatedItems) == 0 {
+			m.state.RefFeedbackIdx = 0
+		} else {
+			m.state.RefFeedbackIdx = clampIndex(selIdx, len(updatedItems))
+		}
+	} else {
+		m.state.RefFeedbackIdx = 0
+	}
+	m.scrollRefFeedbackIntoView()
+	m.broadcastFocus()
+	m.state.StatusBanner = "resolved comment"
+}
+
+func (m *Model) toggleSplitPane() {
+	if m.state.SplitOpen {
+		m.closeSplitPane()
+		return
+	}
+	m.openSplitPane()
+}
+
+func (m *Model) openSplitPane() {
+	m.state.View = ViewManuscript
+	if m.state.Width < minSplitWidth {
+		m.state.StatusBanner = fmt.Sprintf("split requires terminal width >= %d", minSplitWidth)
+		return
+	}
+	m.state.SplitOpen = true
+	m.state.SpineOpen = false
+	m.state.FocusPane = PaneRight
+	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+	m.refreshRefPaneState(true)
+	m.keepManuscriptCursorVisible()
+	m.state.StatusBanner = "split view ON"
+}
+
+func (m *Model) closeSplitPane() {
+	m.state.SplitOpen = false
+	m.state.FocusPane = PaneRight
+	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+	m.keepManuscriptCursorVisible()
+	m.state.StatusBanner = "split view OFF"
+}
+
+func (m *Model) toggleRefDiff() {
+	m.state.RefDiff = !m.state.RefDiff
+	if m.state.RefDiff {
+		m.state.StatusBanner = "reference word diff ON"
+		return
+	}
+	m.state.StatusBanner = "reference word diff OFF"
+}
+
+func (m *Model) toggleRefAutoSync() {
+	if m.state.RefAutoSync && m.state.RefManualScroll {
+		m.state.RefManualScroll = false
+		m.alignRefScrollIfSynced()
+		m.state.StatusBanner = "reference auto-sync ON"
+		return
+	}
+	m.state.RefAutoSync = !m.state.RefAutoSync
+	if m.state.RefAutoSync {
+		m.state.RefManualScroll = false
+		m.alignRefScrollIfSynced()
+		m.state.StatusBanner = "reference auto-sync ON"
+		return
+	}
+	m.state.StatusBanner = "reference auto-sync OFF"
+}
+
+func (m *Model) cycleRefBaseline(dir int) {
+	var proj *storage.Project
+	if m.snap != nil {
+		proj = m.snap.Project
+	}
+	m.state.RefBaseline = CycleBaselineRef(proj, m.state.RefBaseline, dir)
+	m.refreshRefPaneState(true)
+	if !m.state.SplitOpen && m.state.View != ViewReference {
+		m.refreshRefBaseline()
+	}
+	m.state.StatusBanner = "baseline: " + nonEmpty(m.state.RefResolved.Label, FormatBaselineRef(m.state.RefBaseline))
+}
+
+func (m *Model) setRefTab(tab RefTab) {
+	m.state.RefTab = tab
+	m.state.RefScrollOffset = 0
+	if tab == RefTabProse {
+		m.state.RefManualScroll = false
+	}
+	m.refreshRefPaneState(false)
+}
+
+func (m *Model) executeCompareRef(rawRef string) {
+	m.state.RefBaseline = ParseBaselineRef(rawRef)
+	if m.state.View == ViewManuscript && !m.state.SplitOpen && m.state.Width >= minSplitWidth {
+		m.state.SplitOpen = true
+		m.state.SpineOpen = false
+		m.state.FocusPane = PaneRight
+		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+	}
+	m.refreshRefPaneState(true)
+	if !m.state.SplitOpen && m.state.View != ViewReference {
+		m.refreshRefBaseline()
+	}
+	if warn := strings.TrimSpace(m.state.RefResolved.Warning); warn != "" {
+		m.state.StatusBanner = warn
+		return
+	}
+	m.state.StatusBanner = "compare: " + nonEmpty(m.state.RefResolved.Label, FormatBaselineRef(m.state.RefBaseline))
+}
+
+func (m *Model) saveActiveRewriteDraft() {
+	if isSceneRewriteMode(m.state.EditMode) {
+		if m.commitSceneRewrite() {
+			m.refreshRefPaneState(false)
+		}
+		return
+	}
+	if m.state.EditMode != EditNone {
+		m.commitActiveEdit()
+		return
+	}
+	m.state.StatusBanner = "no active rewrite draft"
+}
+
+func (m *Model) requestDiscardRewriteDraft() {
+	if !isSceneRewriteMode(m.state.EditMode) {
+		m.state.StatusBanner = "no active rewrite draft"
+		return
+	}
+	if m.state.EditorDirty {
+		if !m.state.DraftPaused {
+			m.pauseSceneRewrite()
+		}
+		m.confirmDiscard = true
+		m.state.StatusBanner = discardConfirmBanner
+		return
+	}
+	m.discardSceneRewrite()
+	m.refreshRefPaneState(false)
 }
 
 // Run launches the interactive Bubble Tea v2 TUI loop for a project.

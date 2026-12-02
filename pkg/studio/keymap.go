@@ -34,66 +34,81 @@ const (
 	keyNameCtrlP     = "ctrl+p"
 	cmdNameComment   = "comment"
 
-	actionLeader          = "leader"
-	actionCommandPalette  = "command_palette"
-	actionInsert          = "insert"
-	actionInsertBelow     = "insert_below"
-	actionInsertAbove     = "insert_above"
-	actionCommand         = "command"
-	actionEnterReview     = "enter_review"
-	actionNewScene        = "new_scene"
-	actionNewNote         = "new_note"
-	actionSearch          = "search"
-	actionHelp            = "help"
-	actionQuit            = "quit"
-	actionReload          = "reload"
-	actionViewManuscript  = "view_manuscript"
-	actionViewBible       = "view_bible"
-	actionViewOutline     = "view_outline"
-	actionViewStats       = "view_stats"
-	actionViewSearch      = "view_search"
-	actionNextView        = "next_view"
-	actionPrevView        = "prev_view"
-	actionToggleEntities  = "toggle_entities"
-	actionToggleAttr      = "toggle_attribution"
-	actionToggleComments  = "toggle_comments"
-	actionToggleTags      = "toggle_tags"
-	actionToggleLint      = "toggle_lint"
-	actionToggleZen       = "toggle_zen"
-	actionToggleSpine     = "toggle_spine"
-	actionCycleWidth      = "cycle_width"
-	actionWidenCol        = "widen_col"
-	actionNarrowCol       = "narrow_col"
-	actionToggleFollow    = "toggle_follow"
-	actionAddComment      = "add_comment"
-	actionResolveComment  = "resolve_comment"
-	actionNextTag         = "next_tag"
-	actionPrevTag         = "prev_tag"
-	actionTagSlow         = "tag_slow"
-	actionTagConfusing    = "tag_confusing"
-	actionTagClunky       = "tag_clunky"
-	actionClearTag        = "clear_tag"
-	actionInspect         = "inspect"
-	actionNextLink        = "next_link"
-	actionPrevLink        = "prev_link"
-	actionToggleLinks     = "toggle_links"
-	actionToggleCorkboard = "toggle_corkboard"
-	actionFilterBible     = "filter_bible"
-	actionBackNote        = "back_note"
-	actionLineDown        = "line_down"
-	actionLineUp          = "line_up"
-	actionPageDown        = "page_down"
-	actionPageUp          = "page_up"
-	actionSceneStart      = "scene_start"
-	actionSceneEnd        = "scene_end"
-	actionNovelStart      = "novel_start"
-	actionNovelEnd        = "novel_end"
-	actionNextScene       = "next_scene"
-	actionPrevScene       = "prev_scene"
-	actionNextChapter     = "next_chapter"
-	actionPrevChapter     = "prev_chapter"
-	actionNextAct         = "next_act"
-	actionPrevAct         = "prev_act"
+	actionLeader            = "leader"
+	actionCommandPalette    = "command_palette"
+	actionInsert            = "insert"
+	actionInsertBelow       = "insert_below"
+	actionInsertAbove       = "insert_above"
+	actionCommand           = "command"
+	actionEnterReview       = "enter_review"
+	actionNewScene          = "new_scene"
+	actionNewNote           = "new_note"
+	actionSearch            = "search"
+	actionHelp              = "help"
+	actionQuit              = "quit"
+	actionReload            = "reload"
+	actionViewManuscript    = "view_manuscript"
+	actionViewBible         = "view_bible"
+	actionViewOutline       = "view_outline"
+	actionViewStats         = "view_stats"
+	actionViewSearch        = "view_search"
+	actionViewReference     = "view_reference"
+	actionNextView          = "next_view"
+	actionPrevView          = "prev_view"
+	actionFocusLeft         = "focus_left"
+	actionFocusRight        = "focus_right"
+	actionToggleSplit       = "toggle_split"
+	actionRewriteScene      = "rewrite_scene"
+	actionRewriteSceneClean = "rewrite_scene_clean"
+	actionToggleRefDiff     = "toggle_ref_diff"
+	actionToggleRefSync     = "toggle_ref_sync"
+	actionCycleRefBaseline  = "cycle_ref_baseline"
+	actionArchiveDarling    = "archive_darling"
+	actionRefTabProse       = "ref_tab_prose"
+	actionRefTabFeedback    = "ref_tab_feedback"
+	actionRefTabContext     = "ref_tab_context"
+	actionSaveDraft         = "save_draft"
+	actionDiscardDraft      = "discard_draft"
+	actionToggleEntities    = "toggle_entities"
+	actionToggleAttr        = "toggle_attribution"
+	actionToggleComments    = "toggle_comments"
+	actionToggleTags        = "toggle_tags"
+	actionToggleLint        = "toggle_lint"
+	actionToggleZen         = "toggle_zen"
+	actionToggleSpine       = "toggle_spine"
+	actionCycleWidth        = "cycle_width"
+	actionWidenCol          = "widen_col"
+	actionNarrowCol         = "narrow_col"
+	actionToggleFollow      = "toggle_follow"
+	actionAddComment        = "add_comment"
+	actionResolveComment    = "resolve_comment"
+	actionNextTag           = "next_tag"
+	actionPrevTag           = "prev_tag"
+	actionTagSlow           = "tag_slow"
+	actionTagConfusing      = "tag_confusing"
+	actionTagClunky         = "tag_clunky"
+	actionClearTag          = "clear_tag"
+	actionInspect           = "inspect"
+	actionNextLink          = "next_link"
+	actionPrevLink          = "prev_link"
+	actionToggleLinks       = "toggle_links"
+	actionToggleCorkboard   = "toggle_corkboard"
+	actionFilterBible       = "filter_bible"
+	actionBackNote          = "back_note"
+	actionLineDown          = "line_down"
+	actionLineUp            = "line_up"
+	actionPageDown          = "page_down"
+	actionPageUp            = "page_up"
+	actionSceneStart        = "scene_start"
+	actionSceneEnd          = "scene_end"
+	actionNovelStart        = "novel_start"
+	actionNovelEnd          = "novel_end"
+	actionNextScene         = "next_scene"
+	actionPrevScene         = "prev_scene"
+	actionNextChapter       = "next_chapter"
+	actionPrevChapter       = "prev_chapter"
+	actionNextAct           = "next_act"
+	actionPrevAct           = "prev_act"
 
 	catCore       = "Core"
 	catPalette    = "Palette"
@@ -108,6 +123,8 @@ const (
 	catBible      = "Bible"
 	catOutline    = "Outline"
 	catEditor     = "Editor"
+	catRewrite    = "Rewrite"
+	catCompare    = "Compare"
 
 	minSequenceTokens = 2
 	minFKeyDigits     = 2
@@ -177,6 +194,8 @@ type studioKeyMap struct {
 	PrevChapter     key.Binding
 	NextAct         key.Binding
 	PrevAct         key.Binding
+	FocusLeft       key.Binding
+	FocusRight      key.Binding
 	Jump            key.Binding
 	CycleWidth      key.Binding
 	WidenCol        key.Binding
@@ -188,6 +207,7 @@ type studioKeyMap struct {
 	View3           key.Binding
 	View4           key.Binding
 	View5           key.Binding
+	View6           key.Binding
 	ToggleEntity    key.Binding
 	ToggleAttr      key.Binding
 	ToggleComment   key.Binding
@@ -272,6 +292,7 @@ func CanonicalActions() []ActionSpec {
 		coreAndNavActions(),
 		editingAndViewActions(),
 		layerActions(),
+		rewriteActions(),
 		commentNewBufferActions(),
 		reviewAndViewLocalActions(),
 	)
@@ -375,6 +396,16 @@ func coreAndNavActions() []ActionSpec {
 			Keywords:     actionKeywords("act back"),
 			ModalDefault: []string{"(", "<"}, ClassicDef: []string{"(", "<"},
 		},
+		{
+			ID: actionFocusLeft, Category: catNavigation, Title: "Focus Left Pane",
+			Keywords:     actionKeywords("pane split reference left"),
+			ModalDefault: []string{"ctrl+h"}, ClassicDef: []string{"ctrl+h"},
+		},
+		{
+			ID: actionFocusRight, Category: catNavigation, Title: "Focus Right Pane",
+			Keywords:     actionKeywords("pane split manuscript live right"),
+			ModalDefault: []string{"ctrl+l"}, ClassicDef: []string{"ctrl+l"},
+		},
 	}
 }
 
@@ -451,6 +482,11 @@ func editingAndViewActions() []ActionSpec {
 			ModalDefault: []string{"<leader> v f"}, ClassicDef: []string{"5", "f5"},
 		},
 		{
+			ID: actionViewReference, Category: catViews, Title: "View Reference Pane",
+			Keywords: actionKeywords("reference compare baseline diff feedback darlings"), Command: ":reference",
+			ModalDefault: []string{"<leader> v r"}, ClassicDef: []string{"6", "f6"},
+		},
+		{
 			ID: "next_view", Category: catViews, Title: "Next View",
 			Keywords:     actionKeywords("tab cycle"),
 			ModalDefault: []string{}, ClassicDef: []string{keyNameTab},
@@ -523,6 +559,61 @@ func layerActions() []ActionSpec {
 	}
 }
 
+func rewriteActions() []ActionSpec {
+	return []ActionSpec{
+		{
+			ID: actionToggleSplit, Category: catRewrite, Title: "Toggle Dual-Pane Split",
+			Keywords: actionKeywords("split reference compare dual pane"), Command: ":split",
+			ModalDefault: []string{"<leader> r s"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionRewriteScene, Category: catRewrite, Title: "Full-Scene Rewrite",
+			Keywords: actionKeywords("rewrite scene edit draft"), Command: ":rewrite",
+			ModalDefault: []string{"<leader> r w"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionRewriteSceneClean, Category: catRewrite, Title: "Clean-Sheet Rewrite",
+			Keywords: actionKeywords("clean rewrite scratch blank scene"), Command: ":clean",
+			ModalDefault: []string{"<leader> r c"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionToggleRefDiff, Category: catRewrite, Title: "Toggle Reference Word Diff",
+			Keywords: actionKeywords("diff compare strikethrough words"), Command: ":diff",
+			ModalDefault: []string{"<leader> r d"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionToggleRefSync, Category: catRewrite, Title: "Toggle Reference Auto-Sync",
+			Keywords: actionKeywords("sync scroll align paragraph"), Command: ":sync",
+			ModalDefault: []string{"<leader> r y"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionCycleRefBaseline, Category: catRewrite, Title: "Cycle Reference Baseline",
+			Keywords: actionKeywords("baseline snapshot pre-edit compare"), Command: ":baseline",
+			ModalDefault: []string{"<leader> r b"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionArchiveDarling, Category: catRewrite, Title: "Stash Paragraph to Darlings",
+			Keywords: actionKeywords("darling stash archive cut kill"), Command: ":darling",
+			ModalDefault: []string{"<leader> r k"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionRefTabProse, Category: catRewrite, Title: "Reference Tab: Prose",
+			Keywords:     actionKeywords("reference prose baseline tab"),
+			ModalDefault: []string{"<leader> r 1"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionRefTabFeedback, Category: catRewrite, Title: "Reference Tab: Feedback",
+			Keywords:     actionKeywords("reference feedback comments review tab"),
+			ModalDefault: []string{"<leader> r 2"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionRefTabContext, Category: catRewrite, Title: "Reference Tab: Context",
+			Keywords:     actionKeywords("reference context dramaturgy darlings tab"),
+			ModalDefault: []string{"<leader> r 3"}, ClassicDef: []string{},
+		},
+	}
+}
+
 func commentNewBufferActions() []ActionSpec {
 	return []ActionSpec{
 		{
@@ -559,6 +650,16 @@ func commentNewBufferActions() []ActionSpec {
 			ID: actionReload, Category: catBuffer, Title: "Reload Project from Disk",
 			Keywords: actionKeywords("refresh sync disk"), Command: ":reload",
 			ModalDefault: []string{"<leader> b r"}, ClassicDef: []string{"r"},
+		},
+		{
+			ID: actionSaveDraft, Category: catBuffer, Title: "Save Active Rewrite Draft",
+			Keywords: actionKeywords("save write commit rewrite draft"), Command: ":w",
+			ModalDefault: []string{"<leader> b w"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionDiscardDraft, Category: catBuffer, Title: "Discard Unsaved Rewrite Draft",
+			Keywords: actionKeywords("discard cancel abort rewrite draft"), Command: ":q!",
+			ModalDefault: []string{"<leader> b x"}, ClassicDef: []string{},
 		},
 	}
 }
@@ -917,17 +1018,20 @@ func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 		{"prev_chapter", &k.PrevChapter, "{", "P/{", "prev chap"},
 		{"next_act", &k.NextAct, "(/):", "(/):", "act"},
 		{"prev_act", &k.PrevAct, "(/<", "(/<", "prev act"},
+		{actionFocusLeft, &k.FocusLeft, "C-h", "C-h", "left pane"},
+		{actionFocusRight, &k.FocusRight, "C-l", "C-l", "right pane"},
 		{actionCommand, &k.Jump, ":", "J", "command"},
 		{"cycle_width", &k.CycleWidth, "w/+/-", "w/+/-", "width"},
 		{"widen_col", &k.WidenCol, "+", "+", "widen"},
 		{"narrow_col", &k.NarrowCol, "-", "-", "narrow"},
 		{"next_view", &k.NextView, "Tab", "Tab", "view"},
 		{"prev_view", &k.PrevView, "S-Tab", "S-Tab", "prev view"},
-		{"view_manuscript", &k.View1, "1-5", "1-5", "views"},
+		{"view_manuscript", &k.View1, "1-6", "1-6", "views"},
 		{"view_bible", &k.View2, "", "", ""},
 		{"view_outline", &k.View3, "", "", ""},
 		{"view_stats", &k.View4, "", "", ""},
 		{"view_search", &k.View5, "", "", ""},
+		{actionViewReference, &k.View6, "", "", ""},
 		{"toggle_entities", &k.ToggleEntity, "e/a/c/t/l", "e/a/c/t/l", "layers"},
 		{"toggle_attribution", &k.ToggleAttr, "", "", ""},
 		{"toggle_comments", &k.ToggleComment, "", "", ""},
@@ -1132,6 +1236,7 @@ func retiredClassicTable() map[string]retiredClassicSpec {
 		"3": {actionID: "view_outline", label: "Outline view"},
 		"4": {actionID: "view_stats", label: "Stats view"},
 		"5": {actionID: "view_search", label: "Search view"},
+		"6": {actionID: actionViewReference, label: "Reference view"},
 		"z": {actionID: "toggle_zen", label: "Zen mode"},
 		"r": {actionID: actionReload, label: "Reload"},
 		"C": {actionID: "add_comment", label: "Add comment"},
@@ -1173,7 +1278,7 @@ func inferLeaderGroupLabel(groupKey string, children []ActionSpec) string {
 	case "b":
 		return catBuffer
 	case "r":
-		return "Rewrite"
+		return catRewrite
 	default:
 		return strings.ToUpper(groupKey)
 	}
