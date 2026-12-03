@@ -80,7 +80,7 @@ const (
 	cheatsheetSubKeysMinWidth  = 54
 	cheatsheetMaxSubKeys       = 9
 	cheatsheetLeaderRowCap     = 4
-	onboardingTipPartsCap      = 4
+	onboardingTipPartsCap      = 6
 	topBarCompactMinWidth      = 124
 	modifiedPillText           = "[MODIFIED]"
 )
@@ -708,7 +708,10 @@ func isModalPreset(st ViewState) bool {
 
 func subBarNavHint(st ViewState) string {
 	if isModalPreset(st) {
-		return "j/k:¶  [/]:Sc  {/}:Ch  i:Edit  o:New¶  Space:Menus  Ctrl+P:Palette  ::Cmd"
+		if st.View == ViewManuscript && isSplitLayoutActive(st, st.Width) {
+			return "j/k:¶  [/]:Sc  {/}:Ch  Enter/i:Edit  K:Inspect  Tab:Pane  Space:Menus  Ctrl+P:Palette"
+		}
+		return "j/k:¶  [/]:Sc  {/}:Ch  Enter/i:Edit  K:Inspect  Tab:View  Space:Menus  Ctrl+P:Palette"
 	}
 	return "j/k:¶  n/p:Sc  N/P:Ch  E:Edit  o:New¶  C:Comment  R:Resolve  J:Jump  w:Width"
 }
@@ -724,7 +727,7 @@ func quickReviewFooterHint(st ViewState) string {
 
 func emptyScenePrompt(st ViewState) string {
 	if isModalPreset(st) {
-		return "  (empty scene — press 'i' or 'o' to start drafting)"
+		return "  (empty scene — press Enter, 'i', or 'o' to start drafting)"
 	}
 	return "  (empty scene — press 'E' or 'o' to start drafting)"
 }
@@ -965,21 +968,72 @@ func renderFooterRight(pal studioPalette, snap *DataSnapshot, st ViewState) stri
 	return ""
 }
 
+func modalEditShortcut(km studioKeyMap) string {
+	insertKey := km.DisplayShortcut(actionInsert)
+	openKey := km.DisplayShortcut(actionOpenSelection)
+	switch {
+	case openKey != "" && insertKey != "" && openKey != insertKey:
+		return openKey + "/" + insertKey
+	case insertKey != "":
+		return insertKey
+	case openKey != "":
+		return openKey
+	default:
+		return "i"
+	}
+}
+
+func modalInspectHint(km studioKeyMap) string {
+	bindings := km.BindingsFor(actionInspect)
+	if len(bindings) == 0 {
+		return ":inspect"
+	}
+	first := formatSequenceDisplay(strings.Fields(bindings[0]))
+	if len(bindings) == 1 {
+		return first
+	}
+	second := formatSequenceDisplay(strings.Fields(bindings[1]))
+	if second == "" || second == first {
+		return first
+	}
+	return first + " or " + second
+}
+
+func modalTabSwitchLabel(km studioKeyMap, kvSep, itemSep string) string {
+	paneKey := km.DisplayShortcut(actionTogglePaneFocus)
+	viewKey := km.DisplayShortcut(actionNextView)
+	switch {
+	case paneKey != "" && viewKey == "":
+		return paneKey + kvSep + "pane"
+	case paneKey != "" && paneKey == viewKey:
+		return paneKey + kvSep + "pane/view"
+	case paneKey != "" && viewKey != "":
+		return paneKey + kvSep + "pane" + itemSep + viewKey + kvSep + "view"
+	case viewKey != "":
+		return viewKey + kvSep + "view"
+	default:
+		return ""
+	}
+}
+
 func renderOnboardingTipBar(pal studioPalette, km studioKeyMap, width int) string {
 	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), defaultPaletteKeyLabel)
-	insertKey := nonEmpty(km.DisplayShortcut(actionInsert), "i")
+	editKey := modalEditShortcut(km)
+	inspectKey := km.DisplayShortcut(actionInspect)
 	helpKey := nonEmpty(km.DisplayShortcut(actionHelp), "?")
 	parts := make([]string, 0, onboardingTipPartsCap)
 	if leaderKey := formatKeyToken(km.LeaderKey); leaderKey != "" {
 		parts = append(parts, leaderKey+" = menus")
 	}
-	parts = append(
-		parts,
-		paletteKey+" = command palette",
-		insertKey+" = edit",
-		helpKey+" = cheatsheet",
-	)
-	tip := "Tip: " + strings.Join(parts, "  •  ")
+	parts = append(parts, paletteKey+" = command palette", editKey+" = edit")
+	if inspectKey != "" {
+		parts = append(parts, inspectKey+" = inspect")
+	}
+	if tabPart := modalTabSwitchLabel(km, " = ", " • "); tabPart != "" {
+		parts = append(parts, tabPart)
+	}
+	parts = append(parts, helpKey+" = help")
+	tip := "Tip: " + strings.Join(parts, " • ")
 	return paintSurfaceRow(" "+pal.muted.Render(tip), pal.colors.BgSubBar, width)
 }
 
@@ -1000,7 +1054,7 @@ func renderModalCheatsheet(pal studioPalette, km studioKeyMap, width int) string
 	leaderLabel := formatKeyToken(leaderTok)
 	helpKey := nonEmpty(km.DisplayShortcut(actionHelp), "?")
 	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), defaultPaletteKeyLabel)
-	insertKey := nonEmpty(km.DisplayShortcut(actionInsert), "i")
+	editKey := modalEditShortcut(km)
 	cmdKey := nonEmpty(km.DisplayShortcut(actionCommand), ":")
 
 	header := fullWidthRow(
@@ -1024,7 +1078,7 @@ func renderModalCheatsheet(pal studioPalette, km studioKeyMap, width int) string
 		bodyLines = append(bodyLines, leaderLines...)
 	}
 
-	movedLines := buildModalCheatsheetMovedLines(pal, leaderLabel, insertKey, cmdKey, innerW)
+	movedLines := buildModalCheatsheetMovedLines(pal, leaderLabel, editKey, cmdKey, innerW)
 
 	lines := make([]string, 0, len(bodyLines)+len(movedLines)+1)
 	lines = append(lines, header)
@@ -1052,15 +1106,22 @@ func buildModalCheatsheetMovedLines(
 }
 
 func buildModalCheatsheetModes(pal studioPalette, km studioKeyMap) []string {
-	insertKey := nonEmpty(km.DisplayShortcut(actionInsert), "i")
+	editKey := modalEditShortcut(km)
+	normalParts := []string{"j/k", "]/["}
+	if inspectKey := km.DisplayShortcut(actionInspect); inspectKey != "" {
+		normalParts = append(normalParts, inspectKey+" inspect")
+	}
+	if tabDesc := modalTabSwitchLabel(km, " ", " · "); tabDesc != "" {
+		normalParts = append(normalParts, tabDesc)
+	}
 	reviewKey := nonEmpty(km.DisplayShortcut(actionEnterReview), "v")
 	cmdKey := nonEmpty(km.DisplayShortcut(actionCommand), ":")
 	searchKey := nonEmpty(km.DisplayShortcut(actionSearch), "/")
 	paletteKey := nonEmpty(km.DisplayShortcut(actionCommandPalette), defaultPaletteKeyLabel)
 	return []string{
 		pal.sectionHdr.Render("Modes"),
-		formatCheatsheetModeLine(pal, ModeNormal, "j/k ¶ · ]/[ sc · }/{ ch · g/G · 0/$"),
-		formatCheatsheetModeLine(pal, ModeInsert, insertKey+" edit · o/O ¶ · Ctrl+S save · Esc"),
+		formatCheatsheetModeLine(pal, ModeNormal, strings.Join(normalParts, " · ")),
+		formatCheatsheetModeLine(pal, ModeInsert, editKey+" edit · o/O ¶ · Ctrl+S · Esc"),
 		formatCheatsheetModeLine(pal, ModeReview, reviewKey+" mode · s/u/y tag · x clear"),
 		formatCheatsheetModeLine(pal, ModeCommand, cmdKey+" cmd/jump · "+searchKey+" search · "+paletteKey+" palette"),
 	}
@@ -2262,7 +2323,8 @@ func renderEntityDrawer(pal studioPalette, snap *DataSnapshot, st ViewState, sce
 	}
 	hdr := "Entities in active paragraph (press Enter or 'i' to inspect):"
 	if isModalPreset(st) {
-		hdr = "Entities in active paragraph (press Enter to inspect):"
+		km := NewKeyMapWithPreset(effectiveKeymapPreset(st), st.KeyOverrides)
+		hdr = "Entities in active paragraph (press " + modalInspectHint(km) + " to inspect):"
 	}
 	var lines []string
 	lines = append(lines, pal.sectionHdr.Render(hdr))

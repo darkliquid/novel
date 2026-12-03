@@ -2526,22 +2526,25 @@ func TestModalAndClassicUIHintsAcrossSurfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Wide Manuscript frame: modal shows i:Edit & Enter to inspect (no E:Edit or 'i' to inspect).
+	// 1. Wide Manuscript frame: modal shows Enter/i:Edit, K:Inspect, Tab:View & K or Space v e to inspect
+	// (no E:Edit or 'i' to inspect).
 	modalMS := ansi.Strip(studio.RenderFrame(snap, studio.ViewState{
 		View:         studio.ViewManuscript,
 		KeymapPreset: studio.KeymapPresetModal,
 		SceneIdx:     0,
 		ParaIdx:      0,
 		Layers:       []studio.DisplayLayer{studio.LayerEntities},
-		Width:        170,
+		Width:        195,
 		Height:       32,
 	}))
-	for _, want := range []string{"i:Edit", "Space:Menus", "Ctrl+P:Palette", "Enter to inspect"} {
+	for _, want := range []string{
+		"Enter/i:Edit", "K:Inspect", "Tab:View", "Space:Menus", "Ctrl+P:Palette", "K or Space v e to inspect",
+	} {
 		if !strings.Contains(modalMS, want) {
 			t.Fatalf("expected modal manuscript frame to contain %q:\n%s", want, modalMS)
 		}
 	}
-	for _, forbid := range []string{"E:Edit", "'i' to inspect"} {
+	for _, forbid := range []string{"E:Edit", "'i' to inspect", "press Enter to inspect"} {
 		if strings.Contains(modalMS, forbid) {
 			t.Fatalf("expected modal manuscript frame NOT to contain %q:\n%s", forbid, modalMS)
 		}

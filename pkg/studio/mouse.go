@@ -241,10 +241,13 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		bodyY = 0
 	}
 	if msg.Y >= bodyY && msg.Y < bodyY+innerHeight {
-		if handled, cmd := m.handleBodyClick(msg.X, msg.Y-bodyY, pal, width, colWidth, innerHeight); handled {
+		handled, preserveScroll, cmd := m.handleBodyClick(msg.X, msg.Y-bodyY, pal, width, colWidth, innerHeight)
+		if handled {
 			m.state.LeaderPrefix = nil
 			m.syncMode()
-			m.keepManuscriptCursorVisible()
+			if !preserveScroll {
+				m.keepManuscriptCursorVisible()
+			}
 			m.broadcastFocus()
 			return m, cmd
 		}
@@ -372,25 +375,29 @@ func centeredSpanLeftPad(termWidth, spanW int) int {
 	return max(0, (termWidth-spanW)/bibleColSplitDivisor)
 }
 
-func (m *Model) handleBodyClick(x, relY int, pal studioPalette, width, colWidth, innerHeight int) (bool, tea.Cmd) {
+func (m *Model) handleBodyClick(
+	x, relY int,
+	pal studioPalette,
+	width, colWidth, innerHeight int,
+) (bool, bool, tea.Cmd) {
 	if m.snap == nil {
-		return false, nil
+		return false, false, nil
 	}
 	switch m.state.View {
 	case ViewStats:
-		return m.handleStatsClick(x, relY, pal, width, colWidth), nil
+		return m.handleStatsClick(x, relY, pal, width, colWidth), false, nil
 	case ViewBible:
-		return m.handleBibleClick(x, relY, pal, width, colWidth, innerHeight), nil
+		return m.handleBibleClick(x, relY, pal, width, colWidth, innerHeight), false, nil
 	case ViewOutline:
-		return m.handleOutlineClick(x, relY, width, colWidth, innerHeight), nil
+		return m.handleOutlineClick(x, relY, width, colWidth, innerHeight), false, nil
 	case ViewSearch:
-		return m.handleSearchClick(x, relY, width, colWidth, innerHeight), nil
+		return m.handleSearchClick(x, relY, width, colWidth, innerHeight), false, nil
 	case ViewManuscript:
-		return m.handleManuscriptClick(x, relY, pal, width, innerHeight)
+		return m.handleManuscriptClick(x, relY, pal, width, colWidth, innerHeight)
 	case ViewReference:
-		return m.handleReferenceBodyClick(x, relY, pal, width, innerHeight, true), nil
+		return m.handleReferenceBodyClick(x, relY, pal, width, innerHeight, true), true, nil
 	}
-	return false, nil
+	return false, false, nil
 }
 
 func (m *Model) handleStatsClick(x, relY int, pal studioPalette, width, colWidth int) bool {
@@ -732,49 +739,115 @@ func (m *Model) handleSearchClick(x, relY, width, colWidth, innerHeight int) boo
 	return true
 }
 
-func (m *Model) handleManuscriptClick(x, relY int, pal studioPalette, width, innerHeight int) (bool, tea.Cmd) {
+func (m *Model) handleManuscriptClick(
+	x, relY int,
+	pal studioPalette,
+	width, colWidth, innerHeight int,
+) (bool, bool, tea.Cmd) {
 	if isSplitLayoutActive(m.state, width) {
 		return m.handleSplitManuscriptClick(x, relY, pal, width, innerHeight)
 	}
-	if !m.state.SpineOpen || m.state.ZenMode || len(m.snap.Scenes) == 0 {
-		return false, nil
+	if len(m.snap.Scenes) == 0 {
+		return false, false, nil
 	}
-	if width < spineSplitMinWidth || x >= resolveSpineWidth(width) {
-		return false, nil
+	showSpine := m.state.SpineOpen && !m.state.ZenMode && width >= spineSplitMinWidth
+	spineW := resolveSpineWidth(width)
+	if showSpine && x < spineW {
+		if relY == panelPadTopRows {
+			m.state.SpineOpen = false
+			return true, false, nil
+		}
+		return m.jumpSpineRowAt(relY), false, nil
 	}
-	if relY == panelPadTopRows {
-		m.state.SpineOpen = false
-		return true, nil
+	if showSpine && x < spineW+proseGutterWidth {
+		return false, false, nil
 	}
-	return m.jumpSpineRowAt(relY), nil
+	if isShowingManuscriptDraft(m.state) {
+		return false, false, nil
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if len(sv.Scene.Paragraphs) == 0 {
+		return false, false, nil
+	}
+	proseTotalW := width
+	if showSpine {
+		proseTotalW = max(minProseWidth, width-spineW-proseGutterWidth)
+	}
+	var headerLines, drawerLines int
+	if !m.state.ZenMode {
+		_, headerLines = renderManuscriptHeader(pal, sv, m.state, colWidth)
+		drawerLines = countLines(renderManuscriptDrawers(pal, m.snap, m.state, sIdx, colWidth))
+	}
+	vp, _, availLines, _, _, spans := buildManuscriptViewportWithSpans(
+		pal, sv, m.state, proseTotalW, colWidth, innerHeight, headerLines, drawerLines,
+	)
+	proseRelY := relY - headerLines
+	if proseRelY < 0 || proseRelY >= availLines {
+		return false, false, nil
+	}
+	if pIdx, ok := findParaAtLine(spans, vp.YOffset()+proseRelY); ok {
+		m.state.ParaIdx = pIdx
+		m.state.ManualScroll = true
+		m.state.ScrollOffset = vp.YOffset()
+		m.alignRefScrollIfSynced()
+		return true, true, nil
+	}
+	return false, false, nil
 }
 
 func (m *Model) handleSplitManuscriptClick(
 	x, relY int,
 	pal studioPalette,
 	width, innerHeight int,
-) (bool, tea.Cmd) {
+) (bool, bool, tea.Cmd) {
 	if relY < 0 || relY >= innerHeight {
-		return false, nil
+		return false, false, nil
 	}
-	leftW, _, ok := SplitRewriteWidths(width)
+	leftW, rightW, ok := SplitRewriteWidths(width)
 	if !ok {
-		return false, nil
+		return false, false, nil
 	}
 	if x < leftW {
 		wasFocused := m.state.FocusPane == PaneLeft
 		m.state.FocusPane = PaneLeft
 		m.handleReferenceBodyClick(x, relY, pal, leftW, innerHeight, wasFocused)
-		return true, nil
+		return true, true, nil
 	}
 	if x < leftW+splitGutterWidth {
-		return false, nil
+		return false, false, nil
 	}
 	m.state.FocusPane = PaneRight
 	if m.state.DraftPaused && isSceneRewriteMode(m.state.EditMode) {
-		return true, m.resumeSceneRewrite()
+		return true, false, m.resumeSceneRewrite()
 	}
-	return true, nil
+	m.handleSplitRightProseClick(relY, pal, rightW, innerHeight)
+	return true, true, nil
+}
+
+func (m *Model) handleSplitRightProseClick(relY int, pal studioPalette, rightW, innerHeight int) {
+	if isShowingManuscriptDraft(m.state) || relY < 1 || len(m.snap.Scenes) == 0 {
+		return
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if len(sv.Scene.Paragraphs) == 0 {
+		return
+	}
+	rightColW := resolveColumnWidth(rightW, m.state.ColumnWidth)
+	lay := buildSplitManuscriptViewport(
+		pal, m.snap, sv, m.state, sIdx, rightW, rightColW, max(1, innerHeight-1),
+	)
+	proseRelY := (relY - 1) - lay.headerLines
+	if proseRelY < 0 || proseRelY >= lay.availLines {
+		return
+	}
+	if pIdx, ok := findParaAtLine(lay.spans, lay.vp.YOffset()+proseRelY); ok {
+		m.state.ParaIdx = pIdx
+		m.state.ManualScroll = true
+		m.state.ScrollOffset = lay.vp.YOffset()
+		m.alignRefScrollIfSynced()
+	}
 }
 
 func (m *Model) handleReferenceBodyClick(
@@ -797,7 +870,41 @@ func (m *Model) handleReferenceBodyClick(
 		}
 		return false
 	}
-	if relY < refPaneHeaderLines || m.state.RefTab != RefTabFeedback || m.snap == nil || len(m.snap.Scenes) == 0 {
+	if relY < refPaneHeaderLines {
+		return false
+	}
+	if m.state.RefTab == RefTabProse {
+		return m.handleReferenceProseClick(relY, pal, paneW, innerHeight)
+	}
+	if m.state.RefTab == RefTabFeedback {
+		return m.handleReferenceFeedbackClick(relY, pal, paneW, innerHeight)
+	}
+	return false
+}
+
+func (m *Model) handleReferenceProseClick(relY int, pal studioPalette, paneW, innerHeight int) bool {
+	if !m.state.RefResolved.HasScene || len(m.state.RefResolved.Scene.Paragraphs) == 0 {
+		return false
+	}
+	_, totalLines, availLines, spans := renderReferencePane(
+		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), paneW, innerHeight,
+	)
+	proseRelY := relY - refPaneHeaderLines
+	if proseRelY < 0 || proseRelY >= availLines {
+		return false
+	}
+	scrollOff := clampRange(m.state.RefScrollOffset, 0, max(0, totalLines-availLines))
+	if pIdx, ok := findParaAtLine(spans, scrollOff+proseRelY); ok {
+		m.state.RefParaIdx = pIdx
+		m.state.RefManualScroll = true
+		m.state.RefScrollOffset = scrollOff
+		return true
+	}
+	return false
+}
+
+func (m *Model) handleReferenceFeedbackClick(relY int, pal studioPalette, paneW, innerHeight int) bool {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
 		return false
 	}
 	availLines := max(1, innerHeight-refPaneHeaderLines)

@@ -2173,3 +2173,309 @@ func makeTestScene(chID string, chNum, sceneInChap int, title string, paras []st
 		PlainText:   strings.Join(paras, "\n\n"),
 	}
 }
+
+func findMarkerPosInFrame(frame, marker string, xStart, xEnd int) (int, int, bool) {
+	lines := strings.Split(ansi.Strip(frame), "\n")
+	for y, line := range lines {
+		runes := []rune(line)
+		lo := max(0, min(xStart, len(runes)))
+		hi := len(runes)
+		if xEnd > 0 {
+			hi = min(xEnd, len(runes))
+		}
+		if lo >= hi {
+			continue
+		}
+		seg := string(runes[lo:hi])
+		if before, _, found := strings.Cut(seg, marker); found {
+			colOffset := lipgloss.Width(before)
+			return lo + colOffset, y, true
+		}
+	}
+	return 0, 0, false
+}
+
+func TestMouseLeftClickSelectsParagraphWithoutScrollJump(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	proj.Manifest.ChapterTitles[ch1] = "Brass Station"
+	_ = proj.SaveManifest()
+
+	baseParas := []string{
+		"BASE_P0 opening sentence describing the brass engine hall beneath the arched glass roof and drifting coal smoke.",
+		"BASE_P1 second baseline paragraph following the ticket clerk along the damp granite concourse in pale light.",
+		"BASE_P2 third baseline paragraph counting the iron levers beside the northern switchbox as the clock chimes.",
+		"BASE_P3 fourth baseline paragraph inspecting the copper pressure gauges along the boiler walkway in silence.",
+		"BASE_P4 fifth baseline paragraph listening to distant whistle echoes fading across the salt marsh channel.",
+		"BASE_P5 sixth baseline paragraph opening the leather ledger filled with neat timetables and grease smudges.",
+		"BASE_P6 seventh baseline paragraph checking the waxed parcels stacked beside the telegraph booth counter.",
+		"BASE_P7 eighth baseline paragraph watching lantern shadows stretch across the frosted glass canopy doors.",
+		"BASE_P8 ninth baseline paragraph folding the dispatch telegram into a coat pocket before stepping outside.",
+		"BASE_P9 tenth baseline paragraph hearing the midnight express slow along the frosted steel rails ahead.",
+	}
+	if _, err := proj.SaveChapter(ch1, []core.Scene{
+		makeTestScene(ch1, 1, 1, "Engine Hall", baseParas),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "draft1"); err != nil {
+		t.Fatal(err)
+	}
+
+	liveParas := []string{
+		"LIVE_P0 opening sentence describing the brass engine hall beneath the arched glass roof and drifting coal smoke.",
+		"LIVE_P1 second live paragraph following the ticket clerk along the damp granite concourse in pale light.",
+		"LIVE_P2 third live paragraph counting the iron levers beside the northern switchbox as the clock chimes.",
+		"LIVE_P3 fourth live paragraph inspecting the copper pressure gauges along the boiler walkway in silence.",
+		"LIVE_P4 fifth live paragraph listening to distant whistle echoes fading across the salt marsh channel.",
+		"LIVE_P5 sixth live paragraph opening the leather ledger filled with neat timetables and grease smudges.",
+		"LIVE_P6 seventh live paragraph checking the waxed parcels stacked beside the telegraph booth counter.",
+		"LIVE_P7 eighth live paragraph watching lantern shadows stretch across the frosted glass canopy doors.",
+		"LIVE_P8 ninth live paragraph folding the dispatch telegram into a coat pocket before stepping outside.",
+		"LIVE_P9 tenth live paragraph hearing the midnight express slow along the frosted steel rails ahead.",
+	}
+	if _, err := proj.SaveChapter(ch1, []core.Scene{
+		makeTestScene(ch1, 1, 1, "Engine Hall", liveParas),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Single-pane Manuscript (normal mode): scroll manually, click visible prose line ->
+	// moves ParaIdx WITHOUT changing ScrollOffset; clicking blank separator is safe no-op.
+	m := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  100,
+		Height: 24,
+	})
+	m.scrollLine(4)
+	if m.State().ScrollOffset != 4 || !m.State().ManualScroll || m.State().ParaIdx != 0 {
+		t.Fatalf("after scrollLine(4): ScrollOffset=%d Manual=%v ParaIdx=%d, want 4/true/0",
+			m.State().ScrollOffset, m.State().ManualScroll, m.State().ParaIdx)
+	}
+	frame := RenderFrame(m.snap, m.State())
+	p3X, p3Y, ok := findMarkerPosInFrame(frame, "LIVE_P3", 0, 0)
+	if !ok {
+		t.Fatalf("expected LIVE_P3 visible after scrollLine(4):\n%s", ansi.Strip(frame))
+	}
+	m.Update(tea.MouseClickMsg{X: p3X, Y: p3Y, Button: tea.MouseLeft})
+	if m.State().ParaIdx != 3 || m.State().ScrollOffset != 4 || !m.State().ManualScroll {
+		t.Fatalf("single-pane click LIVE_P3: ParaIdx=%d ScrollOffset=%d Manual=%v, want 3/4/true",
+			m.State().ParaIdx, m.State().ScrollOffset, m.State().ManualScroll)
+	}
+	// Blank separator line immediately above LIVE_P3 does not crash or jump scroll.
+	m.Update(tea.MouseClickMsg{X: p3X, Y: p3Y - 1, Button: tea.MouseLeft})
+	if m.State().ParaIdx != 3 || m.State().ScrollOffset != 4 {
+		t.Fatalf("single-pane blank separator click: ParaIdx=%d ScrollOffset=%d, want 3/4",
+			m.State().ParaIdx, m.State().ScrollOffset)
+	}
+
+	// 2. Single-pane Manuscript (Zen mode): scroll manually, click visible prose line -> no scroll jump.
+	mZen := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  100,
+		Height: 22,
+	})
+	mZen.toggleZenMode()
+	mZen.scrollLine(4)
+	if mZen.State().ScrollOffset != 4 || mZen.State().ParaIdx != 0 {
+		t.Fatalf("Zen after scrollLine(4): ScrollOffset=%d ParaIdx=%d, want 4/0",
+			mZen.State().ScrollOffset, mZen.State().ParaIdx)
+	}
+	zenFrame := RenderFrame(mZen.snap, mZen.State())
+	zX, zY, ok := findMarkerPosInFrame(zenFrame, "LIVE_P4", 0, 0)
+	if !ok {
+		t.Fatalf("expected LIVE_P4 visible in Zen mode after scrollLine(4):\n%s", ansi.Strip(zenFrame))
+	}
+	mZen.Update(tea.MouseClickMsg{X: zX, Y: zY, Button: tea.MouseLeft})
+	if mZen.State().ParaIdx != 4 || mZen.State().ScrollOffset != 4 || !mZen.State().ManualScroll {
+		t.Fatalf("Zen click LIVE_P4: ParaIdx=%d ScrollOffset=%d Manual=%v, want 4/4/true",
+			mZen.State().ParaIdx, mZen.State().ScrollOffset, mZen.State().ManualScroll)
+	}
+
+	// 3. Split-pane Manuscript Right pane: click visible prose line -> focuses PaneRight,
+	// selects clicked paragraph WITHOUT jumping ScrollOffset, and triggers Reference Auto-Sync.
+	mSplit := NewModel(snap, Options{
+		View:    ViewManuscript,
+		Compare: "auto",
+		Width:   130,
+		Height:  24,
+	})
+	leftW, _, okSplit := SplitRewriteWidths(130)
+	if !okSplit {
+		t.Fatal("expected SplitRewriteWidths(130) ok")
+	}
+	mSplit.scrollLine(4)
+	wantRightScroll := mSplit.State().ScrollOffset
+	if wantRightScroll != 4 {
+		t.Fatalf("split scrollLine(4): ScrollOffset=%d, want 4", wantRightScroll)
+	}
+	mSplit.state.FocusPane = PaneLeft
+	splitFrame := RenderFrame(mSplit.snap, mSplit.State())
+	rX, rY, ok := findMarkerPosInFrame(splitFrame, "LIVE_P2", leftW+splitGutterWidth, 130)
+	if !ok {
+		t.Fatalf("expected LIVE_P2 visible in Split Right pane:\n%s", ansi.Strip(splitFrame))
+	}
+	mSplit.Update(tea.MouseClickMsg{X: rX, Y: rY, Button: tea.MouseLeft})
+	if mSplit.State().FocusPane != PaneRight ||
+		mSplit.State().ParaIdx != 2 ||
+		mSplit.State().ScrollOffset != wantRightScroll ||
+		mSplit.State().RefParaIdx != 2 {
+		t.Fatalf("split right click LIVE_P2: Focus=%v ParaIdx=%d Scroll=%d RefParaIdx=%d, want PaneRight/2/%d/2",
+			mSplit.State().FocusPane, mSplit.State().ParaIdx, mSplit.State().ScrollOffset,
+			mSplit.State().RefParaIdx, wantRightScroll)
+	}
+
+	// 4. Split-pane Reference 1·Prose Left pane: scroll ref pane manually, click visible baseline prose ->
+	// focuses PaneLeft, selects RefParaIdx WITHOUT changing RefScrollOffset or Right ScrollOffset.
+	mSplit.scrollRefPane(2)
+	wantRefScroll := mSplit.State().RefScrollOffset
+	if wantRefScroll <= 0 {
+		t.Fatalf("expected RefScrollOffset > 0 after scrollRefPane(2), got %d", wantRefScroll)
+	}
+	splitFrame2 := RenderFrame(mSplit.snap, mSplit.State())
+	lX, lY, ok := findMarkerPosInFrame(splitFrame2, "BASE_P3", 0, leftW)
+	if !ok {
+		t.Fatalf("expected BASE_P3 visible in Split Left pane:\n%s", ansi.Strip(splitFrame2))
+	}
+	mSplit.Update(tea.MouseClickMsg{X: lX, Y: lY, Button: tea.MouseLeft})
+	if mSplit.State().FocusPane != PaneLeft ||
+		mSplit.State().RefParaIdx != 3 ||
+		!mSplit.State().RefManualScroll ||
+		mSplit.State().RefScrollOffset != wantRefScroll ||
+		mSplit.State().ScrollOffset != wantRightScroll {
+		t.Fatalf(
+			"split left click BASE_P3: Focus=%v RefPara=%d RefManual=%v RefScroll=%d RightScroll=%d, "+
+				"want PaneLeft/3/true/%d/%d",
+			mSplit.State().FocusPane, mSplit.State().RefParaIdx, mSplit.State().RefManualScroll,
+			mSplit.State().RefScrollOffset, mSplit.State().ScrollOffset, wantRefScroll, wantRightScroll,
+		)
+	}
+	// Blank separator line above BASE_P3 in Left pane does not crash or jump scroll.
+	mSplit.Update(tea.MouseClickMsg{X: lX, Y: lY - 1, Button: tea.MouseLeft})
+	if mSplit.State().RefParaIdx != 3 || mSplit.State().RefScrollOffset != wantRefScroll ||
+		mSplit.State().ScrollOffset != wantRightScroll {
+		t.Fatalf("split left blank separator click: RefPara=%d RefScroll=%d RightScroll=%d, want 3/%d/%d",
+			mSplit.State().RefParaIdx, mSplit.State().RefScrollOffset, mSplit.State().ScrollOffset,
+			wantRefScroll, wantRightScroll)
+	}
+
+	// 5. Standalone ViewReference: scroll manually, click visible baseline prose -> selects RefParaIdx without jump.
+	mRef := NewModel(snap, Options{
+		View:    ViewReference,
+		Compare: "auto",
+		Width:   110,
+		Height:  24,
+	})
+	mRef.scrollRefPane(2)
+	wantStandaloneScroll := mRef.State().RefScrollOffset
+	if wantStandaloneScroll != 2 {
+		t.Fatalf("standalone ViewReference scrollRefPane(2): RefScrollOffset=%d, want 2", wantStandaloneScroll)
+	}
+	refFrame := RenderFrame(mRef.snap, mRef.State())
+	srX, srY, ok := findMarkerPosInFrame(refFrame, "BASE_P3", 0, 110)
+	if !ok {
+		t.Fatalf("expected BASE_P3 visible in standalone ViewReference:\n%s", ansi.Strip(refFrame))
+	}
+	mRef.Update(tea.MouseClickMsg{X: srX, Y: srY, Button: tea.MouseLeft})
+	if mRef.State().RefParaIdx != 3 || !mRef.State().RefManualScroll ||
+		mRef.State().RefScrollOffset != wantStandaloneScroll {
+		t.Fatalf("standalone ViewReference click BASE_P3: RefPara=%d RefManual=%v RefScroll=%d, want 3/true/%d",
+			mRef.State().RefParaIdx, mRef.State().RefManualScroll, mRef.State().RefScrollOffset, wantStandaloneScroll)
+	}
+	mRef.Update(tea.MouseClickMsg{X: srX, Y: srY - 1, Button: tea.MouseLeft})
+	if mRef.State().RefParaIdx != 3 || mRef.State().RefScrollOffset != wantStandaloneScroll {
+		t.Fatalf("standalone ViewReference blank separator click: RefPara=%d RefScroll=%d, want 3/%d",
+			mRef.State().RefParaIdx, mRef.State().RefScrollOffset, wantStandaloneScroll)
+	}
+
+	// 6. Single-pane Manuscript with Spine open: clicking visible prose right of spine selects paragraph without jump.
+	mSpine := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  130,
+		Height: 24,
+	})
+	mSpine.state.SpineOpen = true
+	mSpine.scrollLine(4)
+	spineFrame := RenderFrame(mSpine.snap, mSpine.State())
+	spX, spY, ok := findMarkerPosInFrame(spineFrame, "LIVE_P3", resolveSpineWidth(130)+proseGutterWidth, 130)
+	if !ok {
+		t.Fatalf("expected LIVE_P3 visible alongside Spine:\n%s", ansi.Strip(spineFrame))
+	}
+	mSpine.Update(tea.MouseClickMsg{X: spX, Y: spY, Button: tea.MouseLeft})
+	if mSpine.State().ParaIdx != 3 || mSpine.State().ScrollOffset != 4 || !mSpine.State().ManualScroll {
+		t.Fatalf("spine-open click LIVE_P3: ParaIdx=%d ScrollOffset=%d Manual=%v, want 3/4/true",
+			mSpine.State().ParaIdx, mSpine.State().ScrollOffset, mSpine.State().ManualScroll)
+	}
+
+	// 7. Non-prose clicks (Split Right header relY==0, Reference subheader relY==1 in both Split and standalone)
+	// do not crash or jump scroll, and single-pane click during paused Split still aligns RefParaIdx.
+	_, _, _, _, splitTopChrome, _ := computeInnerHeight(mSplit.snap, mSplit.State())
+	splitBodyY := countLines(splitTopChrome)
+	mSplit.state.FocusPane = PaneLeft
+	beforeSplitPara := mSplit.State().ParaIdx
+	beforeSplitRightScroll := mSplit.State().ScrollOffset
+	beforeSplitRefPara := mSplit.State().RefParaIdx
+	beforeSplitRefScroll := mSplit.State().RefScrollOffset
+
+	// Click Split Right header (relY == 0): focuses PaneRight without changing ParaIdx or jumping scroll.
+	mSplit.Update(tea.MouseClickMsg{X: leftW + splitGutterWidth + 2, Y: splitBodyY, Button: tea.MouseLeft})
+	if mSplit.State().FocusPane != PaneRight ||
+		mSplit.State().ParaIdx != beforeSplitPara ||
+		mSplit.State().ScrollOffset != beforeSplitRightScroll {
+		t.Fatalf("split right header click: Focus=%v ParaIdx=%d Scroll=%d, want PaneRight/%d/%d",
+			mSplit.State().FocusPane, mSplit.State().ParaIdx, mSplit.State().ScrollOffset,
+			beforeSplitPara, beforeSplitRightScroll)
+	}
+
+	// Click Split Left Reference subheader (relY == 1): focuses PaneLeft without changing RefParaIdx or jumping scroll.
+	mSplit.Update(tea.MouseClickMsg{X: 2, Y: splitBodyY + 1, Button: tea.MouseLeft})
+	if mSplit.State().FocusPane != PaneLeft ||
+		mSplit.State().RefParaIdx != beforeSplitRefPara ||
+		mSplit.State().RefScrollOffset != beforeSplitRefScroll ||
+		mSplit.State().ScrollOffset != beforeSplitRightScroll {
+		t.Fatalf("split left subheader click: Focus=%v RefPara=%d RefScroll=%d RightScroll=%d, want PaneLeft/%d/%d/%d",
+			mSplit.State().FocusPane, mSplit.State().RefParaIdx, mSplit.State().RefScrollOffset,
+			mSplit.State().ScrollOffset, beforeSplitRefPara, beforeSplitRefScroll, beforeSplitRightScroll)
+	}
+
+	// Click standalone ViewReference subheader (relY == 1): no crash, RefParaIdx and RefScrollOffset unchanged.
+	_, _, _, _, refTopChrome, _ := computeInnerHeight(mRef.snap, mRef.State())
+	refBodyY := countLines(refTopChrome)
+	mRef.Update(tea.MouseClickMsg{X: 2, Y: refBodyY + 1, Button: tea.MouseLeft})
+	if mRef.State().RefParaIdx != 3 || mRef.State().RefScrollOffset != wantStandaloneScroll {
+		t.Fatalf("standalone ViewReference subheader click: RefPara=%d RefScroll=%d, want 3/%d",
+			mRef.State().RefParaIdx, mRef.State().RefScrollOffset, wantStandaloneScroll)
+	}
+
+	// Paused Split (narrow width < minSplitWidth): single-pane click still aligns RefParaIdx when auto-synced.
+	mNarrowSplit := NewModel(snap, Options{
+		View:    ViewManuscript,
+		Compare: "auto",
+		Width:   120,
+		Height:  24,
+	})
+	mNarrowSplit.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if !mNarrowSplit.State().SplitOpen || isSplitLayoutActive(mNarrowSplit.State(), mNarrowSplit.State().Width) {
+		t.Fatalf("expected paused split at width 80, got SplitOpen=%v active=%v",
+			mNarrowSplit.State().SplitOpen, isSplitLayoutActive(mNarrowSplit.State(), mNarrowSplit.State().Width))
+	}
+	mNarrowSplit.scrollLine(4)
+	narrowFrame := RenderFrame(mNarrowSplit.snap, mNarrowSplit.State())
+	npX, npY, ok := findMarkerPosInFrame(narrowFrame, "LIVE_P2", 0, 80)
+	if !ok {
+		t.Fatalf("expected LIVE_P2 visible in narrow paused-split frame:\n%s", ansi.Strip(narrowFrame))
+	}
+	mNarrowSplit.Update(tea.MouseClickMsg{X: npX, Y: npY, Button: tea.MouseLeft})
+	if mNarrowSplit.State().ParaIdx != 2 || mNarrowSplit.State().ScrollOffset != 4 ||
+		mNarrowSplit.State().RefParaIdx != 2 {
+		t.Fatalf("paused-split single-pane click LIVE_P2: ParaIdx=%d Scroll=%d RefParaIdx=%d, want 2/4/2",
+			mNarrowSplit.State().ParaIdx, mNarrowSplit.State().ScrollOffset, mNarrowSplit.State().RefParaIdx)
+	}
+}

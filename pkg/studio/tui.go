@@ -35,6 +35,7 @@ const (
 	unboundSequenceBanner   = "unbound sequence"
 	dirtyRewriteGuardBanner = "Unsaved rewrite — :w to save or :q! to discard"
 	discardConfirmBanner    = "Press y to discard unsaved rewrite, any other key to keep"
+	noEntitiesInParaBanner  = "no entities in active paragraph"
 )
 
 // Options configures how novel studio initializes and synchronizes focus.
@@ -762,6 +763,14 @@ func (m *Model) executeRewriteAction(id string) (tea.Cmd, bool) {
 		if isSplitLayoutActive(m.state, m.state.Width) {
 			m.state.FocusPane = PaneRight
 		}
+	case actionTogglePaneFocus:
+		if m.state.View == ViewManuscript && isSplitLayoutActive(m.state, m.state.Width) {
+			if m.state.FocusPane == PaneLeft {
+				m.state.FocusPane = PaneRight
+			} else {
+				m.state.FocusPane = PaneLeft
+			}
+		}
 	case actionToggleSplit:
 		m.toggleSplitPane()
 	case actionRewriteScene:
@@ -908,6 +917,18 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 		return m.beginSearchPrompt(), true
 	case actionFilterBible:
 		return m.beginBibleFilterPrompt(), true
+	case actionOpenSelection:
+		if m.state.View == ViewManuscript && effectiveKeymapPreset(m.state) == KeymapPresetModal {
+			if m.isRefPaneFocused() {
+				return nil, true
+			}
+			return m.beginManuscriptEdit(EditParagraph), true
+		}
+		m.state.StatusBanner = ""
+		m.activateCurrentItem(true)
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+		return nil, true
 	default:
 		return nil, false
 	}
@@ -916,7 +937,7 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 func (m *Model) executeNavOrReviewAction(id string) {
 	switch id {
 	case actionInspect:
-		m.activateCurrentItem(true)
+		m.executeInspectAction()
 	case actionNextLink:
 		m.stepBibleLink(1)
 	case actionPrevLink:
@@ -1166,6 +1187,11 @@ func (m *Model) toggleZenMode() {
 
 func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
+	case m.state.View == ViewManuscript && isSplitLayoutActive(m.state, m.state.Width) &&
+		key.Matches(msg, m.keys.TogglePaneFocus):
+		return m.executeActionID(actionTogglePaneFocus), true
+	case key.Matches(msg, m.keys.OpenSelection):
+		return m.executeActionID(actionOpenSelection), true
 	case key.Matches(msg, m.keys.FocusLeft):
 		return m.executeActionID(actionFocusLeft), true
 	case key.Matches(msg, m.keys.FocusRight):
@@ -1212,8 +1238,8 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 		m.stepBibleLink(-1)
 	case m.state.View == ViewBible && key.Matches(msg, m.keys.BackNote):
 		m.popNoteHistory()
-	case key.Matches(msg, m.keys.Inspect, m.keys.OpenSelection):
-		m.activateCurrentItem(true)
+	case key.Matches(msg, m.keys.Inspect):
+		m.executeInspectAction()
 	case key.Matches(msg, m.keys.NextView):
 		m.cycleView(1)
 	case key.Matches(msg, m.keys.PrevView):
@@ -1720,6 +1746,8 @@ func colonCommandActionID(q string) (string, bool) {
 		return actionViewSearch, true
 	case "reference", "ref":
 		return actionViewReference, true
+	case "inspect":
+		return actionInspect, true
 	case cmdNameComment:
 		return actionAddComment, true
 	case "resolve":
@@ -1996,6 +2024,39 @@ func (m *Model) keepManuscriptCursorVisible() {
 	}
 	m.state.ManualScroll = false
 	m.state.ScrollOffset = ComputeManuscriptScrollOffset(m.snap, m.state)
+}
+
+func (m *Model) executeInspectAction() {
+	if effectiveKeymapPreset(m.state) == KeymapPresetClassic &&
+		m.state.View != ViewManuscript && m.state.View != ViewReference {
+		m.activateCurrentItem(true)
+		return
+	}
+	m.inspectActiveParagraphEntity()
+}
+
+func (m *Model) inspectActiveParagraphEntity() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
+		m.state.StatusBanner = noEntitiesInParaBanner
+		return
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	paras := m.snap.Scenes[sIdx].Scene.Paragraphs
+	if len(paras) == 0 {
+		m.state.StatusBanner = noEntitiesInParaBanner
+		return
+	}
+	pIdx := paras[clampIndex(m.state.ParaIdx, len(paras))].Index
+	for _, ent := range m.snap.EntitiesInParagraph(sIdx, pIdx) {
+		if idx := m.snap.FindNoteIndex(ent.ID); idx >= 0 {
+			m.state.NoteIdx = idx
+			m.state.BibleLinkIdx = 0
+			m.state.BibleScrollOffset = 0
+			m.setView(ViewBible)
+			return
+		}
+	}
+	m.state.StatusBanner = noEntitiesInParaBanner
 }
 
 func (m *Model) activateCurrentItem(switchToBible bool) {
@@ -2582,6 +2643,9 @@ func (m *Model) scrollRefFeedbackIntoView() {
 }
 
 func (m *Model) handleRefPaneLocalKey(msg tea.KeyPressMsg) bool {
+	if key.Matches(msg, m.keys.OpenSelection) {
+		return true
+	}
 	keyStr := normalizeKeyToken(msg.String())
 	switch keyStr {
 	case "1":
