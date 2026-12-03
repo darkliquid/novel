@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -824,5 +825,178 @@ func TestRenderReviewRegressionsPalettePrecedenceZenHelp80ColAndShortHeight(t *t
 	}))
 	if strings.Contains(wkInEdit, "Esc cancel") {
 		t.Fatalf("expected Which-Key bar suppressed during EditMode:\n%s", wkInEdit)
+	}
+}
+
+func TestUpdatedModalDefaultsAndEditorMotionActions(t *testing.T) {
+	t.Parallel()
+
+	modal := NewKeyMapWithPreset(KeymapPresetModal, nil)
+
+	if !modal.MatchesDirect("open_selection", "enter") {
+		t.Fatalf("expected modal open_selection bound to enter, got %v", modal.BindingsFor("open_selection"))
+	}
+	if !modal.MatchesDirect("insert", "i") {
+		t.Fatalf("expected modal insert bound to i, got %v", modal.BindingsFor("insert"))
+	}
+	if !modal.MatchesDirect("inspect", "K") {
+		t.Fatalf("expected modal inspect bound to K, got %v", modal.BindingsFor("inspect"))
+	}
+	if modal.MatchesDirect("inspect", "enter") {
+		t.Fatalf("expected modal inspect NOT bound to enter, got %v", modal.BindingsFor("inspect"))
+	}
+	if action, ok := modal.MatchLeaderSequence([]string{"space", "v", "e"}); !ok || action != actionInspect {
+		t.Fatalf("sequence space v e -> (%q, %v), want (%q, true)", action, ok, actionInspect)
+	}
+	if !modal.MatchesDirect("toggle_pane_focus", "tab") || !modal.MatchesDirect("toggle_pane_focus", "shift+tab") {
+		t.Fatalf(
+			"expected modal toggle_pane_focus bound to tab and shift+tab, got %v",
+			modal.BindingsFor("toggle_pane_focus"),
+		)
+	}
+	if !modal.MatchesDirect("next_view", "tab") {
+		t.Fatalf("expected modal next_view bound to tab, got %v", modal.BindingsFor("next_view"))
+	}
+	if !modal.MatchesDirect("prev_view", "shift+tab") {
+		t.Fatalf("expected modal prev_view bound to shift+tab, got %v", modal.BindingsFor("prev_view"))
+	}
+	if !modal.MatchesDirect("editor_bold", "ctrl+b") || modal.MatchesDirect("editor_bold", "alt+b") {
+		t.Fatalf("expected modal editor_bold bound to ctrl+b and NOT alt+b, got %v", modal.BindingsFor("editor_bold"))
+	}
+
+	wantEditorBindings := map[string][]string{
+		"editor_word_left":        {"alt+left", "alt+b"},
+		"editor_word_right":       {"alt+right", "alt+f"},
+		"editor_sentence_left":    {"ctrl+left"},
+		"editor_sentence_right":   {"ctrl+right"},
+		"editor_para_up":          {"ctrl+up"},
+		"editor_para_down":        {"ctrl+down"},
+		"editor_delete_word_back": {"alt+backspace", "ctrl+backspace", "ctrl+w"},
+		"editor_delete_word_fwd":  {"alt+delete", "ctrl+delete", "alt+d"},
+	}
+	for id, wantKeys := range wantEditorBindings {
+		got := modal.BindingsFor(id)
+		if !slices.Equal(got, wantKeys) {
+			t.Fatalf("modal %s bindings = %v, want %v", id, got, wantKeys)
+		}
+		for _, k := range wantKeys {
+			if !modal.MatchesDirect(id, k) {
+				t.Fatalf("expected modal %s to match direct key %q", id, k)
+			}
+		}
+	}
+
+	classic := NewKeyMapWithPreset(KeymapPresetClassic, nil)
+	if !classic.MatchesDirect("open_selection", "enter") {
+		t.Fatalf("expected classic open_selection bound to enter, got %v", classic.BindingsFor("open_selection"))
+	}
+	if !classic.MatchesDirect("inspect", "i") || classic.MatchesDirect("inspect", "enter") {
+		t.Fatalf("expected classic inspect bound to i (not enter), got %v", classic.BindingsFor("inspect"))
+	}
+	if !classic.MatchesDirect("insert", "E") {
+		t.Fatalf("expected classic insert bound to E, got %v", classic.BindingsFor("insert"))
+	}
+	if !classic.MatchesDirect("editor_bold", "ctrl+b") || classic.MatchesDirect("editor_bold", "alt+b") {
+		t.Fatalf(
+			"expected classic editor_bold bound to ctrl+b and NOT alt+b, got %v",
+			classic.BindingsFor("editor_bold"),
+		)
+	}
+	if !classic.MatchesDirect("editor_word_left", "alt+left") || !classic.MatchesDirect("editor_word_left", "alt+b") {
+		t.Fatalf(
+			"expected classic editor_word_left bound to alt+left and alt+b, got %v",
+			classic.BindingsFor("editor_word_left"),
+		)
+	}
+
+	hasClassicOpen := false
+	for _, group := range classic.FullHelp() {
+		for _, b := range group {
+			if b.Help().Key == "↵" && b.Help().Desc == "open" {
+				hasClassicOpen = true
+			}
+		}
+	}
+	if !hasClassicOpen {
+		t.Fatalf("expected classic FullHelp() to include OpenSelection (↵ open)")
+	}
+
+	for _, entry := range BuildPaletteEntries(modal, nil) {
+		if strings.HasPrefix(entry.ActionID, "editor_") {
+			t.Fatalf("expected editor_* action %q omitted from Command Palette", entry.ActionID)
+		}
+	}
+
+	_, rep := MigrateStudioKeybindings(core.StudioConfig{
+		Keybindings: map[string][]string{
+			"toggle_pane_focus":    {"tab", "ctrl+l"},
+			"editor_sentence_left": {"ctrl+left", "j"},
+		},
+	}, KeymapPresetModal)
+	if len(rep.Collisions) != 0 {
+		t.Fatalf("expected zero collisions for toggle_pane_focus and editor_sentence_left, got %+v", rep.Collisions)
+	}
+	if !isModalNonGlobalAction(actionTogglePaneFocus) {
+		t.Fatalf("expected toggle_pane_focus to be marked non-global in modal collision checks")
+	}
+
+	unboundPane := NewKeyMapWithPreset(KeymapPresetModal, map[string][]string{
+		"toggle_pane_focus": {},
+	})
+	if unboundPane.TogglePaneFocus.Enabled() || len(unboundPane.BindingsFor("toggle_pane_focus")) != 0 {
+		t.Fatalf("expected explicit empty toggle_pane_focus override to disable TogglePaneFocus")
+	}
+	if !unboundPane.NextView.Enabled() || !unboundPane.MatchesDirect("next_view", "tab") ||
+		!unboundPane.PrevView.Enabled() || !unboundPane.MatchesDirect("prev_view", "shift+tab") {
+		t.Fatalf("expected NextView/PrevView to remain enabled when toggle_pane_focus is unbound")
+	}
+
+	if got := modal.OpenSelection.Help().Key; got != "↵" {
+		t.Fatalf("modal OpenSelection.Help().Key = %q, want ↵", got)
+	}
+	if got := modal.TogglePaneFocus.Help().Key; got != "Tab" {
+		t.Fatalf("modal TogglePaneFocus.Help().Key = %q, want Tab", got)
+	}
+	if got := modal.Inspect.Help().Key; got != "K" {
+		t.Fatalf("modal Inspect.Help().Key = %q, want K", got)
+	}
+	if got := modal.Edit.Help().Key; got != "↵/i" {
+		t.Fatalf("modal Edit.Help().Key = %q, want ↵/i", got)
+	}
+	if got := classic.Inspect.Help().Key; got != "i" {
+		t.Fatalf("classic Inspect.Help().Key = %q, want i", got)
+	}
+	if got := classic.OpenSelection.Help().Key; got != "↵" {
+		t.Fatalf("classic OpenSelection.Help().Key = %q, want ↵", got)
+	}
+	if classic.TogglePaneFocus.Enabled() {
+		t.Fatalf("expected classic TogglePaneFocus disabled by default")
+	}
+
+	editorFieldKeys := map[string][]string{
+		actionEditorWordLeft:       modal.EditorWordLeft.Keys(),
+		actionEditorWordRight:      modal.EditorWordRight.Keys(),
+		actionEditorSentenceLeft:   modal.EditorSentenceLeft.Keys(),
+		actionEditorSentenceRight:  modal.EditorSentenceRight.Keys(),
+		actionEditorParaUp:         modal.EditorParaUp.Keys(),
+		actionEditorParaDown:       modal.EditorParaDown.Keys(),
+		actionEditorDeleteWordBack: modal.EditorDeleteWordBack.Keys(),
+		actionEditorDeleteWordFwd:  modal.EditorDeleteWordFwd.Keys(),
+	}
+	for id, got := range editorFieldKeys {
+		if !slices.Equal(got, wantEditorBindings[id]) {
+			t.Fatalf("modal struct binding %s Keys() = %v, want %v", id, got, wantEditorBindings[id])
+		}
+	}
+
+	for raw, want := range map[string]string{
+		"ctrl+backspace": "ctrl+backspace",
+		"ctrl+bksp":      "ctrl+backspace",
+		"ctrl+delete":    "ctrl+delete",
+		"ctrl+del":       "ctrl+delete",
+	} {
+		if got := normalizeKeyToken(raw); got != want {
+			t.Fatalf("normalizeKeyToken(%q) = %q, want %q", raw, got, want)
+		}
 	}
 }

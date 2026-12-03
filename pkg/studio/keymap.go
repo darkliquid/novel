@@ -32,83 +32,96 @@ const (
 	keyNameHome      = "home"
 	keyNameEnd       = "end"
 	keyNameCtrlP     = "ctrl+p"
+	keyLabelTab      = "Tab"
 	cmdNameComment   = "comment"
 
-	actionLeader            = "leader"
-	actionCommandPalette    = "command_palette"
-	actionInsert            = "insert"
-	actionInsertBelow       = "insert_below"
-	actionInsertAbove       = "insert_above"
-	actionCommand           = "command"
-	actionEnterReview       = "enter_review"
-	actionNewScene          = "new_scene"
-	actionNewNote           = "new_note"
-	actionSearch            = "search"
-	actionHelp              = "help"
-	actionQuit              = "quit"
-	actionReload            = "reload"
-	actionViewManuscript    = "view_manuscript"
-	actionViewBible         = "view_bible"
-	actionViewOutline       = "view_outline"
-	actionViewStats         = "view_stats"
-	actionViewSearch        = "view_search"
-	actionViewReference     = "view_reference"
-	actionNextView          = "next_view"
-	actionPrevView          = "prev_view"
-	actionFocusLeft         = "focus_left"
-	actionFocusRight        = "focus_right"
-	actionToggleSplit       = "toggle_split"
-	actionRewriteScene      = "rewrite_scene"
-	actionRewriteSceneClean = "rewrite_scene_clean"
-	actionToggleRefDiff     = "toggle_ref_diff"
-	actionToggleRefSync     = "toggle_ref_sync"
-	actionCycleRefBaseline  = "cycle_ref_baseline"
-	actionArchiveDarling    = "archive_darling"
-	actionRefTabProse       = "ref_tab_prose"
-	actionRefTabFeedback    = "ref_tab_feedback"
-	actionRefTabContext     = "ref_tab_context"
-	actionSaveDraft         = "save_draft"
-	actionDiscardDraft      = "discard_draft"
-	actionToggleEntities    = "toggle_entities"
-	actionToggleAttr        = "toggle_attribution"
-	actionToggleComments    = "toggle_comments"
-	actionToggleTags        = "toggle_tags"
-	actionToggleLint        = "toggle_lint"
-	actionToggleZen         = "toggle_zen"
-	actionToggleSpine       = "toggle_spine"
-	actionCycleWidth        = "cycle_width"
-	actionWidenCol          = "widen_col"
-	actionNarrowCol         = "narrow_col"
-	actionToggleFollow      = "toggle_follow"
-	actionAddComment        = "add_comment"
-	actionResolveComment    = "resolve_comment"
-	actionNextTag           = "next_tag"
-	actionPrevTag           = "prev_tag"
-	actionTagSlow           = "tag_slow"
-	actionTagConfusing      = "tag_confusing"
-	actionTagClunky         = "tag_clunky"
-	actionClearTag          = "clear_tag"
-	actionInspect           = "inspect"
-	actionNextLink          = "next_link"
-	actionPrevLink          = "prev_link"
-	actionToggleLinks       = "toggle_links"
-	actionToggleCorkboard   = "toggle_corkboard"
-	actionFilterBible       = "filter_bible"
-	actionBackNote          = "back_note"
-	actionLineDown          = "line_down"
-	actionLineUp            = "line_up"
-	actionPageDown          = "page_down"
-	actionPageUp            = "page_up"
-	actionSceneStart        = "scene_start"
-	actionSceneEnd          = "scene_end"
-	actionNovelStart        = "novel_start"
-	actionNovelEnd          = "novel_end"
-	actionNextScene         = "next_scene"
-	actionPrevScene         = "prev_scene"
-	actionNextChapter       = "next_chapter"
-	actionPrevChapter       = "prev_chapter"
-	actionNextAct           = "next_act"
-	actionPrevAct           = "prev_act"
+	actionLeader               = "leader"
+	actionCommandPalette       = "command_palette"
+	actionInsert               = "insert"
+	actionInsertBelow          = "insert_below"
+	actionInsertAbove          = "insert_above"
+	actionCommand              = "command"
+	actionEnterReview          = "enter_review"
+	actionNewScene             = "new_scene"
+	actionNewNote              = "new_note"
+	actionSearch               = "search"
+	actionHelp                 = "help"
+	actionQuit                 = "quit"
+	actionReload               = "reload"
+	actionViewManuscript       = "view_manuscript"
+	actionViewBible            = "view_bible"
+	actionViewOutline          = "view_outline"
+	actionViewStats            = "view_stats"
+	actionViewSearch           = "view_search"
+	actionViewReference        = "view_reference"
+	actionNextView             = "next_view"
+	actionPrevView             = "prev_view"
+	actionFocusLeft            = "focus_left"
+	actionFocusRight           = "focus_right"
+	actionToggleSplit          = "toggle_split"
+	actionTogglePaneFocus      = "toggle_pane_focus"
+	actionRewriteScene         = "rewrite_scene"
+	actionRewriteSceneClean    = "rewrite_scene_clean"
+	actionToggleRefDiff        = "toggle_ref_diff"
+	actionToggleRefSync        = "toggle_ref_sync"
+	actionCycleRefBaseline     = "cycle_ref_baseline"
+	actionArchiveDarling       = "archive_darling"
+	actionRefTabProse          = "ref_tab_prose"
+	actionRefTabFeedback       = "ref_tab_feedback"
+	actionRefTabContext        = "ref_tab_context"
+	actionSaveDraft            = "save_draft"
+	actionDiscardDraft         = "discard_draft"
+	actionToggleEntities       = "toggle_entities"
+	actionToggleAttr           = "toggle_attribution"
+	actionToggleComments       = "toggle_comments"
+	actionToggleTags           = "toggle_tags"
+	actionToggleLint           = "toggle_lint"
+	actionToggleZen            = "toggle_zen"
+	actionToggleSpine          = "toggle_spine"
+	actionCycleWidth           = "cycle_width"
+	actionWidenCol             = "widen_col"
+	actionNarrowCol            = "narrow_col"
+	actionToggleFollow         = "toggle_follow"
+	actionAddComment           = "add_comment"
+	actionResolveComment       = "resolve_comment"
+	actionNextTag              = "next_tag"
+	actionPrevTag              = "prev_tag"
+	actionTagSlow              = "tag_slow"
+	actionTagConfusing         = "tag_confusing"
+	actionTagClunky            = "tag_clunky"
+	actionClearTag             = "clear_tag"
+	actionOpenSelection        = "open_selection"
+	actionInspect              = "inspect"
+	actionNextLink             = "next_link"
+	actionPrevLink             = "prev_link"
+	actionToggleLinks          = "toggle_links"
+	actionToggleCorkboard      = "toggle_corkboard"
+	actionFilterBible          = "filter_bible"
+	actionBackNote             = "back_note"
+	actionLineDown             = "line_down"
+	actionLineUp               = "line_up"
+	actionPageDown             = "page_down"
+	actionPageUp               = "page_up"
+	actionSceneStart           = "scene_start"
+	actionSceneEnd             = "scene_end"
+	actionNovelStart           = "novel_start"
+	actionNovelEnd             = "novel_end"
+	actionNextScene            = "next_scene"
+	actionPrevScene            = "prev_scene"
+	actionNextChapter          = "next_chapter"
+	actionPrevChapter          = "prev_chapter"
+	actionNextAct              = "next_act"
+	actionPrevAct              = "prev_act"
+	actionEditorBold           = "editor_bold"
+	actionEditorItalic         = "editor_italic"
+	actionEditorWordLeft       = "editor_word_left"
+	actionEditorWordRight      = "editor_word_right"
+	actionEditorSentenceLeft   = "editor_sentence_left"
+	actionEditorSentenceRight  = "editor_sentence_right"
+	actionEditorParaUp         = "editor_para_up"
+	actionEditorParaDown       = "editor_para_down"
+	actionEditorDeleteWordBack = "editor_delete_word_back"
+	actionEditorDeleteWordFwd  = "editor_delete_word_fwd"
 
 	catCore       = "Core"
 	catPalette    = "Palette"
@@ -176,75 +189,85 @@ type retiredClassicSpec struct {
 // studioKeyMap defines structured Bubble Tea v2 keybindings implementing help.KeyMap
 // with full user customizability via layered config and <leader> sequence expansion.
 type studioKeyMap struct {
-	Leader          key.Binding
-	CommandPalette  key.Binding
-	LineDown        key.Binding
-	LineUp          key.Binding
-	Down            key.Binding
-	Up              key.Binding
-	PageDown        key.Binding
-	PageUp          key.Binding
-	SceneStart      key.Binding
-	SceneEnd        key.Binding
-	NovelStart      key.Binding
-	NovelEnd        key.Binding
-	NextScene       key.Binding
-	PrevScene       key.Binding
-	NextChapter     key.Binding
-	PrevChapter     key.Binding
-	NextAct         key.Binding
-	PrevAct         key.Binding
-	FocusLeft       key.Binding
-	FocusRight      key.Binding
-	Jump            key.Binding
-	CycleWidth      key.Binding
-	WidenCol        key.Binding
-	NarrowCol       key.Binding
-	NextView        key.Binding
-	PrevView        key.Binding
-	View1           key.Binding
-	View2           key.Binding
-	View3           key.Binding
-	View4           key.Binding
-	View5           key.Binding
-	View6           key.Binding
-	ToggleEntity    key.Binding
-	ToggleAttr      key.Binding
-	ToggleComment   key.Binding
-	ToggleTags      key.Binding
-	ToggleLint      key.Binding
-	ToggleFollow    key.Binding
-	ToggleReview    key.Binding
-	ToggleZen       key.Binding
-	ToggleSpine     key.Binding
-	ToggleCorkboard key.Binding
-	TagSlow         key.Binding
-	TagConfusing    key.Binding
-	TagClunky       key.Binding
-	ClearTag        key.Binding
-	NextTag         key.Binding
-	PrevTag         key.Binding
-	Inspect         key.Binding
-	NextLink        key.Binding
-	PrevLink        key.Binding
-	ToggleLinks     key.Binding
-	FilterBible     key.Binding
-	BackNote        key.Binding
-	Edit            key.Binding
-	InsertBelow     key.Binding
-	InsertAbove     key.Binding
-	NewItem         key.Binding
-	NewNote         key.Binding
-	AddComment      key.Binding
-	ResolveComment  key.Binding
-	EditorSave      key.Binding
-	EditorCancel    key.Binding
-	EditorBold      key.Binding
-	EditorItalic    key.Binding
-	Search          key.Binding
-	Reload          key.Binding
-	Help            key.Binding
-	Quit            key.Binding
+	Leader               key.Binding
+	CommandPalette       key.Binding
+	LineDown             key.Binding
+	LineUp               key.Binding
+	Down                 key.Binding
+	Up                   key.Binding
+	PageDown             key.Binding
+	PageUp               key.Binding
+	SceneStart           key.Binding
+	SceneEnd             key.Binding
+	NovelStart           key.Binding
+	NovelEnd             key.Binding
+	NextScene            key.Binding
+	PrevScene            key.Binding
+	NextChapter          key.Binding
+	PrevChapter          key.Binding
+	NextAct              key.Binding
+	PrevAct              key.Binding
+	FocusLeft            key.Binding
+	FocusRight           key.Binding
+	TogglePaneFocus      key.Binding
+	Jump                 key.Binding
+	CycleWidth           key.Binding
+	WidenCol             key.Binding
+	NarrowCol            key.Binding
+	NextView             key.Binding
+	PrevView             key.Binding
+	View1                key.Binding
+	View2                key.Binding
+	View3                key.Binding
+	View4                key.Binding
+	View5                key.Binding
+	View6                key.Binding
+	ToggleEntity         key.Binding
+	ToggleAttr           key.Binding
+	ToggleComment        key.Binding
+	ToggleTags           key.Binding
+	ToggleLint           key.Binding
+	ToggleFollow         key.Binding
+	ToggleReview         key.Binding
+	ToggleZen            key.Binding
+	ToggleSpine          key.Binding
+	ToggleCorkboard      key.Binding
+	TagSlow              key.Binding
+	TagConfusing         key.Binding
+	TagClunky            key.Binding
+	ClearTag             key.Binding
+	NextTag              key.Binding
+	PrevTag              key.Binding
+	OpenSelection        key.Binding
+	Inspect              key.Binding
+	NextLink             key.Binding
+	PrevLink             key.Binding
+	ToggleLinks          key.Binding
+	FilterBible          key.Binding
+	BackNote             key.Binding
+	Edit                 key.Binding
+	InsertBelow          key.Binding
+	InsertAbove          key.Binding
+	NewItem              key.Binding
+	NewNote              key.Binding
+	AddComment           key.Binding
+	ResolveComment       key.Binding
+	EditorSave           key.Binding
+	EditorCancel         key.Binding
+	EditorBold           key.Binding
+	EditorItalic         key.Binding
+	EditorWordLeft       key.Binding
+	EditorWordRight      key.Binding
+	EditorSentenceLeft   key.Binding
+	EditorSentenceRight  key.Binding
+	EditorParaUp         key.Binding
+	EditorParaDown       key.Binding
+	EditorDeleteWordBack key.Binding
+	EditorDeleteWordFwd  key.Binding
+	Search               key.Binding
+	Reload               key.Binding
+	Help                 key.Binding
+	Quit                 key.Binding
 
 	LeaderKey        string
 	Preset           string
@@ -295,6 +318,7 @@ func CanonicalActions() []ActionSpec {
 		rewriteActions(),
 		commentNewBufferActions(),
 		reviewAndViewLocalActions(),
+		editorMotionActions(),
 	)
 }
 
@@ -432,9 +456,14 @@ func editingAndViewActions() []ActionSpec {
 			ModalDefault: []string{"v", "<leader> c v"}, ClassicDef: []string{"v"},
 		},
 		{
-			ID: "inspect", Category: catNavigation, Title: "Inspect Entity / Open Selection",
-			Keywords:     actionKeywords("open entity follow link"),
-			ModalDefault: []string{keyNameEnter}, ClassicDef: []string{keyNameEnter, "i"},
+			ID: actionOpenSelection, Category: catNavigation, Title: "Edit Paragraph / Open Selection",
+			Keywords:     actionKeywords("enter edit open follow activate"),
+			ModalDefault: []string{keyNameEnter}, ClassicDef: []string{keyNameEnter},
+		},
+		{
+			ID: actionInspect, Category: catNavigation, Title: "Inspect Entity in Paragraph",
+			Keywords: actionKeywords("open entity bible hover inspect"), Command: ":inspect",
+			ModalDefault: []string{"K", "<leader> v e"}, ClassicDef: []string{"i"},
 		},
 		{
 			ID: actionCommand, Category: catCore, Title: "Command / Quick-Jump Prompt",
@@ -487,14 +516,14 @@ func editingAndViewActions() []ActionSpec {
 			ModalDefault: []string{"<leader> v r"}, ClassicDef: []string{"6", "f6"},
 		},
 		{
-			ID: "next_view", Category: catViews, Title: "Next View",
+			ID: actionNextView, Category: catViews, Title: "Next View",
 			Keywords:     actionKeywords("tab cycle"),
-			ModalDefault: []string{}, ClassicDef: []string{keyNameTab},
+			ModalDefault: []string{keyNameTab}, ClassicDef: []string{keyNameTab},
 		},
 		{
-			ID: "prev_view", Category: catViews, Title: "Previous View",
+			ID: actionPrevView, Category: catViews, Title: "Previous View",
 			Keywords:     actionKeywords("tab cycle"),
-			ModalDefault: []string{}, ClassicDef: []string{"shift+tab"},
+			ModalDefault: []string{keyNameShiftTab}, ClassicDef: []string{keyNameShiftTab},
 		},
 	}
 }
@@ -565,6 +594,11 @@ func rewriteActions() []ActionSpec {
 			ID: actionToggleSplit, Category: catRewrite, Title: "Toggle Dual-Pane Split",
 			Keywords: actionKeywords("split reference compare dual pane"), Command: ":split",
 			ModalDefault: []string{"<leader> r s"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionTogglePaneFocus, Category: catRewrite, Title: "Flip Split Pane Focus",
+			Keywords:     actionKeywords("pane split focus toggle switch tab"),
+			ModalDefault: []string{keyNameTab, keyNameShiftTab}, ClassicDef: []string{},
 		},
 		{
 			ID: actionRewriteScene, Category: catRewrite, Title: "Full-Scene Rewrite",
@@ -727,14 +761,61 @@ func reviewAndViewLocalActions() []ActionSpec {
 			ModalDefault: []string{keyNameEsc}, ClassicDef: []string{keyNameEsc},
 		},
 		{
-			ID: "editor_bold", Category: catEditor, Title: "Format Bold",
+			ID: actionEditorBold, Category: catEditor, Title: "Format Bold",
 			Keywords:     actionKeywords("markdown strong"),
-			ModalDefault: []string{"ctrl+b", "alt+b"}, ClassicDef: []string{"ctrl+b", "alt+b"},
+			ModalDefault: []string{"ctrl+b"}, ClassicDef: []string{"ctrl+b"},
 		},
 		{
-			ID: "editor_italic", Category: catEditor, Title: "Format Italic",
+			ID: actionEditorItalic, Category: catEditor, Title: "Format Italic",
 			Keywords:     actionKeywords("markdown emphasis"),
 			ModalDefault: []string{"alt+i", "ctrl+t"}, ClassicDef: []string{"alt+i", "ctrl+t"},
+		},
+	}
+}
+
+func editorMotionActions() []ActionSpec {
+	return []ActionSpec{
+		{
+			ID: actionEditorWordLeft, Category: catEditor, Title: "Move Word Left",
+			Keywords:     actionKeywords("cursor word back left"),
+			ModalDefault: []string{"alt+left", "alt+b"}, ClassicDef: []string{"alt+left", "alt+b"},
+		},
+		{
+			ID: actionEditorWordRight, Category: catEditor, Title: "Move Word Right",
+			Keywords:     actionKeywords("cursor word forward right"),
+			ModalDefault: []string{"alt+right", "alt+f"}, ClassicDef: []string{"alt+right", "alt+f"},
+		},
+		{
+			ID: actionEditorSentenceLeft, Category: catEditor, Title: "Move Sentence Left",
+			Keywords:     actionKeywords("cursor sentence back previous"),
+			ModalDefault: []string{"ctrl+left"}, ClassicDef: []string{"ctrl+left"},
+		},
+		{
+			ID: actionEditorSentenceRight, Category: catEditor, Title: "Move Sentence Right",
+			Keywords:     actionKeywords("cursor sentence forward next"),
+			ModalDefault: []string{"ctrl+right"}, ClassicDef: []string{"ctrl+right"},
+		},
+		{
+			ID: actionEditorParaUp, Category: catEditor, Title: "Move Paragraph Up",
+			Keywords:     actionKeywords("cursor paragraph previous up"),
+			ModalDefault: []string{"ctrl+up"}, ClassicDef: []string{"ctrl+up"},
+		},
+		{
+			ID: actionEditorParaDown, Category: catEditor, Title: "Move Paragraph Down",
+			Keywords:     actionKeywords("cursor paragraph next down"),
+			ModalDefault: []string{"ctrl+down"}, ClassicDef: []string{"ctrl+down"},
+		},
+		{
+			ID: actionEditorDeleteWordBack, Category: catEditor, Title: "Delete Word Backward",
+			Keywords:     actionKeywords("kill delete word back backspace"),
+			ModalDefault: []string{"alt+backspace", "ctrl+backspace", "ctrl+w"},
+			ClassicDef:   []string{"alt+backspace", "ctrl+backspace", "ctrl+w"},
+		},
+		{
+			ID: actionEditorDeleteWordFwd, Category: catEditor, Title: "Delete Word Forward",
+			Keywords:     actionKeywords("kill delete word forward"),
+			ModalDefault: []string{"alt+delete", "ctrl+delete", "alt+d"},
+			ClassicDef:   []string{"alt+delete", "ctrl+delete", "alt+d"},
 		},
 	}
 }
@@ -1020,12 +1101,13 @@ func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 		{"prev_act", &k.PrevAct, "(/<", "(/<", "prev act"},
 		{actionFocusLeft, &k.FocusLeft, "C-h", "C-h", "left pane"},
 		{actionFocusRight, &k.FocusRight, "C-l", "C-l", "right pane"},
+		{actionTogglePaneFocus, &k.TogglePaneFocus, keyLabelTab, "", "pane"},
 		{actionCommand, &k.Jump, ":", "J", "command"},
 		{"cycle_width", &k.CycleWidth, "w/+/-", "w/+/-", "width"},
 		{"widen_col", &k.WidenCol, "+", "+", "widen"},
 		{"narrow_col", &k.NarrowCol, "-", "-", "narrow"},
-		{"next_view", &k.NextView, "Tab", "Tab", "view"},
-		{"prev_view", &k.PrevView, "S-Tab", "S-Tab", "prev view"},
+		{actionNextView, &k.NextView, keyLabelTab, keyLabelTab, "view"},
+		{actionPrevView, &k.PrevView, "S-Tab", "S-Tab", "prev view"},
 		{"view_manuscript", &k.View1, "1-6", "1-6", "views"},
 		{"view_bible", &k.View2, "", "", ""},
 		{"view_outline", &k.View3, "", "", ""},
@@ -1048,13 +1130,14 @@ func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 		{"clear_tag", &k.ClearTag, "x/X", "X", "clear tag"},
 		{"next_tag", &k.NextTag, ",/.", ",/.", "tag nav"},
 		{"prev_tag", &k.PrevTag, ",", ",", "prev tag"},
-		{"inspect", &k.Inspect, "↵", "↵/i", "inspect"},
+		{actionOpenSelection, &k.OpenSelection, "↵", "↵", "open"},
+		{actionInspect, &k.Inspect, "K", "i", "inspect"},
 		{"next_link", &k.NextLink, "]", "]/n", "next link"},
 		{"prev_link", &k.PrevLink, "[", "[/p", "prev link"},
 		{"toggle_links", &k.ToggleLinks, "x", "x", "expand links"},
 		{"filter_bible", &k.FilterBible, "/", "F", "filter bible"},
 		{"back_note", &k.BackNote, "Bksp", "Bksp/B", "back note"},
-		{actionInsert, &k.Edit, "i", "E/C-e", "edit"},
+		{actionInsert, &k.Edit, "↵/i", "E/C-e", "edit"},
 		{"insert_below", &k.InsertBelow, "o/O", "o/O", "insert ¶"},
 		{"insert_above", &k.InsertAbove, "O", "O", "insert above"},
 		{actionNewScene, &k.NewItem, "S", "S", "new scene"},
@@ -1063,8 +1146,16 @@ func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 		{"resolve_comment", &k.ResolveComment, "R", "R", "resolve"},
 		{"editor_save", &k.EditorSave, "C-s", "C-s", "save"},
 		{"editor_cancel", &k.EditorCancel, "Esc", "Esc", "cancel"},
-		{"editor_bold", &k.EditorBold, "C-b", "C-b", "bold"},
-		{"editor_italic", &k.EditorItalic, "M-i/C-t", "M-i/C-t", "italic"},
+		{actionEditorBold, &k.EditorBold, "C-b", "C-b", "bold"},
+		{actionEditorItalic, &k.EditorItalic, "M-i/C-t", "M-i/C-t", "italic"},
+		{actionEditorWordLeft, &k.EditorWordLeft, "M-←/M-b", "M-←/M-b", "word left"},
+		{actionEditorWordRight, &k.EditorWordRight, "M-→/M-f", "M-→/M-f", "word right"},
+		{actionEditorSentenceLeft, &k.EditorSentenceLeft, "C-←", "C-←", "sentence left"},
+		{actionEditorSentenceRight, &k.EditorSentenceRight, "C-→", "C-→", "sentence right"},
+		{actionEditorParaUp, &k.EditorParaUp, "C-↑", "C-↑", "para up"},
+		{actionEditorParaDown, &k.EditorParaDown, "C-↓", "C-↓", "para down"},
+		{actionEditorDeleteWordBack, &k.EditorDeleteWordBack, "M-Bksp/C-w", "M-Bksp/C-w", "del word back"},
+		{actionEditorDeleteWordFwd, &k.EditorDeleteWordFwd, "M-Del/M-d", "M-Del/M-d", "del word fwd"},
 		{actionSearch, &k.Search, "/", "/", "search"},
 		{actionReload, &k.Reload, "r", "r", "reload"},
 		{actionHelp, &k.Help, "?", "?", "help"},
@@ -1384,7 +1475,7 @@ func normalizeKeyToken(tok string) string {
 		return keyNameDelete
 	case keyNamePgDown, "pgdn":
 		return keyNamePgDown
-	case keyNameTab, "shift+tab", keyNamePgUp, keyNameHome, keyNameEnd,
+	case keyNameTab, keyNameShiftTab, keyNamePgUp, keyNameHome, keyNameEnd,
 		keyNameUp, keyNameDown, keyNameLeft, keyNameRight:
 		return lower
 	default:
@@ -1453,8 +1544,8 @@ func formatKeyToken(tok string) string {
 	case keyNameEsc:
 		return "Esc"
 	case keyNameTab:
-		return "Tab"
-	case "shift+tab":
+		return keyLabelTab
+	case keyNameShiftTab:
 		return "Shift+Tab"
 	case keyNameBackspace:
 		return "Bksp"
@@ -1535,6 +1626,17 @@ func (k studioKeyMap) FullHelp() [][]key.Binding {
 			k.TagClunky,
 			k.ClearTag,
 		},
-		{k.NextTag, k.PrevTag, k.CycleWidth, k.ToggleEntity, k.ToggleFollow, k.Inspect, k.Search, k.Reload, k.Quit},
+		{
+			k.NextTag,
+			k.PrevTag,
+			k.CycleWidth,
+			k.ToggleEntity,
+			k.ToggleFollow,
+			k.OpenSelection,
+			k.Inspect,
+			k.Search,
+			k.Reload,
+			k.Quit,
+		},
 	}
 }

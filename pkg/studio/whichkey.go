@@ -709,7 +709,7 @@ func isModalNonGlobalAction(actionID string) bool {
 	}
 	switch actionID {
 	case "filter_bible", "toggle_links", "toggle_corkboard", "back_note",
-		"next_link", "prev_link", "clear_tag":
+		"next_link", "prev_link", "clear_tag", actionTogglePaneFocus:
 		return true
 	default:
 		return false

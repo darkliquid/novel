@@ -1201,7 +1201,7 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 		m.stepBibleLink(-1)
 	case m.state.View == ViewBible && key.Matches(msg, m.keys.BackNote):
 		m.popNoteHistory()
-	case key.Matches(msg, m.keys.Inspect):
+	case key.Matches(msg, m.keys.Inspect, m.keys.OpenSelection):
 		m.activateCurrentItem(true)
 	case key.Matches(msg, m.keys.NextView):
 		m.cycleView(1)
