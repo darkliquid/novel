@@ -146,6 +146,8 @@ type ViewState struct {
 	HasEditorLivePlain bool
 	NoteIdx            int
 	BibleLinkIdx       int
+	AssetIdx           int
+	ImagePreviewMode   ImagePreviewMode
 	BibleScrollOffset  int
 	BibleLinksExpanded bool
 	BibleFilter        string

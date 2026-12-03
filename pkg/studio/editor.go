@@ -3,6 +3,8 @@ package studio
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/darkliquid/novel/pkg/assets"
 	"github.com/darkliquid/novel/pkg/attribution"
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/comments"
@@ -43,6 +46,7 @@ const (
 	PromptAddComment
 	PromptNewNote
 	PromptNewScene
+	PromptLinkAsset
 )
 
 const (
@@ -952,6 +956,9 @@ func (m *Model) beginPrompt(kind PromptKind) tea.Cmd {
 	case PromptNewScene:
 		m.promptInput.Prompt = "New Scene: "
 		m.promptInput.Placeholder = "Scene title"
+	case PromptLinkAsset:
+		m.promptInput.Prompt = "Link Asset: "
+		m.promptInput.Placeholder = "/path/to/file.png [portrait|location_plate|scene_illustration|moodboard|cover]"
 	case PromptNone:
 		return nil
 	}
@@ -992,6 +999,8 @@ func (m *Model) handlePromptKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.broadcastFocus()
 				return m, editCmd
 			}
+		case PromptLinkAsset:
+			m.submitLinkAssetPrompt(val)
 		case PromptNone:
 		}
 		m.keepManuscriptCursorVisible()
@@ -1233,6 +1242,186 @@ func (m *Model) submitNewScene(title string) tea.Cmd {
 	m.state.View = ViewManuscript
 	m.state.StatusBanner = "created scene " + newID
 	return m.beginManuscriptEdit(EditInsertBelow)
+}
+
+func parseAssetSlot(raw string) (core.AssetSlot, bool) {
+	switch core.AssetSlot(strings.ToLower(strings.TrimSpace(raw))) {
+	case core.AssetSlotPortrait:
+		return core.AssetSlotPortrait, true
+	case core.AssetSlotTurnaround:
+		return core.AssetSlotTurnaround, true
+	case core.AssetSlotLocationPlate:
+		return core.AssetSlotLocationPlate, true
+	case core.AssetSlotSceneIllustration:
+		return core.AssetSlotSceneIllustration, true
+	case core.AssetSlotMoodboard:
+		return core.AssetSlotMoodboard, true
+	case core.AssetSlotCover:
+		return core.AssetSlotCover, true
+	default:
+		return "", false
+	}
+}
+
+func expandLeadingHome(path string) string {
+	if path == "~" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return home
+		}
+		return path
+	}
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, rest)
+		}
+	}
+	if rest, ok := strings.CutPrefix(path, `~\`); ok {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, rest)
+		}
+	}
+	return path
+}
+
+func splitQuotedLinkAssetInput(
+	trimmed string,
+	quote byte,
+	defaultSlot core.AssetSlot,
+) (string, core.AssetSlot, error) {
+	afterOpen := trimmed[1:]
+	endIdx := strings.IndexByte(afterOpen, quote)
+	if endIdx < 0 {
+		return strings.TrimSpace(afterOpen), defaultSlot, nil
+	}
+	pathPart := afterOpen[:endIdx]
+	rest := strings.TrimSpace(afterOpen[endIdx+1:])
+	if rest == "" {
+		return pathPart, defaultSlot, nil
+	}
+	parsedSlot, ok := parseAssetSlot(rest)
+	if !ok {
+		return "", "", fmt.Errorf(
+			"invalid asset slot %q (expected portrait, turnaround, location_plate, scene_illustration, moodboard, or cover)",
+			rest,
+		)
+	}
+	return pathPart, parsedSlot, nil
+}
+
+func parseLinkAssetInput(raw string, defaultSlot core.AssetSlot) (string, core.AssetSlot, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", defaultSlot, nil
+	}
+	if quote := trimmed[0]; quote == '\'' || quote == '"' {
+		pathPart, slot, err := splitQuotedLinkAssetInput(trimmed, quote, defaultSlot)
+		if err != nil {
+			return "", "", err
+		}
+		return expandLeadingHome(pathPart), slot, nil
+	}
+	pathPart := trimmed
+	slot := defaultSlot
+	if lastSpace := strings.LastIndexAny(trimmed, " \t"); lastSpace > 0 {
+		candSlot := strings.TrimSpace(trimmed[lastSpace+1:])
+		if parsedSlot, ok := parseAssetSlot(candSlot); ok {
+			slot = parsedSlot
+			pathPart = strings.TrimSpace(trimmed[:lastSpace])
+		}
+	}
+	return expandLeadingHome(pathPart), slot, nil
+}
+
+func defaultAssetSlotForNoteType(nt core.NoteType) core.AssetSlot {
+	switch nt {
+	case core.NoteTypeCharacter:
+		return core.AssetSlotPortrait
+	case core.NoteTypeLocation:
+		return core.AssetSlotLocationPlate
+	case core.NoteTypeFaction, core.NoteTypeObject, core.NoteTypeEvent, core.NoteTypeRule,
+		core.NoteTypeSecret, core.NoteTypePlot, core.NoteTypeTheme, core.NoteTypeIdea, core.NoteTypeQuestion:
+		return core.AssetSlotMoodboard
+	default:
+		return core.AssetSlotMoodboard
+	}
+}
+
+func (m *Model) inferLinkAssetTarget() (string, core.AssetSlot, string, bool) {
+	if m.snap == nil {
+		return "", "", "", false
+	}
+	if m.state.View == ViewBible {
+		if len(m.snap.Notes) == 0 {
+			return "", "", "", false
+		}
+		nIdx := clampIndex(m.state.NoteIdx, len(m.snap.Notes))
+		note := m.snap.Notes[nIdx]
+		label := note.Title
+		if strings.TrimSpace(label) == "" {
+			label = note.ID
+		}
+		return note.ID, defaultAssetSlotForNoteType(note.Type), label, true
+	}
+	if len(m.snap.Scenes) > 0 {
+		sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+		if m.state.View == ViewOutline {
+			sIdx = clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
+		}
+		sv := m.snap.Scenes[sIdx]
+		label := sv.Scene.Title
+		if strings.TrimSpace(label) == "" {
+			label = sv.Scene.ID
+		}
+		return sv.Scene.ID, core.AssetSlotSceneIllustration, label, true
+	}
+	return "", "", "", false
+}
+
+func (m *Model) submitLinkAssetPrompt(val string) {
+	if m.snap == nil || m.projectRoot == "" {
+		return
+	}
+	targetID, defaultSlot, label, ok := m.inferLinkAssetTarget()
+	if !ok {
+		m.state.StatusBanner = "no active note or scene to link asset to"
+		return
+	}
+	srcPath, slot, err := parseLinkAssetInput(val, defaultSlot)
+	if err != nil {
+		m.state.StatusBanner = "link asset failed: " + err.Error()
+		return
+	}
+	if srcPath == "" {
+		m.state.StatusBanner = "link asset failed: empty path"
+		return
+	}
+	info, err := os.Stat(srcPath)
+	if err != nil {
+		m.state.StatusBanner = "link asset failed: " + err.Error()
+		return
+	}
+	if !info.Mode().IsRegular() {
+		m.state.StatusBanner = fmt.Sprintf("link asset failed: %q is not a regular file", srcPath)
+		return
+	}
+	proj, err := storage.OpenProject(m.projectRoot)
+	if err != nil {
+		m.state.StatusBanner = "open failed: " + err.Error()
+		return
+	}
+	meta, err := assets.LinkAsset(proj, srcPath, targetID, slot, "", "", nil, true)
+	if err != nil {
+		m.state.StatusBanner = "link asset failed: " + err.Error()
+		return
+	}
+	m.forceReloadSnapshot()
+	for i, a := range m.snap.AssetsForTarget(targetID) {
+		if a.ID == meta.ID {
+			m.state.AssetIdx = i
+			break
+		}
+	}
+	m.state.StatusBanner = fmt.Sprintf("Linked %s (%s) to %s", meta.FileName, slot, label)
 }
 
 func (m *Model) forceReloadSnapshot() {

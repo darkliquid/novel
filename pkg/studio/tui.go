@@ -47,6 +47,7 @@ type Options struct {
 	Theme        core.StudioThemeConfig
 	KeymapPreset string
 	KeyOverrides map[string][]string
+	ImagePreview string
 	Compare      string
 	Diff         bool
 	Interactive  bool
@@ -112,6 +113,14 @@ func resolveModelColumnWidth(snap *DataSnapshot, opts Options) (int, bool) {
 		colW = ColWidth80
 	}
 	return colW, customWidthSet
+}
+
+func resolveModelImagePreviewMode(snap *DataSnapshot, opts Options) ImagePreviewMode {
+	spec := strings.TrimSpace(opts.ImagePreview)
+	if spec == "" && snap != nil && snap.Project != nil {
+		spec = strings.TrimSpace(snap.Project.Config.Studio.ImagePreview)
+	}
+	return DetectImagePreviewMode(spec, opts.Interactive, os.Getenv)
 }
 
 func paletteInputWidth(termWidth int) int {
@@ -196,6 +205,7 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 			CustomWidthSet:    customWidthSet,
 			Theme:             themeCfg,
 			KeyOverrides:      keyOverrides,
+			ImagePreviewMode:  resolveModelImagePreviewMode(snap, opts),
 			Width:             w,
 			Height:            h,
 		},
@@ -886,6 +896,8 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 		return m.beginPrompt(PromptNewScene), true
 	case actionNewNote:
 		return m.beginPrompt(PromptNewNote), true
+	case actionLinkAsset:
+		return m.beginPrompt(PromptLinkAsset), true
 	case actionInsert:
 		return m.beginEditAction(EditParagraph), true
 	case actionInsertBelow:
@@ -1716,6 +1728,8 @@ func colonCommandActionID(q string) (string, bool) {
 		return actionNewScene, true
 	case "new-note":
 		return actionNewNote, true
+	case "link-asset":
+		return actionLinkAsset, true
 	case "reload":
 		return actionReload, true
 	case "palette":

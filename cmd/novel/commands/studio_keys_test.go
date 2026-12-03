@@ -18,6 +18,7 @@ func resetStudioCLIFlags(t *testing.T) {
 	origProject := flagProject
 	origJSON := flagJSON
 	origKeymap := studioKeymap
+	origImagePreview := studioImagePreview
 	origCompare := studioCompare
 	origDiff := studioDiff
 	origPreset := studioPreset
@@ -41,6 +42,7 @@ func resetStudioCLIFlags(t *testing.T) {
 		flagProject = origProject
 		flagJSON = origJSON
 		studioKeymap = origKeymap
+		studioImagePreview = origImagePreview
 		studioCompare = origCompare
 		studioDiff = origDiff
 		studioPreset = origPreset
@@ -64,6 +66,7 @@ func resetStudioCLIFlags(t *testing.T) {
 	flagProject = "."
 	flagJSON = false
 	studioKeymap = ""
+	studioImagePreview = ""
 	studioCompare = ""
 	studioDiff = false
 	studioPreset = studio.PresetWritersRoom
@@ -642,5 +645,34 @@ func TestStudioReferenceCompareDiffAndRewriteLayoutCLI(t *testing.T) {
 		if !strings.Contains(layoutOut, want) {
 			t.Fatalf("expected %q in tmux rewrite layout output:\n%s", want, layoutOut)
 		}
+	}
+}
+
+func TestStudioImagePreviewFlagValidation(t *testing.T) {
+	resetStudioCLIFlags(t)
+
+	projDir := filepath.Join(t.TempDir(), "img-preview-cli-novel")
+	proj, err := storage.InitProject(projDir, "Image Preview CLI", "Author", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagProject = proj.Root
+	studioOnce = true
+	var out bytes.Buffer
+	studioCmd.SetOut(&out)
+	t.Cleanup(func() { studioCmd.SetOut(nil) })
+
+	for _, valid := range []string{"auto", "kitty", "halfblock", "off"} {
+		studioImagePreview = valid
+		out.Reset()
+		if err := studioCmd.RunE(studioCmd, []string{"manuscript"}); err != nil {
+			t.Fatalf("studio --image-preview %s --once failed: %v", valid, err)
+		}
+	}
+
+	studioImagePreview = "sixel-bogus"
+	err = studioCmd.RunE(studioCmd, []string{"manuscript"})
+	if err == nil || !strings.Contains(err.Error(), "invalid image preview mode") {
+		t.Fatalf("expected invalid image preview mode error, got %v", err)
 	}
 }
