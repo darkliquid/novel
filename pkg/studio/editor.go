@@ -480,7 +480,11 @@ func (m *Model) capturePreEditChapter(chapterID string) {
 }
 
 func (m *Model) clearSnapCacheForChapter(chapterID string) {
-	if m.snapCache == nil || chapterID == "" {
+	if chapterID == "" {
+		return
+	}
+	clear(m.baselineMentionsCache)
+	if m.snapCache == nil {
 		return
 	}
 	suffix := ":" + chapterID
@@ -494,6 +498,8 @@ func (m *Model) clearSnapCacheForChapter(chapterID string) {
 func (m *Model) refreshRefBaseline() {
 	if m.snap == nil || len(m.snap.Scenes) == 0 {
 		m.state.RefResolved = ResolvedBaseline{}
+		m.state.RefMentionsByPara = nil
+		m.state.RefMentionsLoaded = false
 		return
 	}
 	if m.snapCache == nil {
@@ -507,6 +513,7 @@ func (m *Model) refreshRefBaseline() {
 		m.preEditCache,
 		m.snapCache,
 	)
+	m.refreshRefMentions()
 }
 
 func serializeSceneMarkdown(sc core.Scene) string {
@@ -1292,7 +1299,11 @@ func (m *Model) forceReloadSnapshot() {
 		return
 	}
 	m.snap = fresh
+	m.invalidateBaselineMentions(true)
 	m.state.SceneIdx = clampIndex(m.state.SceneIdx, len(fresh.Scenes))
 	m.state.OutlineIdx = clampIndex(m.state.OutlineIdx, len(fresh.Scenes))
 	m.state.NoteIdx = clampIndex(m.state.NoteIdx, len(fresh.Notes))
+	if m.state.View == ViewReference || m.state.SplitOpen {
+		m.refreshRefMentions()
+	}
 }

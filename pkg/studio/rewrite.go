@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/linker"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -117,6 +119,10 @@ type RefPaneRenderOpts struct {
 	AutoSync       bool
 	ScrollOffset   int
 	FeedbackIdx    int
+	ParaIdx        int
+	ColumnWidth    int
+	Layers         []DisplayLayer
+	MentionsByPara map[int][]linker.Mention
 	Focused        bool
 	SceneIdx       int
 	ActiveDarlings []core.Darling
@@ -329,15 +335,14 @@ func renderReferencePane(
 	snap *DataSnapshot,
 	opts RefPaneRenderOpts,
 	width, height int,
-) (string, int, int, []int) {
+) (string, int, int, []paraLineSpan) {
 	if width <= 0 {
 		width = defaultWidth
 	}
 	if height < refPaneMinHeight {
 		height = refPaneMinHeight
 	}
-	availLines := max(1, height-refPaneHeaderLines)
-	contentW := max(1, width-scrollbarGutter)
+	bodyH := max(1, height-refPaneHeaderLines)
 
 	var diffRes DiffResult
 	if opts.Resolved.HasScene {
@@ -348,19 +353,118 @@ func renderReferencePane(
 	headerRow := paintSurfaceRow(hdrContent, pal.colors.BgBar, width)
 	subRow := renderRefSubheader(pal, opts, diffRes, width)
 
-	sv, hasScene := activeSceneFromSnapshot(snap, opts.SceneIdx)
 	var (
-		bodyLines      []string
-		paraLineStarts []int
-		scrollCursor   int
-		scrollItems    = 1
+		renderedBody string
+		totalLines   int
+		availLines   int
+		spans        []paraLineSpan
 	)
 	switch opts.Tab {
 	case RefTabProse:
-		bodyLines, paraLineStarts = renderRefProseLines(pal, opts, diffRes, contentW)
-		if opts.Resolved.HasScene && len(opts.Resolved.Scene.Paragraphs) > 0 {
-			scrollItems = len(opts.Resolved.Scene.Paragraphs)
-		}
+		renderedBody, totalLines, availLines, spans = renderRefProseBody(pal, opts, diffRes, width, bodyH)
+	case RefTabFeedback, RefTabContext:
+		renderedBody, totalLines, availLines = renderRefPanelBody(pal, snap, opts, width, bodyH)
+	default:
+		renderedBody, totalLines, availLines, spans = renderRefProseBody(pal, opts, diffRes, width, bodyH)
+	}
+
+	return headerRow + "\n" + subRow + "\n" + renderedBody, totalLines, availLines, spans
+}
+
+func renderRefProseBody(
+	pal studioPalette,
+	opts RefPaneRenderOpts,
+	diffRes DiffResult,
+	width, bodyH int,
+) (string, int, int, []paraLineSpan) {
+	colW := min(width, resolveColumnWidth(width, opts.ColumnWidth))
+	proseWidth := max(1, colW-proseGutterWidth-scrollbarGutter)
+	bodyLines, spans, activePara, scrollItems := buildRefProseContent(pal, opts, diffRes, proseWidth)
+
+	hasParas := opts.Resolved.HasScene && len(opts.Resolved.Scene.Paragraphs) > 0
+	availLines := bodyH
+	showScrollFooter := false
+	if len(bodyLines) > bodyH && bodyH > 1 && hasParas {
+		availLines = bodyH - 1
+		showScrollFooter = true
+	}
+
+	vpWidth := max(1, colW-scrollbarGutter)
+	vp := viewport.New(
+		viewport.WithWidth(vpWidth),
+		viewport.WithHeight(availLines),
+	)
+	vp.SoftWrap = false
+	vp.FillHeight = true
+	vp.SetContentLines(bodyLines)
+	vp.SetYOffset(clampRange(opts.ScrollOffset, 0, max(0, len(bodyLines)-availLines)))
+
+	vpView := attachViewportScrollbar(
+		pal, vp.View(), colW, len(bodyLines), vp.YOffset(), availLines, activePara, scrollItems,
+	)
+	proseBody := centerColumnBlock(vpView, colW, width)
+	if showScrollFooter {
+		pct := math.Round(vp.ScrollPercent() * pctFactor)
+		scrollLine := pal.muted.Render(fmt.Sprintf(
+			"── ¶ %d/%d  •  lines %d-%d of %d (%.0f%%) ──",
+			activePara+1, len(opts.Resolved.Scene.Paragraphs),
+			vp.YOffset()+1, min(len(bodyLines), vp.YOffset()+availLines),
+			len(bodyLines), pct,
+		))
+		proseBody += "\n" + centerColumnBlock(scrollLine, colW, width)
+	}
+	return normalizeBlockGeometry(proseBody, width, bodyH), len(bodyLines), availLines, spans
+}
+
+func buildRefProseContent(
+	pal studioPalette,
+	opts RefPaneRenderOpts,
+	diffRes DiffResult,
+	proseWidth int,
+) ([]string, []paraLineSpan, int, int) {
+	if opts.Resolved.IsBridge {
+		return renderBridgeLines(pal, opts.Resolved.Bridge, proseWidth), nil, 0, 1
+	}
+	if !opts.Resolved.HasScene {
+		return []string{pal.muted.Render("No baseline scene available.")}, nil, 0, 1
+	}
+	paras := opts.Resolved.Scene.Paragraphs
+	if len(paras) == 0 {
+		return []string{pal.muted.Render("(empty baseline scene)")}, nil, 0, 1
+	}
+
+	activePara := clampIndex(opts.ParaIdx, len(paras))
+	buildOpts := proseBuildOpts{
+		Paragraphs: paras,
+		ActiveIdx:  activePara,
+		ProseWidth: proseWidth,
+	}
+	if opts.DiffEnabled {
+		buildOpts.DiffTokensByPara = partitionDiffTokensByParagraph(opts.Resolved.Scene, diffRes, opts.LivePlain)
+		buildOpts.RemovedStyle = lipgloss.NewStyle().
+			Foreground(lipgloss.Color(pal.colors.Danger)).
+			Strikethrough(true)
+	} else if HasLayer(opts.Layers, LayerEntities) {
+		buildOpts.MentionsByPara = opts.MentionsByPara
+	}
+	lines, spans := buildProseParagraphLines(pal, buildOpts)
+	return lines, spans, activePara, len(paras)
+}
+
+func renderRefPanelBody(
+	pal studioPalette,
+	snap *DataSnapshot,
+	opts RefPaneRenderOpts,
+	width, bodyH int,
+) (string, int, int) {
+	contentW := max(1, width-scrollbarGutter)
+	sv, hasScene := activeSceneFromSnapshot(snap, opts.SceneIdx)
+	var (
+		bodyLines    []string
+		scrollCursor int
+		scrollItems  = 1
+	)
+	switch opts.Tab {
 	case RefTabFeedback:
 		bodyLines, scrollCursor, scrollItems = renderRefFeedbackLines(
 			pal, sv, hasScene, opts.FeedbackIdx, contentW,
@@ -369,25 +473,23 @@ func renderReferencePane(
 		bodyLines = renderRefContextLines(
 			pal, sv, hasScene, opts.ActiveDarlings, opts.OtherDarlings, contentW,
 		)
+	case RefTabProse:
 	default:
-		bodyLines, paraLineStarts = renderRefProseLines(pal, opts, diffRes, contentW)
 	}
 
 	vp := viewport.New(
 		viewport.WithWidth(contentW),
-		viewport.WithHeight(availLines),
+		viewport.WithHeight(bodyH),
 	)
 	vp.SoftWrap = false
 	vp.FillHeight = true
 	vp.SetContentLines(bodyLines)
-	vp.SetYOffset(max(0, opts.ScrollOffset))
+	vp.SetYOffset(clampRange(opts.ScrollOffset, 0, max(0, len(bodyLines)-bodyH)))
 
 	bodyWithBar := attachViewportScrollbar(
-		pal, vp.View(), width, len(bodyLines), vp.YOffset(), availLines, scrollCursor, scrollItems,
+		pal, vp.View(), width, len(bodyLines), vp.YOffset(), bodyH, scrollCursor, scrollItems,
 	)
-	paintedBody := paintBlockSurface(bodyWithBar, pal.colors.BgPanel, width)
-
-	return headerRow + "\n" + subRow + "\n" + paintedBody, len(bodyLines), availLines, paraLineStarts
+	return paintBlockSurface(bodyWithBar, pal.colors.BgPanel, width), len(bodyLines), bodyH
 }
 
 func resolveAutoBaseline(
@@ -747,51 +849,6 @@ func paintBlockSurface(block, bgHex string, width int) string {
 		lines[i] = paintSurfaceRow(line, bgHex, width)
 	}
 	return strings.Join(lines, "\n")
-}
-
-func renderRefProseLines(
-	pal studioPalette,
-	opts RefPaneRenderOpts,
-	diffRes DiffResult,
-	contentW int,
-) ([]string, []int) {
-	if opts.Resolved.IsBridge {
-		return renderBridgeLines(pal, opts.Resolved.Bridge, contentW), nil
-	}
-	if !opts.Resolved.HasScene {
-		return []string{pal.muted.Render("No baseline scene available.")}, nil
-	}
-	paras := opts.Resolved.Scene.Paragraphs
-	if len(paras) == 0 {
-		return []string{pal.muted.Render("(empty baseline scene)")}, nil
-	}
-
-	var paraTokens [][]DiffToken
-	removedStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color(pal.colors.Danger)).
-		Strikethrough(true)
-	if opts.DiffEnabled {
-		paraTokens = partitionDiffTokensByParagraph(opts.Resolved.Scene, diffRes, opts.LivePlain)
-	}
-
-	var lines []string
-	paraLineStarts := make([]int, 0, len(paras))
-	for i, p := range paras {
-		if i > 0 {
-			lines = append(lines, "")
-		}
-		paraLineStarts = append(paraLineStarts, len(lines))
-		prefix := pal.muted.Render(fmt.Sprintf("¶%d ", i+1))
-		if opts.DiffEnabled {
-			pLines := wrapStyledDiffTokens(paraTokens[i], pal.prose, removedStyle, prefix, contentW)
-			lines = append(lines, pLines...)
-		} else {
-			tokens := []DiffToken{{Text: p.PlainText, IsWord: true, Kind: DiffKept}}
-			pLines := wrapStyledDiffTokens(tokens, pal.prose, removedStyle, prefix, contentW)
-			lines = append(lines, pLines...)
-		}
-	}
-	return lines, paraLineStarts
 }
 
 func renderBridgeLines(pal studioPalette, bridge BridgeContext, contentW int) []string {

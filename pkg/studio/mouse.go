@@ -301,6 +301,7 @@ func (m *Model) handleTopBarRowClick(x int, pal studioPalette, width int) bool {
 	if colSpan.contains(x) {
 		m.cycleColumnWidth()
 		m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+		m.realignOrClampRefScroll()
 		return true
 	}
 	if followSpan.contains(x) {
@@ -325,6 +326,9 @@ func (m *Model) handleSubBarRowClick(x int, pal studioPalette) bool {
 			m.state.Layers = ToggleLayer(m.state.Layers, layer)
 			if layer == LayerLint && HasLayer(m.state.Layers, LayerLint) {
 				m.snap.EnsureLint(m.state.SceneIdx)
+			}
+			if layer == LayerEntities {
+				m.refreshRefMentions()
 			}
 			return true
 		}

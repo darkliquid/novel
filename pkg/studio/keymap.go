@@ -32,6 +32,10 @@ const (
 	keyNameHome      = "home"
 	keyNameEnd       = "end"
 	keyNameCtrlP     = "ctrl+p"
+	keyNameCtrlJ     = "ctrl+j"
+	keyNameCtrlK     = "ctrl+k"
+	keyNameAltUp     = "alt+up"
+	keyNameAltDown   = "alt+down"
 	keyLabelTab      = "Tab"
 	cmdNameComment   = "comment"
 
@@ -351,12 +355,12 @@ func coreAndNavActions() []ActionSpec {
 		{
 			ID: "line_down", Category: catNavigation, Title: "Scroll Line Down",
 			Keywords:     actionKeywords("scroll line"),
-			ModalDefault: []string{"ctrl+j", "alt+down"}, ClassicDef: []string{"ctrl+j", "alt+down"},
+			ModalDefault: []string{keyNameCtrlJ, keyNameAltDown}, ClassicDef: []string{keyNameCtrlJ, keyNameAltDown},
 		},
 		{
 			ID: "line_up", Category: catNavigation, Title: "Scroll Line Up",
 			Keywords:     actionKeywords("scroll line"),
-			ModalDefault: []string{"ctrl+k", "alt+up"}, ClassicDef: []string{"ctrl+k", "alt+up"},
+			ModalDefault: []string{keyNameCtrlK, keyNameAltUp}, ClassicDef: []string{keyNameCtrlK, keyNameAltUp},
 		},
 		{
 			ID: "page_down", Category: catNavigation, Title: "Page Down",

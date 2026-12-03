@@ -138,6 +138,8 @@ type ViewState struct {
 	RefFeedbackIdx     int
 	RefParaIdx         int
 	RefResolved        ResolvedBaseline
+	RefMentionsByPara  map[int][]linker.Mention
+	RefMentionsLoaded  bool
 	RefActiveDarlings  []core.Darling
 	RefOtherDarlings   []core.Darling
 	RefDarlingsLoaded  bool
@@ -501,6 +503,14 @@ func refOptsFromState(snap *DataSnapshot, st ViewState, focused bool) RefPaneRen
 			activeDarlings, otherDarlings = LoadChapterDarlings(snap.Project, sv.ChapterID)
 		}
 	}
+	var mentionsByPara map[int][]linker.Mention
+	if st.RefTab == RefTabProse && !st.RefDiff && HasLayer(st.Layers, LayerEntities) && resolved.HasScene {
+		if st.RefMentionsLoaded {
+			mentionsByPara = st.RefMentionsByPara
+		} else if snap != nil {
+			mentionsByPara = resolveBaselineMentions(snap.Graph, nil, resolved.Scene.Paragraphs)
+		}
+	}
 	return RefPaneRenderOpts{
 		Tab:            st.RefTab,
 		Resolved:       resolved,
@@ -509,6 +519,10 @@ func refOptsFromState(snap *DataSnapshot, st ViewState, focused bool) RefPaneRen
 		AutoSync:       st.RefAutoSync,
 		ScrollOffset:   st.RefScrollOffset,
 		FeedbackIdx:    st.RefFeedbackIdx,
+		ParaIdx:        st.RefParaIdx,
+		ColumnWidth:    st.ColumnWidth,
+		Layers:         st.Layers,
+		MentionsByPara: mentionsByPara,
 		Focused:        focused,
 		SceneIdx:       st.SceneIdx,
 		ActiveDarlings: activeDarlings,
