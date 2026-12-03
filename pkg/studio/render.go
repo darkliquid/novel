@@ -1362,12 +1362,14 @@ func renderSplitRightEditor(
 
 type splitRightLayout struct {
 	headerStr       string
+	headerLines     int
 	drawer          string
 	vp              viewport.Model
 	totalLines      int
 	availLines      int
 	leftPad         int
 	sideAnnotations bool
+	spans           []paraLineSpan
 }
 
 func buildSplitManuscriptViewport(
@@ -1386,17 +1388,19 @@ func buildSplitManuscriptViewport(
 		drawerLines = 0
 	}
 	leftPad, rightMargin, sideAnnotations := splitRightMarginLayout(rightW, rightColW, st)
-	vp, totalLines, availLines := buildManuscriptViewportWithLayout(
+	vp, totalLines, availLines, spans := buildManuscriptViewportWithLayout(
 		pal, sv, st, rightColW, rightBodyH, headerLines, drawerLines, rightMargin, sideAnnotations,
 	)
 	return splitRightLayout{
 		headerStr:       headerStr,
+		headerLines:     headerLines,
 		drawer:          drawer,
 		vp:              vp,
 		totalLines:      totalLines,
 		availLines:      availLines,
 		leftPad:         leftPad,
 		sideAnnotations: sideAnnotations,
+		spans:           spans,
 	}
 }
 
@@ -1662,11 +1666,23 @@ func buildManuscriptViewport(
 	st ViewState,
 	width, colWidth, innerHeight, headerLines, drawerLines int,
 ) (viewport.Model, int, int, int, bool) {
-	leftPad, rightMargin, sideAnnotations := manuscriptMarginLayout(width, colWidth, st)
-	vp, totalLines, availLines := buildManuscriptViewportWithLayout(
-		pal, sv, st, colWidth, innerHeight, headerLines, drawerLines, rightMargin, sideAnnotations,
+	vp, totalLines, availLines, leftPad, sideAnnotations, _ := buildManuscriptViewportWithSpans(
+		pal, sv, st, width, colWidth, innerHeight, headerLines, drawerLines,
 	)
 	return vp, totalLines, availLines, leftPad, sideAnnotations
+}
+
+func buildManuscriptViewportWithSpans(
+	pal studioPalette,
+	sv SceneViewData,
+	st ViewState,
+	width, colWidth, innerHeight, headerLines, drawerLines int,
+) (viewport.Model, int, int, int, bool, []paraLineSpan) {
+	leftPad, rightMargin, sideAnnotations := manuscriptMarginLayout(width, colWidth, st)
+	vp, totalLines, availLines, spans := buildManuscriptViewportWithLayout(
+		pal, sv, st, colWidth, innerHeight, headerLines, drawerLines, rightMargin, sideAnnotations,
+	)
+	return vp, totalLines, availLines, leftPad, sideAnnotations, spans
 }
 
 func buildManuscriptViewportWithLayout(
@@ -1675,12 +1691,12 @@ func buildManuscriptViewportWithLayout(
 	st ViewState,
 	colWidth, innerHeight, headerLines, drawerLines, rightMargin int,
 	sideAnnotations bool,
-) (viewport.Model, int, int) {
+) (viewport.Model, int, int, []paraLineSpan) {
 	proseWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
 	if !st.ZenMode && !sideAnnotations {
 		proseWidth = max(minProseWidth-proseGutterWidth-scrollbarGutter, proseWidth-scrollbarGutter)
 	}
-	allLines, activeStart, activeEnd := buildManuscriptProseLines(
+	allLines, activeStart, activeEnd, spans := buildManuscriptProseLines(
 		pal, sv, st, proseWidth, colWidth, rightMargin, sideAnnotations,
 	)
 	availLines := max(minProseViewportLines, innerHeight-headerLines-drawerLines)
@@ -1705,7 +1721,7 @@ func buildManuscriptViewportWithLayout(
 		yOffset = centeredManuscriptOffset(activeStart, activeEnd, availLines, len(allLines))
 	}
 	vp.SetYOffset(yOffset)
-	return vp, len(allLines), availLines
+	return vp, len(allLines), availLines, spans
 }
 
 func centeredManuscriptOffset(activeStart, activeEnd, availLines, totalLines int) int {
@@ -1753,28 +1769,40 @@ func buildManuscriptProseLines(
 	st ViewState,
 	proseWidth, colWidth, rightMargin int,
 	sideAnnotations bool,
-) ([]string, int, int) {
+) ([]string, int, int, []paraLineSpan) {
+	if len(sv.Scene.Paragraphs) == 0 {
+		return nil, 0, 0, nil
+	}
 	pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
 	var allLines []string
+	spans := make([]paraLineSpan, 0, len(sv.Scene.Paragraphs))
 	activeStart, activeEnd := 0, 0
 	for i, p := range sv.Scene.Paragraphs {
+		active := i == pCursor
 		block := strings.TrimRight(
-			renderManuscriptPara(pal, sv, p, p.Index == pCursor, st, proseWidth, sideAnnotations), "\n",
+			renderManuscriptPara(pal, sv, p, active, st, proseWidth, sideAnnotations), "\n",
 		)
 		pLines := strings.Split(block, "\n")
 		if sideAnnotations {
 			pLines = attachSideMarginAnnotations(pal, sv, p, st, pLines, colWidth, rightMargin)
 		}
-		if p.Index == pCursor {
-			activeStart = len(allLines)
-			activeEnd = len(allLines) + len(pLines)
+		startLine := len(allLines)
+		endLine := startLine + len(pLines)
+		spans = append(spans, paraLineSpan{
+			ParaIdx:   i,
+			StartLine: startLine,
+			EndLine:   endLine,
+		})
+		if active {
+			activeStart = startLine
+			activeEnd = endLine
 		}
 		allLines = append(allLines, pLines...)
 		if i < len(sv.Scene.Paragraphs)-1 {
 			allLines = append(allLines, "")
 		}
 	}
-	return allLines, activeStart, activeEnd
+	return allLines, activeStart, activeEnd, spans
 }
 
 func attachSideMarginAnnotations(
@@ -1918,21 +1946,19 @@ func renderManuscriptPara(
 	if !st.ZenMode && HasLayer(st.Layers, LayerEntities) {
 		mentions = sv.MentionsByPara[p.Index]
 	}
-	gutter := "  "
-	proseStyle := pal.prose
-	if active {
-		gutter = pal.cursorBar.Render("▌ ")
-		proseStyle = pal.proseActive
+	highlight := ""
+	if !st.ZenMode {
+		highlight = st.HighlightText
 	}
-	renderedText := renderStyledParagraphText(pal, proseStyle, p, mentions)
-	if !st.ZenMode && st.HighlightText != "" &&
-		strings.Contains(strings.ToLower(p.PlainText), strings.ToLower(st.HighlightText)) {
-		renderedText = pal.selectedRow.Render("★ ") + renderedText
-	}
-
-	body := proseStyle.Width(proseWidth).Render(renderedText)
+	pLines := renderProseParagraphBlock(pal, proseBlockOpts{
+		Paragraph:     p,
+		Active:        active,
+		ProseWidth:    proseWidth,
+		Mentions:      mentions,
+		HighlightText: highlight,
+	})
 	var sb strings.Builder
-	sb.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, gutter, body))
+	sb.WriteString(strings.Join(pLines, "\n"))
 	sb.WriteByte('\n')
 
 	if sideAnnotations {
