@@ -87,6 +87,7 @@ type Model struct {
 	activeLeaseResource string
 	activeLeaseToken    string
 	sessionSnapTaken    bool
+	media               *mediaCache
 }
 
 func resolveModelPreset(snap *DataSnapshot, opts Options) string {
@@ -191,6 +192,7 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 		bibleFilterInput: bf,
 		paletteInput:     pi,
 		keys:             km,
+		media:            newMediaCache(os.Getenv("TMUX") != ""),
 		state: ViewState{
 			View:              view,
 			Mode:              ModeNormal,
@@ -225,6 +227,9 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 	m.lastSnapNames = snapshotNamesList(m.currentSnapshots())
 	m.refreshRefPaneState(true)
 	m.keepManuscriptCursorVisible()
+	if m.state.ImagePreviewMode != ImageModeKitty {
+		_ = m.syncAssetPreviews()
+	}
 	return m
 }
 
@@ -256,7 +261,7 @@ func (m *Model) State() ViewState {
 
 // Init starts the periodic file/focus synchronization ticker.
 func (m *Model) Init() tea.Cmd {
-	return scheduleTick()
+	return batchNonNilCmds(scheduleTick(), m.syncAssetPreviews())
 }
 
 func scheduleTick() tea.Cmd {
@@ -282,9 +287,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.configureEditorSize(ev.Width, ev.Height, m.state.ColumnWidth)
 		m.realignOrClampRefScroll()
 		m.keepManuscriptCursorVisible()
+		return m, m.syncAssetPreviews()
+	case assetOpenResultMsg:
+		if ev.Err != nil {
+			m.state.StatusBanner = fmt.Sprintf(
+				"open asset failed (%s): %v", nonEmpty(ev.FileName, "asset"), ev.Err,
+			)
+		} else {
+			m.state.StatusBanner = fmt.Sprintf("Opened %s externally", nonEmpty(ev.FileName, "asset"))
+		}
 		return m, nil
 	case tickMsg:
-		m.syncExternal()
+		if m.syncExternal() {
+			return m, batchNonNilCmds(scheduleTick(), m.syncAssetPreviews())
+		}
 		return m, scheduleTick()
 	case tea.MouseClickMsg:
 		return m.handleMouseClick(ev)
@@ -539,6 +555,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.state.PaletteOpen {
 		return m.handlePaletteKey(msg)
 	}
+	if m.state.AssetPreviewOpen {
+		return m.handleLightboxKey(msg)
+	}
 	if !m.hasActiveSingleLineInput() && m.keys.MatchesDirect(actionCommandPalette, msg.String()) {
 		return m, m.openCommandPalette()
 	}
@@ -581,6 +600,9 @@ func (m *Model) handleSingleLineInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cm
 	switch {
 	case m.state.PromptMode != PromptNone:
 		mdl, cmd := m.handlePromptKey(msg)
+		if m.state.PromptMode == PromptNone {
+			cmd = batchNonNilCmds(cmd, m.syncAssetPreviews())
+		}
 		return mdl, cmd, true
 	case m.bibleFilterInput.Focused():
 		mdl, cmd := m.handleBibleFilterKey(msg)
@@ -688,8 +710,11 @@ func (m *Model) handleReviewTagOrCommentKey(keyStr string) (tea.Cmd, bool) {
 }
 
 func (m *Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if m.keys.Preset == KeymapPresetModal && normalizeKeyToken(msg.String()) == "p" && m.canPreviewAssetWithP() {
+		return m.openAssetLightbox(), true
+	}
 	if m.isRefPaneFocused() && m.handleRefPaneLocalKey(msg) {
-		return nil, true
+		return m.syncAssetPreviews(), true
 	}
 	if cmd, handled := m.handleOverlayOrActionKey(msg); handled {
 		return cmd, true
@@ -698,7 +723,7 @@ func (m *Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if m.handleNavOrToggleKey(msg) {
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
-		return nil, true
+		return m.syncAssetPreviews(), true
 	}
 	return nil, false
 }
@@ -720,16 +745,16 @@ func (m *Model) executeActionID(actionID string) tea.Cmd {
 	}
 	id := resolveCanonicalActionID(actionID)
 	if m.executeViewAction(id) || m.executeLayerOrToggleAction(id) {
-		return nil
+		return m.syncAssetPreviews()
 	}
 	if cmd, handled := m.executeRewriteAction(id); handled {
-		return cmd
+		return batchNonNilCmds(cmd, m.syncAssetPreviews())
 	}
 	if cmd, handled := m.executePromptOrEditAction(id); handled {
 		return cmd
 	}
 	m.executeNavOrReviewAction(id)
-	return nil
+	return m.syncAssetPreviews()
 }
 
 func (m *Model) executeViewAction(id string) bool {
@@ -887,7 +912,18 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 			return nil, true
 		}
 		m.releaseEditLease()
+		if delCmd := m.media.DeleteAllCmd(); delCmd != nil {
+			return tea.Sequence(delCmd, tea.Quit), true
+		}
 		return tea.Quit, true
+	case actionPreviewAsset:
+		return m.openAssetLightbox(), true
+	case actionOpenAsset:
+		return m.openActiveAssetExternally(), true
+	case actionNextAsset:
+		return m.stepAsset(1), true
+	case actionPrevAsset:
+		return m.stepAsset(-1), true
 	case actionCommandPalette:
 		return m.openCommandPalette(), true
 	case actionAddComment:
@@ -1307,19 +1343,19 @@ func (m *Model) handleBibleFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.state.BibleScrollOffset = 0
 		m.state.BibleLinkIdx = 0
 		m.syncBibleFilterState()
-		return m, nil
+		return m, m.syncAssetPreviews()
 	case keyNameEnter:
 		m.bibleFilterInput.Blur()
 		m.syncBibleFilterState()
 		m.snapToFirstFilteredNote()
 		m.broadcastFocus()
-		return m, nil
+		return m, m.syncAssetPreviews()
 	default:
 		var cmd tea.Cmd
 		m.bibleFilterInput, cmd = m.bibleFilterInput.Update(msg)
 		m.syncBibleFilterState()
 		m.snapToFirstFilteredNote()
-		return m, cmd
+		return m, batchNonNilCmds(cmd, m.syncAssetPreviews())
 	}
 }
 
@@ -1730,6 +1766,10 @@ func colonCommandActionID(q string) (string, bool) {
 		return actionNewNote, true
 	case "link-asset":
 		return actionLinkAsset, true
+	case "asset":
+		return actionPreviewAsset, true
+	case "open-asset":
+		return actionOpenAsset, true
 	case "reload":
 		return actionReload, true
 	case "palette":
@@ -2231,10 +2271,11 @@ func (m *Model) broadcastFocus() {
 	}
 }
 
-func (m *Model) syncExternal() {
+func (m *Model) syncExternal() bool {
 	if m.projectRoot == "" || m.snap == nil {
-		return
+		return false
 	}
+	changed := false
 	var diskStamp string
 	if m.snap.Project != nil {
 		diskStamp = ComputeDiskStampForProject(m.snap.Project)
@@ -2243,28 +2284,30 @@ func (m *Model) syncExternal() {
 	}
 	if diskStamp != m.snap.DiskStamp {
 		m.reloadAndRefreshRef(false)
+		changed = true
 	}
 	if !m.state.Follow {
-		return
+		return changed
 	}
 	mtime := stateFileModTime(m.projectRoot)
 	if mtime == 0 || mtime == m.lastStateMtime {
-		return
+		return changed
 	}
 	m.lastStateMtime = mtime
 	st, ok, err := LoadState(m.projectRoot)
 	if err != nil || !ok {
-		return
+		return changed
 	}
 	fp := focusFingerprint(st)
 	if fp == m.lastStateHash {
-		return
+		return changed
 	}
 	m.lastStateHash = fp
 	// Only switch the pane's active view automatically if an explicit studio_focus command asked for it;
 	// passive sibling pane updates preserve this pane's dedicated view role while syncing its cursor target.
 	explicitViewChange := strings.HasPrefix(st.Source, "mcp:studio_focus") || strings.HasPrefix(st.Source, "cli:")
 	m.ApplyFocus(st, explicitViewChange)
+	return true
 }
 
 func (m *Model) reloadAndRefreshRef(force bool) {
@@ -2772,6 +2815,207 @@ func (m *Model) requestDiscardRewriteDraft() {
 	}
 	m.discardSceneRewrite()
 	m.refreshRefPaneState(false)
+}
+
+func batchNonNilCmds(cmds ...tea.Cmd) tea.Cmd {
+	var nonNil []tea.Cmd
+	for _, c := range cmds {
+		if c != nil {
+			nonNil = append(nonNil, c)
+		}
+	}
+	switch len(nonNil) {
+	case 0:
+		return nil
+	case 1:
+		return nonNil[0]
+	default:
+		return tea.Batch(nonNil...)
+	}
+}
+
+func (m *Model) canPreviewAssetWithP() bool {
+	return m.state.View == ViewBible ||
+		m.state.View == ViewOutline ||
+		(m.isRefPaneFocused() && m.state.RefTab == RefTabContext)
+}
+
+func (m *Model) activeAssetTarget() (string, string, []core.AssetMeta) {
+	if m.snap == nil {
+		return "", "", nil
+	}
+	if m.state.View == ViewBible {
+		if len(m.snap.Notes) == 0 {
+			return "", "", nil
+		}
+		note := m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))]
+		return note.ID, nonEmpty(note.Title, note.ID), m.snap.AssetsForTarget(note.ID)
+	}
+	if len(m.snap.Scenes) == 0 {
+		return "", "", nil
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	if m.state.View == ViewOutline {
+		sIdx = clampIndex(m.state.OutlineIdx, len(m.snap.Scenes))
+	}
+	sv := m.snap.Scenes[sIdx]
+	return sv.Scene.ID, nonEmpty(sv.Scene.Title, sv.Scene.ID), m.snap.AssetsForTarget(sv.Scene.ID)
+}
+
+func (m *Model) currentAssetItems() []core.AssetMeta {
+	if m.snap == nil {
+		return nil
+	}
+	if m.state.AssetPreviewOpen && m.state.AssetPreviewTargetID != "" {
+		return m.snap.AssetsForTarget(m.state.AssetPreviewTargetID)
+	}
+	_, _, items := m.activeAssetTarget()
+	return items
+}
+
+func (m *Model) openAssetLightbox() tea.Cmd {
+	targetID, title, items := m.activeAssetTarget()
+	if len(items) == 0 {
+		m.state.StatusBanner = "No linked assets for active item"
+		return nil
+	}
+	m.state.AssetPreviewOpen = true
+	m.state.AssetPreviewTargetID = targetID
+	m.state.AssetPreviewTitle = title
+	m.state.AssetIdx = clampIndex(m.state.AssetIdx, len(items))
+	m.state.StatusBanner = ""
+	return m.syncAssetPreviews()
+}
+
+func (m *Model) stepAsset(delta int) tea.Cmd {
+	items := m.currentAssetItems()
+	if len(items) == 0 {
+		return nil
+	}
+	n := len(items)
+	m.state.AssetIdx = ((m.state.AssetIdx+delta)%n + n) % n
+	return m.syncAssetPreviews()
+}
+
+func (m *Model) openActiveAssetExternally() tea.Cmd {
+	items := m.currentAssetItems()
+	if len(items) == 0 {
+		m.state.StatusBanner = "No linked assets for active item"
+		return nil
+	}
+	meta := items[clampIndex(m.state.AssetIdx, len(items))]
+	absPath, ok := m.snap.AssetPath(meta.ID)
+	if !ok {
+		m.state.StatusBanner = fmt.Sprintf("Asset missing on disk: %s", nonEmpty(meta.FileName, meta.ID))
+		return nil
+	}
+	return openExternalFileCmd(absPath)
+}
+
+func (m *Model) handleLightboxKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch normalizeKeyToken(msg.String()) {
+	case keyNameEsc, "q":
+		m.state.AssetPreviewOpen = false
+		return m, m.syncAssetPreviews()
+	case keyNameLeft, "h", "[":
+		return m, m.stepAsset(-1)
+	case keyNameRight, "l", "]":
+		return m, m.stepAsset(1)
+	case "o", keyNameEnter:
+		return m, m.openActiveAssetExternally()
+	default:
+		return m, nil
+	}
+}
+
+func (m *Model) syncAssetPreviews() tea.Cmd {
+	if m.state.AssetPreviewOpen {
+		m.state.InlineThumbView = ""
+		m.state.InlineAssetDims = nil
+		return m.syncLightboxPreview()
+	}
+	inlineCmd := m.syncInlineBibleThumb()
+	lightboxCmd := m.syncLightboxPreview()
+	return batchNonNilCmds(inlineCmd, lightboxCmd)
+}
+
+func (m *Model) syncInlineBibleThumb() tea.Cmd {
+	m.state.InlineThumbView = ""
+	m.state.InlineAssetDims = nil
+	if m.snap == nil || m.state.View != ViewBible || len(m.snap.Notes) == 0 {
+		return nil
+	}
+	note := m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))]
+	items := m.snap.AssetsForTarget(note.ID)
+	if len(items) == 0 {
+		return nil
+	}
+	dimsMap := make(map[string]string, len(items))
+	for _, item := range items {
+		if p, ok := m.snap.AssetPath(item.ID); ok {
+			if w, h, hasDims := readImageDimensions(p); hasDims {
+				dimsMap[item.ID] = formatImageDims(w, h)
+			}
+		}
+	}
+	m.state.InlineAssetDims = dimsMap
+	m.state.AssetIdx = clampIndex(m.state.AssetIdx, len(items))
+	if m.state.ImagePreviewMode == ImageModeOff {
+		return nil
+	}
+	meta := items[m.state.AssetIdx]
+	absPath, ok := m.snap.AssetPath(meta.ID)
+	if !ok || !isPreviewableImage(absPath) {
+		return nil
+	}
+	preview, _, cmd, rendered := m.media.Render(
+		meta.ID, absPath, inlineThumbMaxCols, inlineThumbMaxRows, m.state.ImagePreviewMode,
+	)
+	if rendered {
+		m.state.InlineThumbView = preview
+	}
+	return cmd
+}
+
+func (m *Model) syncLightboxPreview() tea.Cmd {
+	m.state.LightboxPreviewView = ""
+	m.state.LightboxDims = ""
+	m.state.LightboxFileSize = 0
+	if m.snap == nil || !m.state.AssetPreviewOpen {
+		return nil
+	}
+	items := m.snap.AssetsForTarget(m.state.AssetPreviewTargetID)
+	if len(items) == 0 {
+		m.state.AssetPreviewOpen = false
+		return nil
+	}
+	m.state.AssetIdx = clampIndex(m.state.AssetIdx, len(items))
+	meta := items[m.state.AssetIdx]
+	absPath, ok := m.snap.AssetPath(meta.ID)
+	if !ok {
+		return nil
+	}
+	if info, err := os.Stat(absPath); err == nil && !info.IsDir() {
+		m.state.LightboxFileSize = info.Size()
+	}
+	if w, h, hasDims := readImageDimensions(absPath); hasDims {
+		m.state.LightboxDims = formatImageDims(w, h)
+	}
+	if m.state.ImagePreviewMode == ImageModeOff || !isPreviewableImage(absPath) {
+		return nil
+	}
+	_, width, _, innerHeight, _, _ := computeInnerHeight(m.snap, m.state)
+	cols, rows := lightboxPreviewAreaSize(width, innerHeight)
+	preview, dims, cmd, rendered := m.media.Render(
+		meta.ID, absPath, cols, rows, m.state.ImagePreviewMode,
+	)
+	if dims != "" {
+		m.state.LightboxDims = dims
+	}
+	if rendered {
+		m.state.LightboxPreviewView = preview
+	}
+	return cmd
 }
 
 // Run launches the interactive Bubble Tea v2 TUI loop for a project.

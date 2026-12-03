@@ -699,11 +699,16 @@ func renderOutlineSplit(pal studioPalette, snap *DataSnapshot, st ViewState, tot
 	leftPanel := surfacePanelBox(
 		pal.colors.BgPanel, listW, proseGutterWidth, 1, innerHeight, strings.Join(leftLines, "\n"),
 	)
-	rightPanel := renderSceneSheetDossierPanel(pal, sel, detailW, innerHeight)
+	rightPanel := renderSceneSheetDossierPanel(pal, sel, snap.AssetsForTarget(sel.Scene.ID), detailW, innerHeight)
 	return joinHorizontalPanels(pal, leftPanel, rightPanel)
 }
 
-func renderSceneSheetDossierPanel(pal studioPalette, sv SceneViewData, width, targetH int) string {
+func renderSceneSheetDossierPanel(
+	pal studioPalette,
+	sv SceneViewData,
+	sceneAssets []core.AssetMeta,
+	width, targetH int,
+) string {
 	innerW := width - colMarginPad
 	counts := sceneReviewTagCounts(sv)
 	lines := []string{
@@ -738,6 +743,14 @@ func renderSceneSheetDossierPanel(pal studioPalette, sv SceneViewData, width, ta
 	}
 	if syn := strings.TrimSpace(sv.Sheet.Synopsis); syn != "" {
 		lines = append(lines, "", pal.cursorBar.Render("SYNOPSIS"), pal.muted.Width(innerW).Render(syn))
+	}
+	if len(sceneAssets) > 0 {
+		lines = append(lines, "", pal.cursorBar.Render(fmt.Sprintf("ASSETS (%d)", len(sceneAssets))))
+		for _, a := range sceneAssets {
+			slot := "[" + nonEmpty(string(a.Slot), "asset") + "]"
+			name := nonEmpty(a.FileName, a.ID)
+			lines = append(lines, pal.prose.Render(truncateRunes("  • "+slot+" "+name, innerW)))
+		}
 	}
 	return surfacePanelBox(pal.colors.BgDetail, width, proseGutterWidth, 1, targetH, strings.Join(lines, "\n"))
 }
@@ -856,7 +869,7 @@ func renderOutlineStacked(pal studioPalette, snap *DataSnapshot, st ViewState, c
 	}
 	lines = append(lines, attachListScrollbar(pal, rows, innerW, len(snap.Scenes), start, cursor, selRowIdx)...)
 	sel := snap.Scenes[cursor]
-	lines = append(lines, "", renderSceneSheetDossierPanel(pal, sel, innerW, 0))
+	lines = append(lines, "", renderSceneSheetDossierPanel(pal, sel, snap.AssetsForTarget(sel.Scene.ID), innerW, 0))
 	return surfacePanelBox(pal.colors.BgPanel, colWidth, proseGutterWidth, 1, 0, strings.Join(lines, "\n"))
 }
 
