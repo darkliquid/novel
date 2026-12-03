@@ -2386,11 +2386,16 @@ func (m *Model) alignRefScrollIfSynced() {
 	for i, p := range baseParas {
 		baseTexts[i] = p.PlainText
 	}
+	liveIdx := m.state.ParaIdx
 	liveText := ""
-	if len(sv.Scene.Paragraphs) > 0 {
+	liveTotal := len(sv.Scene.Paragraphs)
+	if isSceneRewriteMode(m.state.EditMode) && !m.state.DraftPaused {
+		liveIdx, liveText, liveTotal = activeEditorParagraph(m.editor.Value(), m.editor.Line())
+	} else if len(sv.Scene.Paragraphs) > 0 {
 		liveText = sv.Scene.Paragraphs[clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))].PlainText
 	}
-	targetIdx := AlignParagraph(baseTexts, liveText, m.state.ParaIdx, len(sv.Scene.Paragraphs))
+	targetIdx := AlignParagraph(baseTexts, liveText, liveIdx, liveTotal)
+	m.state.RefParaIdx = clampIndex(targetIdx, len(baseParas))
 	pal, refW, refH := m.refPaneGeometry()
 	_, totalLines, availLines, paraLineStarts := renderReferencePane(
 		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), refW, refH,

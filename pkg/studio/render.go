@@ -136,6 +136,7 @@ type ViewState struct {
 	RefScrollOffset    int
 	RefManualScroll    bool
 	RefFeedbackIdx     int
+	RefParaIdx         int
 	RefResolved        ResolvedBaseline
 	RefActiveDarlings  []core.Darling
 	RefOtherDarlings   []core.Darling
@@ -876,9 +877,9 @@ func renderFooterContent(
 	}
 	if st.EditMode != EditNone && !st.DraftPaused {
 		left := modePill + " " + pal.sectionHdr.Render("EDIT MODE: "+nonEmpty(st.EditorTitle, "Draft"))
-		rightText := "Ctrl+S/Alt+Enter: Save  •  Esc: Cancel  •  Ctrl+B: **bold**  •  Alt+I/Ctrl+T: *italic*"
+		rightText := "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Cancel"
 		if isSceneRewriteMode(st.EditMode) {
-			rightText = "Ctrl+S/Alt+Enter: Save  •  Esc: Pause  •  Ctrl+B: **bold**  •  Alt+I/Ctrl+T: *italic*"
+			rightText = "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Pause"
 		} else if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
 			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
 		}

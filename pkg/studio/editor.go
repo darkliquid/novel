@@ -73,6 +73,10 @@ func (m *Model) initEditorAndPrompt(w, h, colW int) {
 	ed := textarea.New()
 	ed.Prompt = ""
 	ed.ShowLineNumbers = false
+	ed.KeyMap.WordBackward = m.keys.EditorWordLeft
+	ed.KeyMap.WordForward = m.keys.EditorWordRight
+	ed.KeyMap.DeleteWordBackward = m.keys.EditorDeleteWordBack
+	ed.KeyMap.DeleteWordForward = m.keys.EditorDeleteWordFwd
 	m.editor = ed
 	m.configureEditorSize(w, h, colW)
 
@@ -290,6 +294,7 @@ func (m *Model) beginSceneRewrite(clean bool) tea.Cmd {
 	m.state.EditorLivePlain = editorPlainPreview(initial)
 	m.state.StatusBanner = ""
 	m.refreshRefBaseline()
+	m.alignRefScrollIfSynced()
 	return cmd
 }
 
@@ -326,6 +331,7 @@ func (m *Model) resumeSceneRewrite() tea.Cmd {
 	m.state.EditorView = m.editor.View()
 	m.state.StatusBanner = ""
 	m.refreshRefBaseline()
+	m.alignRefScrollIfSynced()
 	return cmd
 }
 
@@ -548,6 +554,10 @@ func (m *Model) updateEditorLivePreview() {
 	m.state.HasEditorLivePlain = true
 	m.state.EditorLivePlain = m.livePlainForEditorValue(raw)
 	m.state.EditorView = m.editor.View()
+	if isSceneRewriteMode(m.state.EditMode) && !m.state.DraftPaused &&
+		m.state.SplitOpen && m.state.RefAutoSync && !m.state.RefManualScroll {
+		m.alignRefScrollIfSynced()
+	}
 }
 
 func (m *Model) archiveActiveParagraphDarling() {
@@ -690,12 +700,46 @@ func (m *Model) handleEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.updateEditorLivePreview()
 		return m, nil
 	default:
+		if cmd, handled := m.handleEditorMotionKey(msg); handled {
+			m.confirmEscSingle = false
+			m.updateEditorLivePreview()
+			return m, cmd
+		}
 		var cmd tea.Cmd
 		m.editor, cmd = m.editor.Update(msg)
 		m.confirmEscSingle = false
 		m.updateEditorLivePreview()
 		return m, cmd
 	}
+}
+
+func (m *Model) handleEditorMotionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	moved := false
+	switch {
+	case key.Matches(msg, m.keys.EditorSentenceLeft):
+		moveEditorSentence(&m.editor, -1)
+		moved = true
+	case key.Matches(msg, m.keys.EditorSentenceRight):
+		moveEditorSentence(&m.editor, 1)
+		moved = true
+	case key.Matches(msg, m.keys.EditorParaUp):
+		moveEditorParagraph(&m.editor, -1)
+		moved = true
+	case key.Matches(msg, m.keys.EditorParaDown):
+		moveEditorParagraph(&m.editor, 1)
+		moved = true
+	case key.Matches(msg, m.keys.EditorWordLeft):
+		moved = moveEditorWord(&m.editor, -1)
+	case key.Matches(msg, m.keys.EditorWordRight):
+		moved = moveEditorWord(&m.editor, 1)
+	}
+	if !moved {
+		return nil, false
+	}
+	if m.editor.Focused() {
+		return m.editor.Focus(), true
+	}
+	return nil, true
 }
 
 func (m *Model) commitActiveEdit() {
