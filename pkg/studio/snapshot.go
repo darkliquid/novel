@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/darkliquid/novel/pkg/assets"
 	"github.com/darkliquid/novel/pkg/attribution"
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/comments"
@@ -75,6 +76,8 @@ type DataSnapshot struct {
 	Notes               []core.Note
 	NoteBacklinks       map[string][]string
 	NoteEdges           map[string][]core.Edge
+	AssetsByTarget      map[string][]core.AssetMeta
+	AssetPaths          map[string]string
 	Outline             *outline.Outline
 	Stats               *stats.ProjectStatsReport
 	Attribution         *attribution.ProjectReport
@@ -104,6 +107,7 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 		g = &bible.Graph{Notes: map[string]core.Note{}}
 	}
 	allComments, _ := comments.LoadComments(proj)
+	allAssets, _ := assets.ListAssets(proj, "")
 	attrIdx, _ := attribution.LoadIndex(proj)
 	defAuthor := attribution.ResolveAuthor(proj, "")
 
@@ -112,17 +116,21 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 		gz = linker.NewGazetteer(g)
 	}
 
+	notes := bible.ListNotes(g, "")
+	assetsByTarget, assetPaths := indexProjectAssets(proj, notes, allAssets)
 	outPtr, beatByScene := loadActiveOutline(proj)
 	snap := &DataSnapshot{
-		Project:       proj,
-		Graph:         g,
-		Notes:         bible.ListNotes(g, ""),
-		NoteBacklinks: make(map[string][]string),
-		NoteEdges:     indexNoteEdges(g),
-		ReviewTags:    make(map[string]int),
-		Outline:       outPtr,
-		ModSignature:  chaptersSignature(chapters, allComments, g),
-		DiskStamp:     ComputeDiskStamp(proj.Root),
+		Project:        proj,
+		Graph:          g,
+		Notes:          notes,
+		NoteBacklinks:  make(map[string][]string),
+		NoteEdges:      indexNoteEdges(g),
+		AssetsByTarget: assetsByTarget,
+		AssetPaths:     assetPaths,
+		ReviewTags:     make(map[string]int),
+		Outline:        outPtr,
+		ModSignature:   chaptersSignature(chapters, allComments, g, allAssets),
+		DiskStamp:      ComputeDiskStampForProject(proj),
 	}
 
 	for _, c := range allComments {
@@ -138,6 +146,26 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 
 	populateScenes(snap, chapters, gz, attrIdx, defAuthor, allComments, beatByScene, includeLint)
 	return snap, nil
+}
+
+// AssetsForTarget returns linked visual/media assets for a Story Bible note or scene target ID.
+func (s *DataSnapshot) AssetsForTarget(targetID string) []core.AssetMeta {
+	if s == nil || targetID == "" {
+		return nil
+	}
+	return s.AssetsByTarget[targetID]
+}
+
+// AssetPath returns the resolved on-disk path for an asset ID, if present.
+func (s *DataSnapshot) AssetPath(assetID string) (string, bool) {
+	if s == nil || assetID == "" {
+		return "", false
+	}
+	p, ok := s.AssetPaths[assetID]
+	if !ok || p == "" {
+		return "", false
+	}
+	return p, true
 }
 
 // EnsureStats computes project-wide readability, stylometrics, and 2D attribution lazily on demand.
@@ -203,6 +231,7 @@ func ComputeDiskStamp(projectRoot string) string {
 		{rel: "attribution", descend: false},
 		{rel: "scenes", descend: false},
 		{rel: "outlines", descend: false},
+		{rel: "assets", descend: false},
 		{rel: "snapshots", descend: true},
 		{rel: filepath.Join(".novel", "versions"), descend: true},
 	}
@@ -212,6 +241,35 @@ func ComputeDiskStamp(projectRoot string) string {
 		var totalSize int64
 		accumDirStamp(filepath.Join(projectRoot, sub.rel), &count, &maxMod, &totalSize, sub.descend)
 		fmt.Fprintf(&sb, "%s=%d:%d:%d;", sub.rel, count, totalSize, maxMod)
+	}
+	return sb.String()
+}
+
+// ComputeDiskStampForProject computes ComputeDiskStamp for the book root plus shared series
+// World Bible assets/ and notes/ directories when linked to a parent series.
+func ComputeDiskStampForProject(proj *storage.Project) string {
+	if proj == nil {
+		return ""
+	}
+	base := ComputeDiskStamp(proj.Root)
+	bibleRoot := proj.BibleRoot()
+	if bibleRoot == "" || bibleRoot == proj.Root {
+		return base
+	}
+	var sb strings.Builder
+	sb.WriteString(base)
+	for _, sub := range []struct {
+		rel     string
+		descend bool
+	}{
+		{rel: "assets", descend: false},
+		{rel: "notes", descend: true},
+	} {
+		var count int
+		var maxMod int64
+		var totalSize int64
+		accumDirStamp(filepath.Join(bibleRoot, sub.rel), &count, &maxMod, &totalSize, sub.descend)
+		fmt.Fprintf(&sb, "series:%s=%d:%d:%d;", sub.rel, count, totalSize, maxMod)
 	}
 	return sb.String()
 }
@@ -261,6 +319,47 @@ func loadActiveOutline(proj *storage.Project) (*outline.Outline, map[string]stri
 		}
 	}
 	return &out, beatByScene
+}
+
+func indexProjectAssets(
+	proj *storage.Project,
+	notes []core.Note,
+	allAssets []core.AssetMeta,
+) (map[string][]core.AssetMeta, map[string]string) {
+	byTarget := make(map[string][]core.AssetMeta)
+	paths := make(map[string]string, len(allAssets))
+	byID := make(map[string]core.AssetMeta, len(allAssets))
+	seenByTarget := make(map[string]map[string]bool)
+
+	addToTarget := func(targetID string, meta core.AssetMeta) {
+		if targetID == "" {
+			return
+		}
+		if seenByTarget[targetID] == nil {
+			seenByTarget[targetID] = make(map[string]bool)
+		}
+		if seenByTarget[targetID][meta.ID] {
+			return
+		}
+		seenByTarget[targetID][meta.ID] = true
+		byTarget[targetID] = append(byTarget[targetID], meta)
+	}
+
+	for _, meta := range allAssets {
+		byID[meta.ID] = meta
+		if resolved, ok := assets.ResolveAssetPath(proj, meta); ok {
+			paths[meta.ID] = resolved
+		}
+		addToTarget(meta.TargetID, meta)
+	}
+	for _, note := range notes {
+		for _, assetID := range note.Assets {
+			if meta, ok := byID[assetID]; ok {
+				addToTarget(note.ID, meta)
+			}
+		}
+	}
+	return byTarget, paths
 }
 
 func indexNoteEdges(g *bible.Graph) map[string][]core.Edge {
@@ -461,7 +560,12 @@ func filterSceneComments(all []core.Comment, chID string, sc core.Scene) []core.
 	return out
 }
 
-func chaptersSignature(chapters []core.Chapter, cmts []core.Comment, g *bible.Graph) string {
+func chaptersSignature(
+	chapters []core.Chapter,
+	cmts []core.Comment,
+	g *bible.Graph,
+	allAssets []core.AssetMeta,
+) string {
 	var sb strings.Builder
 	for _, ch := range chapters {
 		sb.WriteString(ch.ID)
@@ -471,7 +575,16 @@ func chaptersSignature(chapters []core.Chapter, cmts []core.Comment, g *bible.Gr
 	}
 	fmt.Fprintf(&sb, "c=%d;", len(cmts))
 	if g != nil {
-		fmt.Fprintf(&sb, "n=%d;e=%d", len(g.Notes), len(g.Edges))
+		fmt.Fprintf(&sb, "n=%d;e=%d;", len(g.Notes), len(g.Edges))
+	}
+	fmt.Fprintf(&sb, "a=%d:", len(allAssets))
+	for _, a := range allAssets {
+		sb.WriteString(a.ID)
+		sb.WriteByte('|')
+		sb.WriteString(a.TargetID)
+		sb.WriteByte('|')
+		sb.WriteString(a.FileName)
+		sb.WriteByte(',')
 	}
 	return sb.String()
 }

@@ -34,6 +34,7 @@ var (
 	studioHeight            int
 	studioColWidth          string
 	studioKeymap            string
+	studioImagePreview      string
 	studioCompare           string
 	studioDiff              bool
 	studioFocusView         string
@@ -84,6 +85,12 @@ var studioCmd = &cobra.Command{
 				return err
 			}
 		}
+		imagePreview := strings.TrimSpace(studioImagePreview)
+		if imagePreview != "" {
+			if _, err = studio.ParseImagePreviewMode(imagePreview); err != nil {
+				return err
+			}
+		}
 		proj, err := openProj()
 		if err != nil {
 			return err
@@ -97,6 +104,7 @@ var studioCmd = &cobra.Command{
 			Follow:       studioFollow,
 			ColumnWidth:  colWidth,
 			KeymapPreset: keymapPreset,
+			ImagePreview: imagePreview,
 			Compare:      studioCompare,
 			Diff:         studioDiff,
 			Interactive:  !studioOnce,
@@ -616,6 +624,10 @@ func init() {
 	studioCmd.Flags().StringVar(
 		&studioKeymap, "keymap", "",
 		"Keymap preset: modal (default) or classic",
+	)
+	studioCmd.Flags().StringVar(
+		&studioImagePreview, "image-preview", "",
+		"Image preview mode: auto, kitty, halfblock, or off",
 	)
 	studioCmd.Flags().StringVar(
 		&studioCompare, "compare", "",

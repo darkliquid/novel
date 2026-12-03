@@ -7,10 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 func TestModalKeymapLeaderExpansionPromotionAndUnbind(t *testing.T) {
@@ -824,5 +827,309 @@ func TestRenderReviewRegressionsPalettePrecedenceZenHelp80ColAndShortHeight(t *t
 	}))
 	if strings.Contains(wkInEdit, "Esc cancel") {
 		t.Fatalf("expected Which-Key bar suppressed during EditMode:\n%s", wkInEdit)
+	}
+}
+
+func TestAssetActionsAndLinkAssetPrompt(t *testing.T) {
+	t.Parallel()
+
+	verifyAssetCanonicalActions(t)
+	verifyParseLinkAssetInput(t)
+	verifyImagePreviewModeResolution(t)
+	verifyLinkAssetPromptEndToEnd(t)
+}
+
+func verifyAssetCanonicalActions(t *testing.T) {
+	t.Helper()
+
+	specs := actionSpecMap()
+	wantSpecs := []struct {
+		id       string
+		category string
+		binding  string
+		command  string
+	}{
+		{id: actionPreviewAsset, category: catAssets, binding: "<leader> a p", command: ":asset"},
+		{id: actionOpenAsset, category: catAssets, binding: "<leader> a o", command: ":open-asset"},
+		{id: actionNextAsset, category: catAssets, binding: "<leader> a n", command: ""},
+		{id: actionPrevAsset, category: catAssets, binding: "<leader> a b", command: ""},
+		{id: actionLinkAsset, category: catNew, binding: "<leader> n a", command: ":link-asset"},
+	}
+	for _, want := range wantSpecs {
+		sp, ok := specs[want.id]
+		if !ok {
+			t.Fatalf("missing canonical action %q", want.id)
+		}
+		if sp.Category != want.category {
+			t.Fatalf("action %q category = %q, want %q", want.id, sp.Category, want.category)
+		}
+		if len(sp.ModalDefault) == 0 || sp.ModalDefault[0] != want.binding {
+			t.Fatalf("action %q ModalDefault = %v, want [%q]", want.id, sp.ModalDefault, want.binding)
+		}
+		if sp.Command != want.command {
+			t.Fatalf("action %q Command = %q, want %q", want.id, sp.Command, want.command)
+		}
+	}
+
+	km := NewKeyMapWithPreset(KeymapPresetModal, nil)
+	rootHints := km.LeaderHintsForPrefix([]string{"space"})
+	var foundAssetsGroup bool
+	for _, h := range rootHints {
+		if h.Key == "a" {
+			foundAssetsGroup = true
+			if !h.IsGroup || h.Label != catAssets {
+				t.Fatalf("Space a hint = %+v, want group label %q", h, catAssets)
+			}
+		}
+	}
+	if !foundAssetsGroup {
+		t.Fatalf("expected Space a Assets leader group in %+v", rootHints)
+	}
+	if act, ok := km.MatchLeaderSequence([]string{"space", "n", "a"}); !ok || act != actionLinkAsset {
+		t.Fatalf("Space n a -> (%q, %v), want (%q, true)", act, ok, actionLinkAsset)
+	}
+	if act, ok := colonCommandActionID("link-asset"); !ok || act != actionLinkAsset {
+		t.Fatalf("colonCommandActionID(link-asset) -> (%q, %v), want (%q, true)", act, ok, actionLinkAsset)
+	}
+}
+
+func verifyParseLinkAssetInput(t *testing.T) {
+	t.Helper()
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("UserHomeDir: %v", err)
+	}
+	cases := []struct {
+		name        string
+		raw         string
+		defaultSlot core.AssetSlot
+		wantPath    string
+		wantSlot    core.AssetSlot
+	}{
+		{
+			name:        "plain path",
+			raw:         "img/clara.png",
+			defaultSlot: core.AssetSlotPortrait,
+			wantPath:    "img/clara.png",
+			wantSlot:    core.AssetSlotPortrait,
+		},
+		{
+			name:        "path with trailing slot",
+			raw:         "img/clara.png moodboard",
+			defaultSlot: core.AssetSlotPortrait,
+			wantPath:    "img/clara.png",
+			wantSlot:    core.AssetSlotMoodboard,
+		},
+		{
+			name:        "single-quoted path with spaces and slot",
+			raw:         "'/tmp/my art/clara.png' turnaround",
+			defaultSlot: core.AssetSlotPortrait,
+			wantPath:    "/tmp/my art/clara.png",
+			wantSlot:    core.AssetSlotTurnaround,
+		},
+		{
+			name:        "double-quoted path with spaces",
+			raw:         `"/tmp/my art/clara.png"`,
+			defaultSlot: core.AssetSlotLocationPlate,
+			wantPath:    "/tmp/my art/clara.png",
+			wantSlot:    core.AssetSlotLocationPlate,
+		},
+		{
+			name:        "leading tilde expansion",
+			raw:         "~/art/clara.png",
+			defaultSlot: core.AssetSlotPortrait,
+			wantPath:    filepath.Join(home, "art", "clara.png"),
+			wantSlot:    core.AssetSlotPortrait,
+		},
+	}
+	for _, tc := range cases {
+		gotPath, gotSlot, parseErr := parseLinkAssetInput(tc.raw, tc.defaultSlot)
+		if parseErr != nil {
+			t.Fatalf("%s: unexpected parseLinkAssetInput(%q) error: %v", tc.name, tc.raw, parseErr)
+		}
+		if gotPath != tc.wantPath || gotSlot != tc.wantSlot {
+			t.Fatalf(
+				"%s: parseLinkAssetInput(%q, %q) = (%q, %q), want (%q, %q)",
+				tc.name, tc.raw, tc.defaultSlot, gotPath, gotSlot, tc.wantPath, tc.wantSlot,
+			)
+		}
+	}
+
+	if _, _, parseErr := parseLinkAssetInput("'/tmp/clara.png' portrat", core.AssetSlotPortrait); parseErr == nil {
+		t.Fatal("expected error for invalid trailing slot after quoted path")
+	}
+}
+
+func verifyImagePreviewModeResolution(t *testing.T) {
+	t.Helper()
+
+	snap := &DataSnapshot{
+		Project: &storage.Project{
+			Config: core.LocalConfig{
+				Studio: core.StudioConfig{ImagePreview: "kitty"},
+			},
+		},
+	}
+	if got := resolveModelImagePreviewMode(snap, Options{Interactive: true}); got != ImageModeKitty {
+		t.Fatalf("config fallback ImagePreviewMode = %v, want ImageModeKitty", got)
+	}
+	if got := resolveModelImagePreviewMode(
+		snap,
+		Options{ImagePreview: "halfblock", Interactive: true},
+	); got != ImageModeHalfBlock {
+		t.Fatalf("opts override ImagePreviewMode = %v, want ImageModeHalfBlock", got)
+	}
+	if got := resolveModelImagePreviewMode(
+		snap,
+		Options{ImagePreview: "kitty", Interactive: false},
+	); got != ImageModeOff {
+		t.Fatalf("non-interactive ImagePreviewMode = %v, want ImageModeOff", got)
+	}
+}
+
+func verifyLinkAssetPromptEndToEnd(t *testing.T) {
+	t.Helper()
+
+	projDir := filepath.Join(t.TempDir(), "asset-prompt-novel")
+	proj, err := storage.InitProject(projDir, "Asset Prompt Test", "Author", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatalf("InitProject: %v", err)
+	}
+	chID := proj.Manifest.ChapterOrder[0]
+	scID := chID + "#s1"
+	if _, err := proj.SaveChapter(chID, []core.Scene{{
+		ID:          scID,
+		ChapterID:   chID,
+		SceneInChap: 1,
+		Title:       "Station Arrival",
+		Paragraphs: []core.Paragraph{{
+			Index:     0,
+			HTML:      "<p>Clara stepped onto the iron platform.</p>",
+			PlainText: "Clara stepped onto the iron platform.",
+		}},
+	}}); err != nil {
+		t.Fatalf("SaveChapter: %v", err)
+	}
+	g := &bible.Graph{Notes: map[string]core.Note{}}
+	clara, err := bible.UpsertNote(proj, g, core.Note{
+		ID:    "char-clara",
+		Type:  core.NoteTypeCharacter,
+		Title: "Clara Vance",
+	})
+	if err != nil {
+		t.Fatalf("UpsertNote clara: %v", err)
+	}
+	station, err := bible.UpsertNote(proj, g, core.Note{
+		ID:    "loc-station",
+		Type:  core.NoteTypeLocation,
+		Title: "Iron Station",
+	})
+	if err != nil {
+		t.Fatalf("UpsertNote station: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	pngPath := filepath.Join(tmpDir, "clara portrait.png")
+	if err := os.WriteFile(pngPath, []byte("fakepng-clara"), 0o600); err != nil {
+		t.Fatalf("write temp png: %v", err)
+	}
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatalf("BuildDataSnapshot: %v", err)
+	}
+
+	// 1. In ViewBible on character note: links portrait, reloads snapshot, selects new asset.
+	m := NewModel(snap, Options{
+		View:         ViewBible,
+		Note:         clara.ID,
+		ImagePreview: "halfblock",
+		Interactive:  true,
+		Width:        110,
+		Height:       30,
+	})
+	if m.state.ImagePreviewMode != ImageModeHalfBlock {
+		t.Fatalf("ImagePreviewMode = %v, want ImageModeHalfBlock", m.state.ImagePreviewMode)
+	}
+	if _, handled := m.executePromptOrEditAction(actionLinkAsset); !handled {
+		t.Fatal("expected actionLinkAsset to be handled")
+	}
+	if m.state.PromptMode != PromptLinkAsset {
+		t.Fatalf("PromptMode = %v, want PromptLinkAsset", m.state.PromptMode)
+	}
+	m.promptInput.SetValue("'" + pngPath + "'")
+	_, _ = m.handlePromptKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	claraAssets := m.snap.AssetsForTarget(clara.ID)
+	if len(claraAssets) != 1 {
+		t.Fatalf("expected 1 linked asset for clara, got %d (banner=%q)", len(claraAssets), m.state.StatusBanner)
+	}
+	if claraAssets[0].Slot != core.AssetSlotPortrait {
+		t.Fatalf("clara asset slot = %q, want %q", claraAssets[0].Slot, core.AssetSlotPortrait)
+	}
+	if m.state.AssetIdx != 0 {
+		t.Fatalf("AssetIdx = %d, want 0", m.state.AssetIdx)
+	}
+	if !strings.Contains(strings.ToLower(m.state.StatusBanner), "linked") {
+		t.Fatalf("StatusBanner = %q, want substring 'linked'", m.state.StatusBanner)
+	}
+
+	// 2. In ViewBible on location note: defaults slot to location_plate.
+	locIdx := m.snap.FindNoteIndex(station.ID)
+	if locIdx < 0 {
+		t.Fatal("expected station note index")
+	}
+	m.state.NoteIdx = locIdx
+	m.beginPrompt(PromptLinkAsset)
+	m.promptInput.SetValue(pngPath)
+	_, _ = m.handlePromptKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	locAssets := m.snap.AssetsForTarget(station.ID)
+	if len(locAssets) != 1 || locAssets[0].Slot != core.AssetSlotLocationPlate {
+		t.Fatalf("location assets = %+v, want 1 asset with slot %q", locAssets, core.AssetSlotLocationPlate)
+	}
+
+	// 3. In ViewManuscript: defaults target to active scene ID and slot to scene_illustration.
+	m.state.View = ViewManuscript
+	m.beginPrompt(PromptLinkAsset)
+	m.promptInput.SetValue(pngPath)
+	_, _ = m.handlePromptKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	scAssets := m.snap.AssetsForTarget(scID)
+	if len(scAssets) != 1 || scAssets[0].Slot != core.AssetSlotSceneIllustration {
+		t.Fatalf("scene assets = %+v, want 1 asset with slot %q", scAssets, core.AssetSlotSceneIllustration)
+	}
+
+	// 4. Missing file path, directory, and invalid trailing slot set error StatusBanner without mutating assets.
+	for _, bad := range []string{
+		filepath.Join(tmpDir, "does-not-exist.png"),
+		tmpDir,
+		"'" + pngPath + "' portrat",
+	} {
+		m.state.StatusBanner = ""
+		m.beginPrompt(PromptLinkAsset)
+		m.promptInput.SetValue(bad)
+		_, _ = m.handlePromptKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if m.state.StatusBanner == "" || strings.Contains(strings.ToLower(m.state.StatusBanner), "linked ") {
+			t.Fatalf("expected error StatusBanner for %q, got %q", bad, m.state.StatusBanner)
+		}
+		if got := len(m.snap.AssetsForTarget(scID)); got != 1 {
+			t.Fatalf("scene asset count mutated on invalid input %q: got %d, want 1", bad, got)
+		}
+	}
+
+	// 5. Empty ViewBible must not fall through to linking against a scene.
+	emptyBibleModel := &Model{
+		projectRoot: proj.Root,
+		snap: &DataSnapshot{
+			Project: proj,
+			Scenes:  m.snap.Scenes,
+			Notes:   nil,
+		},
+		state: ViewState{View: ViewBible},
+	}
+	if targetID, _, _, ok := emptyBibleModel.inferLinkAssetTarget(); ok || targetID != "" {
+		t.Fatalf("empty ViewBible inferLinkAssetTarget() = (%q, %v), want (\"\", false)", targetID, ok)
 	}
 }

@@ -221,6 +221,9 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	if m.state.PaletteOpen {
 		return m.handlePaletteMouseClick(msg)
 	}
+	if m.state.AssetPreviewOpen {
+		return m.handleLightboxMouseClick(msg)
+	}
 	if msg.Button != tea.MouseLeft || m.hasActiveModalInput() {
 		return m, nil
 	}
@@ -233,7 +236,7 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 			m.syncMode()
 			m.keepManuscriptCursorVisible()
 			m.broadcastFocus()
-			return m, nil
+			return m, m.syncAssetPreviews()
 		}
 	}
 	bodyY := countLines(topChrome)
@@ -248,6 +251,26 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 			m.broadcastFocus()
 			return m, cmd
 		}
+	}
+	return m, nil
+}
+
+func (m *Model) handleLightboxMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
+	if msg.Button != tea.MouseLeft {
+		return m, nil
+	}
+	_, width, _, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
+	bodyTop := countLines(topChrome)
+	if isZenManuscript(m.state) {
+		bodyTop = 0
+	}
+	cardX, cardY, cardW, cardH := computeLightboxBounds(width, innerHeight)
+	cardBottom := min(innerHeight, cardY+cardH)
+	insideCard := msg.X >= cardX && msg.X < cardX+cardW &&
+		msg.Y >= bodyTop+cardY && msg.Y < bodyTop+cardBottom
+	if !insideCard {
+		m.state.AssetPreviewOpen = false
+		return m, m.syncAssetPreviews()
 	}
 	return m, nil
 }
@@ -278,7 +301,7 @@ func (m *Model) handlePaletteMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.C
 
 func (m *Model) hasActiveModalInput() bool {
 	return (m.state.EditMode != EditNone && !m.state.DraftPaused) || m.state.PromptMode != PromptNone ||
-		m.bibleFilterInput.Focused() || m.searchInput.Focused() || m.jumpInput.Focused()
+		m.state.AssetPreviewOpen || m.bibleFilterInput.Focused() || m.searchInput.Focused() || m.jumpInput.Focused()
 }
 
 func (m *Model) handleTopChromeClick(x, y int, pal studioPalette, width int) bool {
@@ -376,7 +399,7 @@ func (m *Model) handleBodyClick(x, relY int, pal studioPalette, width, colWidth,
 	case ViewStats:
 		return m.handleStatsClick(x, relY, pal, width, colWidth), nil
 	case ViewBible:
-		return m.handleBibleClick(x, relY, pal, width, colWidth, innerHeight), nil
+		return m.handleBibleClick(x, relY, pal, width, colWidth, innerHeight)
 	case ViewOutline:
 		return m.handleOutlineClick(x, relY, width, colWidth, innerHeight), nil
 	case ViewSearch:
@@ -486,15 +509,25 @@ func (m *Model) handleStatsTrendsClick(x, relY, _, spanW, leftPad int) bool {
 	return false
 }
 
-func (m *Model) handleBibleClick(x, relY int, pal studioPalette, width, colWidth, innerHeight int) bool {
+func (m *Model) selectBibleNote(noteIdx int) tea.Cmd {
+	if noteIdx != m.state.NoteIdx {
+		m.state.AssetIdx = 0
+	}
+	m.state.NoteIdx = noteIdx
+	m.state.BibleLinkIdx = 0
+	m.state.BibleScrollOffset = 0
+	return m.syncAssetPreviews()
+}
+
+func (m *Model) handleBibleClick(x, relY int, pal studioPalette, width, colWidth, innerHeight int) (bool, tea.Cmd) {
 	if len(m.snap.Notes) == 0 {
-		return false
+		return false, nil
 	}
 	spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
 	leftPad := centeredSpanLeftPad(width, spanW)
 	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
 	if len(filtered) == 0 {
-		return false
+		return false, nil
 	}
 	if spanW >= splitViewMinWidth {
 		listW := resolveBibleListWidth(spanW)
@@ -505,18 +538,15 @@ func (m *Model) handleBibleClick(x, relY int, pal studioPalette, width, colWidth
 			start, end := windowRange(filteredPos, len(filtered), listRows)
 			idx := relY - bibleHeaderRowIdx
 			if idx >= 0 && idx < end-start {
-				m.state.NoteIdx = filtered[start+idx]
-				m.state.BibleLinkIdx = 0
-				m.state.BibleScrollOffset = 0
-				return true
+				return true, m.selectBibleNote(filtered[start+idx])
 			}
-			return false
+			return false, nil
 		}
 		rightStart := leftPad + listW + proseGutterWidth
 		if x >= rightStart && x < leftPad+spanW && relY >= panelPadTopRows {
 			return m.handleBibleDetailClick(pal, relY-panelPadTopRows, filtered, width, colWidth, innerHeight)
 		}
-		return false
+		return false, nil
 	}
 	if relY >= 1 && relY <= bibleListCompactRows {
 		nIdx := clampIndex(m.state.NoteIdx, len(m.snap.Notes))
@@ -524,13 +554,10 @@ func (m *Model) handleBibleClick(x, relY int, pal studioPalette, width, colWidth
 		start, end := windowRange(filteredPos, len(filtered), min(bibleListCompactRows, maxListItems))
 		idx := relY - 1
 		if idx >= 0 && idx < end-start {
-			m.state.NoteIdx = filtered[start+idx]
-			m.state.BibleLinkIdx = 0
-			m.state.BibleScrollOffset = 0
-			return true
+			return true, m.selectBibleNote(filtered[start+idx])
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (m *Model) handleBibleDetailClick(
@@ -538,21 +565,28 @@ func (m *Model) handleBibleDetailClick(
 	cardRelY int,
 	filtered []int,
 	width, colWidth, innerHeight int,
-) bool {
+) (bool, tea.Cmd) {
 	activeNote, hasActive, vpColW, maxCardLines := resolveBibleViewportMetrics(
 		pal, m.snap, m.state, filtered, width, colWidth, innerHeight,
 	)
 	if !hasActive {
-		return false
+		return false, nil
 	}
-	vp, _, _ := buildBibleViewport(pal, m.snap, m.state, activeNote, vpColW, maxCardLines)
+	vp, _, availLines := buildBibleViewport(pal, m.snap, m.state, activeNote, vpColW, maxCardLines)
+	if cardRelY < 0 || cardRelY >= availLines {
+		return false, nil
+	}
 	lineIdx := vp.YOffset() + cardRelY
 	contentW := max(minProseWidth-cardBorderPad-scrollbarGutter, vpColW-proseGutterWidth-cardBorderPad-scrollbarGutter)
 	formLines := buildBibleFormLines(pal, m.snap, m.state, activeNote, contentW)
 
+	if handled, cmd := m.handleBibleAssetRowClick(activeNote.ID, formLines, lineIdx); handled {
+		return true, cmd
+	}
+
 	links := m.snap.LinkedEntitiesForNote(activeNote.ID)
 	if len(links) == 0 {
-		return false
+		return false, nil
 	}
 	relHdrIdx := -1
 	for i, l := range formLines {
@@ -563,11 +597,11 @@ func (m *Model) handleBibleDetailClick(
 		}
 	}
 	if relHdrIdx < 0 {
-		return false
+		return false, nil
 	}
 	if lineIdx == relHdrIdx {
 		m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
-		return true
+		return true, nil
 	}
 	if m.state.BibleLinksExpanded {
 		selLink := clampIndex(m.state.BibleLinkIdx, len(links))
@@ -577,13 +611,40 @@ func (m *Model) handleBibleDetailClick(
 			clicked := start + rowOffset
 			if clicked == m.state.BibleLinkIdx {
 				m.activateCurrentItem(false)
-			} else {
-				m.state.BibleLinkIdx = clicked
+				return true, m.syncAssetPreviews()
 			}
-			return true
+			m.state.BibleLinkIdx = clicked
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
+}
+
+func (m *Model) handleBibleAssetRowClick(noteID string, formLines []string, lineIdx int) (bool, tea.Cmd) {
+	noteAssets := m.snap.AssetsForTarget(noteID)
+	if len(noteAssets) == 0 {
+		return false, nil
+	}
+	assetsHeader := fmt.Sprintf("Assets (%d)", len(noteAssets))
+	assetsHdrIdx := -1
+	for i, line := range slices.Backward(formLines) {
+		if strings.TrimSpace(ansi.Strip(line)) == assetsHeader {
+			assetsHdrIdx = i
+			break
+		}
+	}
+	if assetsHdrIdx < 0 {
+		return false, nil
+	}
+	rowIdx := lineIdx - (assetsHdrIdx + 1)
+	if rowIdx < 0 || rowIdx >= len(noteAssets) {
+		return false, nil
+	}
+	if rowIdx == clampIndex(m.state.AssetIdx, len(noteAssets)) {
+		return true, m.openAssetLightbox()
+	}
+	m.state.AssetIdx = rowIdx
+	return true, m.syncAssetPreviews()
 }
 
 func (m *Model) handleOutlineClick(x, relY, width, colWidth, innerHeight int) bool {
@@ -858,7 +919,7 @@ func collectDistinctChapterNums(scenes []SceneViewData) []int {
 	return out
 }
 
-func (m *Model) handleMouseWheelMsg(msg tea.MouseWheelMsg) *Model {
+func (m *Model) handleMouseWheelMsg(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 	if m.state.PaletteOpen {
 		if len(m.state.PaletteEntries) > 0 {
 			delta := 1
@@ -867,20 +928,30 @@ func (m *Model) handleMouseWheelMsg(msg tea.MouseWheelMsg) *Model {
 			}
 			m.state.PaletteIdx = clampIndex(m.state.PaletteIdx+delta, len(m.state.PaletteEntries))
 		}
-		return m
+		return m, nil
+	}
+	if m.state.AssetPreviewOpen {
+		if msg.Button == tea.MouseWheelDown {
+			return m, m.stepAsset(1)
+		}
+		if msg.Button == tea.MouseWheelUp {
+			return m, m.stepAsset(-1)
+		}
+		return m, nil
 	}
 	if m.hasActiveModalInput() {
-		return m
+		return m, nil
 	}
 	delta := 1
 	if msg.Button == tea.MouseWheelUp {
 		delta = -1
 	}
+	var cmd tea.Cmd
 	switch m.state.View {
 	case ViewManuscript:
 		m.handleManuscriptWheel(msg, delta)
 	case ViewBible:
-		m.handleBibleWheel(msg, delta)
+		cmd = m.handleBibleWheel(msg, delta)
 	case ViewOutline:
 		if m.snap != nil && len(m.snap.Scenes) > 0 {
 			m.moveOutlineCursor(delta, scopePara)
@@ -898,7 +969,7 @@ func (m *Model) handleMouseWheelMsg(msg tea.MouseWheelMsg) *Model {
 		m.scrollRefPane(delta)
 	}
 	m.broadcastFocus()
-	return m
+	return m, cmd
 }
 
 func (m *Model) handleManuscriptWheel(msg tea.MouseWheelMsg, delta int) {
@@ -921,23 +992,24 @@ func (m *Model) handleManuscriptWheel(msg tea.MouseWheelMsg, delta int) {
 	m.keepManuscriptCursorVisible()
 }
 
-func (m *Model) handleBibleWheel(msg tea.MouseWheelMsg, delta int) {
+func (m *Model) handleBibleWheel(msg tea.MouseWheelMsg, delta int) tea.Cmd {
 	if m.snap == nil || len(m.snap.Notes) == 0 {
-		return
+		return nil
 	}
 	pal, width, colWidth, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
 	spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
 	if spanW < splitViewMinWidth {
 		m.moveBibleCursor(delta, scopePara)
-		return
+		return m.syncAssetPreviews()
 	}
 	leftPad := centeredSpanLeftPad(width, spanW)
 	listW := resolveBibleListWidth(spanW)
 	if msg.X >= leftPad && msg.X < leftPad+listW {
 		m.moveBibleCursor(delta, scopePara)
-		return
+		return m.syncAssetPreviews()
 	}
 	m.handleBibleRightWheel(pal, msg.Y, countLines(topChrome), width, colWidth, innerHeight, delta)
+	return nil
 }
 
 func (m *Model) handleBibleRightWheel(

@@ -395,6 +395,9 @@ func MergeStudioConfig(high, base core.StudioConfig) core.StudioConfig {
 	if v := strings.TrimSpace(high.KeymapPreset); v != "" {
 		out.KeymapPreset = v
 	}
+	if v := strings.TrimSpace(high.ImagePreview); v != "" {
+		out.ImagePreview = v
+	}
 	out.Theme = mergeStudioThemeConfig(high.Theme, base.Theme)
 	out.Keybindings = mergeKeybindings(high.Keybindings, base.Keybindings)
 	return out
