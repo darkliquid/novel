@@ -122,9 +122,46 @@ func ListAssets(proj *storage.Project, targetID string) ([]core.AssetMeta, error
 		out = append(out, meta)
 	}
 	slices.SortFunc(out, func(a, b core.AssetMeta) int {
-		return a.CreatedAt.Compare(b.CreatedAt)
+		if cmp := a.CreatedAt.Compare(b.CreatedAt); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.ID, b.ID)
 	})
 	return out, nil
+}
+
+// ResolveAssetPath locates the on-disk media file for meta across absolute paths
+// and every Bible root (book-local overlay first, then shared series World Bible).
+func ResolveAssetPath(proj *storage.Project, meta core.AssetMeta) (string, bool) {
+	name := strings.TrimSpace(meta.FileName)
+	if name == "" {
+		return "", false
+	}
+	if filepath.IsAbs(name) {
+		cleaned := filepath.Clean(name)
+		if isRegularFile(cleaned) {
+			return cleaned, true
+		}
+		return "", false
+	}
+	if proj == nil || !filepath.IsLocal(name) {
+		return "", false
+	}
+	for _, root := range slices.Backward(proj.BibleRoots()) {
+		cand := filepath.Join(root, "assets", name)
+		if isRegularFile(cand) {
+			return cand, true
+		}
+	}
+	return "", false
+}
+
+func isRegularFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return info.Mode().IsRegular()
 }
 
 // AssemblePrompt builds a rich, reference-chained prompt bundle for an entity,

@@ -2221,7 +2221,13 @@ func (m *Model) syncExternal() {
 	if m.projectRoot == "" || m.snap == nil {
 		return
 	}
-	if ComputeDiskStamp(m.projectRoot) != m.snap.DiskStamp {
+	var diskStamp string
+	if m.snap.Project != nil {
+		diskStamp = ComputeDiskStampForProject(m.snap.Project)
+	} else {
+		diskStamp = ComputeDiskStamp(m.projectRoot)
+	}
+	if diskStamp != m.snap.DiskStamp {
 		m.reloadAndRefreshRef(false)
 	}
 	if !m.state.Follow {
