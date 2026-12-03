@@ -1899,3 +1899,169 @@ func TestInlineAssetsAndLightboxPreviewLifecycle(t *testing.T) {
 		t.Errorf("expected Kitty quit command sequence to emit tea.QuitMsg, got msgs=%#v", msgs)
 	}
 }
+
+func TestAssetMouseClicksAndLightboxDismiss(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	clara, err := bible.UpsertNote(proj, g, core.Note{
+		ID:    "char-clara",
+		Type:  core.NoteTypeCharacter,
+		Title: "Clara Voss",
+		Body:  "Clockmaker's apprentice with oil-stained sleeves.",
+	})
+	if err != nil {
+		t.Fatalf("UpsertNote Clara: %v", err)
+	}
+
+	imgDir := t.TempDir()
+	portraitSrc := writeStudioAssetPNG(t, imgDir, "clara-portrait.png", 64, 48)
+	sheetSrc := writeStudioAssetPNG(t, imgDir, "clara-sheet.png", 36, 72)
+
+	if _, err := assets.LinkAsset(
+		proj, portraitSrc, clara.ID, core.AssetSlotPortrait,
+		"Warm lantern-lit portrait", "", nil, true,
+	); err != nil {
+		t.Fatalf("LinkAsset portrait: %v", err)
+	}
+	if _, err := assets.LinkAsset(
+		proj, sheetSrc, clara.ID, core.AssetSlotTurnaround,
+		"Tall turnaround reference", "", nil, true,
+	); err != nil {
+		t.Fatalf("LinkAsset sheet: %v", err)
+	}
+
+	reopened, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	snap, err := BuildDataSnapshot(reopened, false)
+	if err != nil {
+		t.Fatalf("BuildDataSnapshot: %v", err)
+	}
+
+	m := NewModel(snap, Options{
+		View:         ViewBible,
+		Note:         clara.ID,
+		Interactive:  true,
+		ImagePreview: "halfblock",
+		Width:        120,
+		Height:       42,
+	})
+
+	pal, width, colWidth, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
+	bodyY := countLines(topChrome)
+	spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
+	leftPad := centeredSpanLeftPad(width, spanW)
+	listW := resolveBibleListWidth(spanW)
+	rightStart := leftPad + listW + proseGutterWidth
+
+	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
+	activeNote, hasActive, vpColW, maxCardLines := resolveBibleViewportMetrics(
+		pal, m.snap, m.state, filtered, width, colWidth, innerHeight,
+	)
+	if !hasActive {
+		t.Fatal("expected active Bible note")
+	}
+	vp, _, _ := buildBibleViewport(pal, m.snap, m.state, activeNote, vpColW, maxCardLines)
+	contentW := max(minProseWidth-cardBorderPad-scrollbarGutter, vpColW-proseGutterWidth-cardBorderPad-scrollbarGutter)
+	formLines := buildBibleFormLines(pal, m.snap, m.state, activeNote, contentW)
+
+	assetsHdrIdx := -1
+	for i, l := range formLines {
+		if strings.HasPrefix(ansi.Strip(l), "Assets (") {
+			assetsHdrIdx = i
+			break
+		}
+	}
+	if assetsHdrIdx < 0 {
+		t.Fatalf("expected 'Assets (' header in Bible form lines")
+	}
+
+	assetClickX := rightStart + 2
+	assetRow1Y := bodyY + panelPadTopRows + (assetsHdrIdx + 2 - vp.YOffset())
+	thumbBefore := m.State().InlineThumbView
+	if thumbBefore == "" {
+		t.Fatal("expected initial inline half-block thumbnail for asset 0")
+	}
+
+	// 1. First click on asset row 1 selects asset 1 without opening Lightbox and updates inline thumbnail.
+	m.Update(tea.MouseClickMsg{X: assetClickX, Y: assetRow1Y, Button: tea.MouseLeft})
+	if m.State().AssetIdx != 1 {
+		t.Fatalf("after first click on asset row 1: AssetIdx = %d, want 1", m.State().AssetIdx)
+	}
+	if m.State().AssetPreviewOpen {
+		t.Fatal("after first click on asset row 1: expected AssetPreviewOpen == false")
+	}
+	if m.State().InlineThumbView == "" || m.State().InlineThumbView == thumbBefore {
+		t.Fatal("after first click on asset row 1: expected InlineThumbView to update for asset 1")
+	}
+
+	// 2. Second click on already-selected asset row 1 opens Lightbox.
+	m.Update(tea.MouseClickMsg{X: assetClickX, Y: assetRow1Y, Button: tea.MouseLeft})
+	if !m.State().AssetPreviewOpen {
+		t.Fatal("after second click on asset row 1: expected AssetPreviewOpen == true")
+	}
+	if m.State().AssetIdx != 1 {
+		t.Fatalf("after second click on asset row 1: AssetIdx = %d, want 1", m.State().AssetIdx)
+	}
+
+	// 3. Mouse wheel down inside Lightbox cycles to next asset (0); wheel up cycles back (1).
+	_, lbWidth, _, lbInnerHeight, lbTopChrome, _ := computeInnerHeight(m.snap, m.state)
+	lbBodyY := countLines(lbTopChrome)
+	cardX, cardY, cardW, cardH := computeLightboxBounds(lbWidth, lbInnerHeight)
+	insideX := cardX + cardW/2
+	insideY := lbBodyY + cardY + cardH/2
+
+	m.Update(tea.MouseWheelMsg{X: insideX, Y: insideY, Button: tea.MouseWheelDown})
+	if !m.State().AssetPreviewOpen || m.State().AssetIdx != 0 {
+		t.Fatalf("after Lightbox wheel down: open=%v idx=%d, want open=true idx=0",
+			m.State().AssetPreviewOpen, m.State().AssetIdx)
+	}
+	m.Update(tea.MouseWheelMsg{X: insideX, Y: insideY, Button: tea.MouseWheelUp})
+	if !m.State().AssetPreviewOpen || m.State().AssetIdx != 1 {
+		t.Fatalf("after Lightbox wheel up: open=%v idx=%d, want open=true idx=1",
+			m.State().AssetPreviewOpen, m.State().AssetIdx)
+	}
+
+	// 4. Left-clicking inside the Lightbox card keeps it open; right-click outside does not dismiss or switch views.
+	m.Update(tea.MouseClickMsg{X: insideX, Y: insideY, Button: tea.MouseLeft})
+	if !m.State().AssetPreviewOpen {
+		t.Fatal("after left-clicking inside Lightbox card: expected AssetPreviewOpen == true")
+	}
+	tabSpans, _, _ := topBarInteractiveBounds(pal, proj.Manifest.Title, m.snap, m.state, lbWidth)
+	topBarTabX := tabSpans[0].start
+	m.Update(tea.MouseClickMsg{X: topBarTabX, Y: 0, Button: tea.MouseRight})
+	if !m.State().AssetPreviewOpen || m.State().View != ViewBible {
+		t.Fatalf("right-click outside Lightbox must not dismiss or switch views: open=%v view=%v",
+			m.State().AssetPreviewOpen, m.State().View)
+	}
+
+	// 5. Left-clicking outside the Lightbox card on the top bar area dismisses Lightbox
+	// without switching views or toggling top-bar controls.
+	m.Update(tea.MouseClickMsg{X: topBarTabX, Y: 0, Button: tea.MouseLeft})
+	if m.State().AssetPreviewOpen {
+		t.Fatal("after clicking top bar outside Lightbox: expected AssetPreviewOpen == false")
+	}
+	if m.State().View != ViewBible {
+		t.Fatalf("clicking top bar while Lightbox open must not switch views: got View=%v, want ViewBible",
+			m.State().View)
+	}
+
+	// 6. Reopen Lightbox and click outside card in the body margin -> closes Lightbox.
+	m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	if !m.State().AssetPreviewOpen {
+		t.Fatal("expected 'p' to reopen Lightbox")
+	}
+	m.Update(tea.MouseClickMsg{X: 0, Y: lbBodyY, Button: tea.MouseLeft})
+	if m.State().AssetPreviewOpen {
+		t.Fatal("after clicking body margin outside Lightbox: expected AssetPreviewOpen == false")
+	}
+	if m.State().View != ViewBible {
+		t.Fatalf("expected ViewBible to remain active, got %v", m.State().View)
+	}
+}

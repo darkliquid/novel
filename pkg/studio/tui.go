@@ -305,7 +305,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseClickMsg:
 		return m.handleMouseClick(ev)
 	case tea.MouseWheelMsg:
-		return m.handleMouseWheelMsg(ev), nil
+		return m.handleMouseWheelMsg(ev)
 	case tea.KeyPressMsg:
 		return m.handleKey(ev)
 	default:
