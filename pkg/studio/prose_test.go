@@ -544,3 +544,206 @@ func verifySpanInvariantsAndLookup(t *testing.T, lines []string, spans []paraLin
 		t.Fatalf("nil spans: findParaAtLine = (%d, %v), want (0, false)", gotIdx, ok)
 	}
 }
+
+func TestManuscriptViewportScrollbarNoSpuriousEllipsis(t *testing.T) {
+	t.Parallel()
+
+	liveParas := make([]core.Paragraph, 12)
+	baseParas := make([]core.Paragraph, 12)
+	for i := range liveParas {
+		liveText := "Clara checked the brass pressure gauge while cold mist drifted across " +
+			"the iron platform and dimmed the signal lamps."
+		baseText := "Clara checked the silver pressure gauge while fog drifted across " +
+			"the iron platform and hid the signal lamps."
+		liveParas[i] = core.Paragraph{
+			Index:     i,
+			HTML:      "<p>" + liveText + "</p>",
+			PlainText: liveText,
+		}
+		baseParas[i] = core.Paragraph{
+			Index:     i,
+			HTML:      "<p>" + baseText + "</p>",
+			PlainText: baseText,
+		}
+	}
+
+	sv := SceneViewData{
+		ChapterID:    "ch-1",
+		ChapterNum:   1,
+		ChapterTitle: "Clockwork Dawn",
+		Scene: core.Scene{
+			ID:          "sc-1-1",
+			ChapterID:   "ch-1",
+			ChapterNum:  1,
+			SceneInChap: 1,
+			GlobalNum:   1,
+			Title:       "Arrival",
+			Paragraphs:  liveParas,
+		},
+		Comments: []core.Comment{
+			{
+				ID:           "tag-0",
+				Scope:        core.ScopeParagraph,
+				ParagraphIdx: 0,
+				Kind:         core.KindReviewTag,
+				Tag:          core.ReviewTagSlow,
+				Status:       core.CommentOpen,
+			},
+			{
+				ID:           "cmt-1",
+				Scope:        core.ScopeParagraph,
+				ParagraphIdx: 1,
+				Kind:         "note",
+				Author:       "Editor",
+				Body:         "Tighten the sensory detail in the opening beat.",
+				Status:       core.CommentOpen,
+			},
+		},
+	}
+	snap := &DataSnapshot{
+		Scenes: []SceneViewData{sv},
+	}
+	resolved := ResolvedBaseline{
+		Mode:     BaselineSnapshot,
+		Label:    "snap: draft-1",
+		HasScene: true,
+		Scene: core.Scene{
+			ID:          "sc-1-1",
+			ChapterID:   "ch-1",
+			ChapterNum:  1,
+			SceneInChap: 1,
+			Paragraphs:  baseParas,
+		},
+	}
+
+	cases := []struct {
+		name            string
+		state           ViewState
+		wantSideMargins bool
+	}{
+		{
+			name: "single-pane manuscript 120x36 without side margins",
+			state: ViewState{
+				View:        ViewManuscript,
+				ParaIdx:     1,
+				Layers:      []DisplayLayer{LayerEntities},
+				ColumnWidth: ColWidth80,
+				Width:       120,
+				Height:      36,
+			},
+		},
+		{
+			name: "single-pane manuscript 120x36 with side annotations",
+			state: ViewState{
+				View:        ViewManuscript,
+				ParaIdx:     1,
+				Layers:      []DisplayLayer{LayerEntities, LayerTags, LayerComments},
+				ColumnWidth: ColWidth80,
+				Width:       120,
+				Height:      36,
+			},
+			wantSideMargins: true,
+		},
+		{
+			name: "split manuscript 130x36",
+			state: ViewState{
+				View:        ViewManuscript,
+				SplitOpen:   true,
+				FocusPane:   PaneRight,
+				ParaIdx:     1,
+				RefTab:      RefTabProse,
+				RefParaIdx:  1,
+				RefResolved: resolved,
+				Layers:      []DisplayLayer{LayerEntities, LayerTags, LayerComments},
+				ColumnWidth: ColWidth80,
+				Width:       130,
+				Height:      36,
+			},
+		},
+		{
+			name: "ultrawide split manuscript 200x40 with side annotations and diff",
+			state: ViewState{
+				View:        ViewManuscript,
+				SplitOpen:   true,
+				FocusPane:   PaneRight,
+				ParaIdx:     1,
+				RefTab:      RefTabProse,
+				RefDiff:     true,
+				RefParaIdx:  1,
+				RefResolved: resolved,
+				Layers:      []DisplayLayer{LayerEntities, LayerTags, LayerComments},
+				ColumnWidth: ColWidth80,
+				Width:       200,
+				Height:      40,
+			},
+			wantSideMargins: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if tc.wantSideMargins {
+				assertSideAnnotationsActive(t, tc.state)
+			}
+
+			frame := RenderFrame(snap, tc.state)
+			plain := ansi.Strip(frame)
+			assertCleanScrollbarLines(t, plain, tc.state.SplitOpen, tc.state.Width)
+		})
+	}
+}
+
+func assertSideAnnotationsActive(t *testing.T, st ViewState) {
+	t.Helper()
+	if st.SplitOpen {
+		_, rightW, ok := SplitRewriteWidths(st.Width)
+		if !ok {
+			t.Fatalf("expected split active at width %d", st.Width)
+		}
+		rightColW := resolveColumnWidth(rightW, st.ColumnWidth)
+		if _, _, side := splitRightMarginLayout(rightW, rightColW, st); !side {
+			t.Fatalf("expected sideAnnotations=true for split rightW=%d rightColW=%d", rightW, rightColW)
+		}
+		return
+	}
+	colW := resolveColumnWidth(st.Width, st.ColumnWidth)
+	if _, _, side := manuscriptMarginLayout(st.Width, colW, st); !side {
+		t.Fatalf("expected sideAnnotations=true for width=%d colW=%d", st.Width, colW)
+	}
+}
+
+func assertCleanScrollbarLines(t *testing.T, plain string, splitOpen bool, width int) {
+	t.Helper()
+	leftBar, rightBar := false, false
+	leftW, _, _ := SplitRewriteWidths(width)
+	for i, line := range strings.Split(plain, "\n") {
+		if strings.Contains(line, "… │") || strings.Contains(line, "… ┃") {
+			t.Fatalf("line %d has spurious ellipsis before scrollbar:\n%s", i+1, line)
+		}
+		if !splitOpen {
+			if strings.Contains(line, " │") || strings.Contains(line, " ┃") {
+				rightBar = true
+			}
+			continue
+		}
+		runes := []rune(line)
+		if len(runes) < leftW+splitGutterWidth {
+			continue
+		}
+		leftPart := string(runes[:leftW])
+		rightPart := string(runes[leftW+splitGutterWidth:])
+		if strings.Contains(leftPart, " │") || strings.Contains(leftPart, " ┃") {
+			leftBar = true
+		}
+		if strings.Contains(rightPart, " │") || strings.Contains(rightPart, " ┃") {
+			rightBar = true
+		}
+	}
+	if splitOpen && (!leftBar || !rightBar) {
+		t.Fatalf("expected scrollbars in both panes (left=%v right=%v):\n%s", leftBar, rightBar, plain)
+	}
+	if !splitOpen && !rightBar {
+		t.Fatalf("expected rendered frame to contain viewport scrollbar glyphs:\n%s", plain)
+	}
+}

@@ -1296,7 +1296,8 @@ func renderManuscript(
 	if !st.ZenMode {
 		pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
 		vpView = attachViewportScrollbar(
-			pal, vpView, vp.Width(), totalLines, vp.YOffset(), availLines, pCursor, len(sv.Scene.Paragraphs),
+			pal, vpView, vp.Width()+scrollbarGutter, totalLines, vp.YOffset(), availLines,
+			pCursor, len(sv.Scene.Paragraphs),
 		)
 	}
 	var sb strings.Builder
@@ -1505,7 +1506,7 @@ func renderSplitRightProse(
 	lay := buildSplitManuscriptViewport(pal, snap, sv, st, sIdx, rightW, rightColW, rightBodyH)
 	pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
 	vpView := attachViewportScrollbar(
-		pal, lay.vp.View(), lay.vp.Width(), lay.totalLines, lay.vp.YOffset(), lay.availLines,
+		pal, lay.vp.View(), lay.vp.Width()+scrollbarGutter, lay.totalLines, lay.vp.YOffset(), lay.availLines,
 		pCursor, len(sv.Scene.Paragraphs),
 	)
 
@@ -1782,6 +1783,9 @@ func buildManuscriptViewportWithLayout(
 	vpWidth := colWidth
 	if sideAnnotations {
 		vpWidth = colWidth + rightMargin
+	}
+	if !st.ZenMode {
+		vpWidth = max(1, vpWidth-scrollbarGutter)
 	}
 	vp := viewport.New(
 		viewport.WithWidth(vpWidth),
