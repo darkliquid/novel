@@ -2,6 +2,7 @@ package studio
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"slices"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/linker"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -33,6 +35,7 @@ const (
 	unboundSequenceBanner   = "unbound sequence"
 	dirtyRewriteGuardBanner = "Unsaved rewrite — :w to save or :q! to discard"
 	discardConfirmBanner    = "Press y to discard unsaved rewrite, any other key to keep"
+	noEntitiesInParaBanner  = "no entities in active paragraph"
 )
 
 // Options configures how novel studio initializes and synchronizes focus.
@@ -60,34 +63,36 @@ type tickMsg time.Time
 // Model implements the Bubble Tea v2 Elm-architecture state machine for one studio pane
 // using official Bubbles v2 viewport, textinput, textarea, key, and help components.
 type Model struct {
-	projectRoot         string
-	snap                *DataSnapshot
-	state               ViewState
-	viewport            viewport.Model
-	searchInput         textinput.Model
-	jumpInput           textinput.Model
-	promptInput         textinput.Model
-	bibleFilterInput    textinput.Model
-	paletteInput        textinput.Model
-	palettePrevMode     StudioMode
-	paletteDynamic      []PaletteEntry
-	editor              textarea.Model
-	editorOriginal      string
-	draftSceneID        string
-	confirmEscSingle    bool
-	confirmDiscard      bool
-	preEditCache        map[string][]core.Scene
-	snapCache           map[string][]core.Scene
-	lastSnapNames       []string
-	bibleForm           *bibleFormState
-	sceneSheetForm      *sceneSheetFormState
-	keys                studioKeyMap
-	lastStateHash       string
-	lastStateMtime      int64
-	activeLeaseResource string
-	activeLeaseToken    string
-	sessionSnapTaken    bool
-	media               *mediaCache
+	projectRoot           string
+	snap                  *DataSnapshot
+	state                 ViewState
+	viewport              viewport.Model
+	searchInput           textinput.Model
+	jumpInput             textinput.Model
+	promptInput           textinput.Model
+	bibleFilterInput      textinput.Model
+	paletteInput          textinput.Model
+	palettePrevMode       StudioMode
+	paletteDynamic        []PaletteEntry
+	editor                textarea.Model
+	editorOriginal        string
+	draftSceneID          string
+	confirmEscSingle      bool
+	confirmDiscard        bool
+	preEditCache          map[string][]core.Scene
+	snapCache             map[string][]core.Scene
+	baselineGazetteer     *linker.Gazetteer
+	baselineMentionsCache map[string]map[int][]linker.Mention
+	lastSnapNames         []string
+	bibleForm             *bibleFormState
+	sceneSheetForm        *sceneSheetFormState
+	keys                  studioKeyMap
+	lastStateHash         string
+	lastStateMtime        int64
+	activeLeaseResource   string
+	activeLeaseToken      string
+	sessionSnapTaken      bool
+	media                 *mediaCache
 }
 
 func resolveModelPreset(snap *DataSnapshot, opts Options) string {
@@ -518,12 +523,12 @@ func (m *Model) handlePaletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.closeCommandPalette(true)
 	case keyNameEnter:
 		return m, m.runSelectedPaletteEntry()
-	case keyNameDown, "ctrl+j", "ctrl+n":
+	case keyNameDown, keyNameCtrlJ, "ctrl+n":
 		if len(m.state.PaletteEntries) > 0 {
 			m.state.PaletteIdx = clampIndex(m.state.PaletteIdx+1, len(m.state.PaletteEntries))
 		}
 		return m, nil
-	case keyNameUp, "ctrl+k", keyNameCtrlP:
+	case keyNameUp, keyNameCtrlK, keyNameCtrlP:
 		if len(m.state.PaletteEntries) > 0 {
 			m.state.PaletteIdx = clampIndex(m.state.PaletteIdx-1, len(m.state.PaletteEntries))
 		}
@@ -793,6 +798,14 @@ func (m *Model) executeRewriteAction(id string) (tea.Cmd, bool) {
 		if isSplitLayoutActive(m.state, m.state.Width) {
 			m.state.FocusPane = PaneRight
 		}
+	case actionTogglePaneFocus:
+		if m.state.View == ViewManuscript && isSplitLayoutActive(m.state, m.state.Width) {
+			if m.state.FocusPane == PaneLeft {
+				m.state.FocusPane = PaneRight
+			} else {
+				m.state.FocusPane = PaneLeft
+			}
+		}
 	case actionToggleSplit:
 		m.toggleSplitPane()
 	case actionRewriteScene:
@@ -952,6 +965,18 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 		return m.beginSearchPrompt(), true
 	case actionFilterBible:
 		return m.beginBibleFilterPrompt(), true
+	case actionOpenSelection:
+		if m.state.View == ViewManuscript && effectiveKeymapPreset(m.state) == KeymapPresetModal {
+			if m.isRefPaneFocused() {
+				return nil, true
+			}
+			return m.beginManuscriptEdit(EditParagraph), true
+		}
+		m.state.StatusBanner = ""
+		m.activateCurrentItem(true)
+		m.keepManuscriptCursorVisible()
+		m.broadcastFocus()
+		return nil, true
 	default:
 		return nil, false
 	}
@@ -960,7 +985,7 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 func (m *Model) executeNavOrReviewAction(id string) {
 	switch id {
 	case actionInspect:
-		m.activateCurrentItem(true)
+		m.executeInspectAction()
 	case actionNextLink:
 		m.stepBibleLink(1)
 	case actionPrevLink:
@@ -1036,6 +1061,9 @@ func (m *Model) setView(v ViewMode) {
 	if v == ViewReference {
 		m.refreshRefPaneState(true)
 	}
+	if v == ViewManuscript && m.state.SplitOpen && !m.state.RefMentionsLoaded {
+		m.refreshRefMentions()
+	}
 	m.syncMode()
 }
 
@@ -1064,12 +1092,16 @@ func (m *Model) toggleDisplayLayer(layer DisplayLayer) {
 	if layer == LayerLint && HasLayer(m.state.Layers, LayerLint) && m.snap != nil {
 		m.snap.EnsureLint(m.state.SceneIdx)
 	}
+	if layer == LayerEntities {
+		m.refreshRefMentions()
+	}
 	m.keepManuscriptCursorVisible()
 	m.broadcastFocus()
 }
 
 func (m *Model) applyWidthChange() {
 	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+	m.realignOrClampRefScroll()
 	m.keepManuscriptCursorVisible()
 	m.broadcastFocus()
 }
@@ -1188,7 +1220,6 @@ func (m *Model) stepTaggedParagraph(dir int, filterTag core.ReviewTag) {
 func (m *Model) toggleZenMode() {
 	m.state.ZenMode = !m.state.ZenMode
 	if m.state.ZenMode {
-		m.state.View = ViewManuscript
 		zenKey := nonEmpty(m.keys.DisplayShortcut(actionToggleZen), ":zen")
 		m.state.StatusBanner = fmt.Sprintf("zen mode ON (press %s to restore chrome)", zenKey)
 	} else {
@@ -1203,6 +1234,11 @@ func (m *Model) toggleZenMode() {
 
 func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
+	case m.state.View == ViewManuscript && isSplitLayoutActive(m.state, m.state.Width) &&
+		key.Matches(msg, m.keys.TogglePaneFocus):
+		return m.executeActionID(actionTogglePaneFocus), true
+	case key.Matches(msg, m.keys.OpenSelection):
+		return m.executeActionID(actionOpenSelection), true
 	case key.Matches(msg, m.keys.FocusLeft):
 		return m.executeActionID(actionFocusLeft), true
 	case key.Matches(msg, m.keys.FocusRight):
@@ -1250,7 +1286,7 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 	case m.state.View == ViewBible && key.Matches(msg, m.keys.BackNote):
 		m.popNoteHistory()
 	case key.Matches(msg, m.keys.Inspect):
-		m.activateCurrentItem(true)
+		m.executeInspectAction()
 	case key.Matches(msg, m.keys.NextView):
 		m.cycleView(1)
 	case key.Matches(msg, m.keys.PrevView):
@@ -1378,6 +1414,7 @@ func (m *Model) toggleLayerKey(msg tea.KeyPressMsg) {
 	switch {
 	case key.Matches(msg, m.keys.ToggleEntity):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerEntities)
+		m.refreshRefMentions()
 	case key.Matches(msg, m.keys.ToggleAttr):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerAttribution)
 	case key.Matches(msg, m.keys.ToggleComment):
@@ -1707,7 +1744,7 @@ func (m *Model) cycleColumnWidth() {
 func (m *Model) adjustColumnWidth(delta int) {
 	m.state.CustomWidthSet = true
 	base := resolveColumnWidth(m.state.Width, m.state.ColumnWidth)
-	if m.state.View != ViewManuscript && !m.state.ZenMode {
+	if m.state.View != ViewManuscript {
 		base = wideSurfaceWidth(m.state.Width, m.state.ColumnWidth, m.state.CustomWidthSet)
 	}
 	m.state.ColumnWidth = clampRange(base+delta, colWidthMinCustom, colWidthMaxCustom)
@@ -1756,6 +1793,8 @@ func colonCommandActionID(q string) (string, bool) {
 		return actionViewSearch, true
 	case "reference", "ref":
 		return actionViewReference, true
+	case "inspect":
+		return actionInspect, true
 	case cmdNameComment:
 		return actionAddComment, true
 	case "resolve":
@@ -2040,6 +2079,39 @@ func (m *Model) keepManuscriptCursorVisible() {
 	m.state.ScrollOffset = ComputeManuscriptScrollOffset(m.snap, m.state)
 }
 
+func (m *Model) executeInspectAction() {
+	if effectiveKeymapPreset(m.state) == KeymapPresetClassic &&
+		m.state.View != ViewManuscript && m.state.View != ViewReference {
+		m.activateCurrentItem(true)
+		return
+	}
+	m.inspectActiveParagraphEntity()
+}
+
+func (m *Model) inspectActiveParagraphEntity() {
+	if m.snap == nil || len(m.snap.Scenes) == 0 {
+		m.state.StatusBanner = noEntitiesInParaBanner
+		return
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	paras := m.snap.Scenes[sIdx].Scene.Paragraphs
+	if len(paras) == 0 {
+		m.state.StatusBanner = noEntitiesInParaBanner
+		return
+	}
+	pIdx := paras[clampIndex(m.state.ParaIdx, len(paras))].Index
+	for _, ent := range m.snap.EntitiesInParagraph(sIdx, pIdx) {
+		if idx := m.snap.FindNoteIndex(ent.ID); idx >= 0 {
+			m.state.NoteIdx = idx
+			m.state.BibleLinkIdx = 0
+			m.state.BibleScrollOffset = 0
+			m.setView(ViewBible)
+			return
+		}
+	}
+	m.state.StatusBanner = noEntitiesInParaBanner
+}
+
 func (m *Model) activateCurrentItem(switchToBible bool) {
 	switch m.state.View {
 	case ViewManuscript:
@@ -2320,6 +2392,7 @@ func (m *Model) reloadAndRefreshRef(force bool) {
 		newNames := snapshotNamesList(m.currentSnapshots())
 		if force || !slices.Equal(m.lastSnapNames, newNames) {
 			clear(m.snapCache)
+			m.invalidateBaselineMentions(false)
 			m.lastSnapNames = newNames
 		}
 		m.refreshRefPaneState(false)
@@ -2348,6 +2421,7 @@ func (m *Model) reloadSnapshot() {
 	}
 	if fresh.ModSignature != m.snap.ModSignature {
 		m.snap = fresh
+		m.invalidateBaselineMentions(true)
 		m.state.SceneIdx = clampIndex(m.state.SceneIdx, len(fresh.Scenes))
 		m.state.OutlineIdx = clampIndex(m.state.OutlineIdx, len(fresh.Scenes))
 		m.state.NoteIdx = clampIndex(m.state.NoteIdx, len(fresh.Notes))
@@ -2407,6 +2481,54 @@ func (m *Model) refPaneGeometry() (studioPalette, int, int) {
 	return pal, width, innerHeight
 }
 
+func baselineMentionsCacheKey(res ResolvedBaseline) string {
+	sum := sha256.Sum256([]byte(sceneBaselinePlain(res.Scene)))
+	return fmt.Sprintf(
+		"%d|%s|%s|%d|%x",
+		res.Mode, res.SnapshotName, res.Scene.ChapterID, res.Scene.SceneInChap, sum,
+	)
+}
+
+func (m *Model) invalidateBaselineMentions(resetGazetteer bool) {
+	if resetGazetteer {
+		m.baselineGazetteer = nil
+	}
+	clear(m.baselineMentionsCache)
+	m.state.RefMentionsByPara = nil
+	m.state.RefMentionsLoaded = false
+}
+
+func (m *Model) refreshRefMentions() {
+	if (m.state.View != ViewReference && !m.state.SplitOpen) ||
+		m.state.RefTab != RefTabProse || !HasLayer(m.state.Layers, LayerEntities) ||
+		m.state.RefDiff || !m.state.RefResolved.HasScene {
+		m.state.RefMentionsByPara = nil
+		m.state.RefMentionsLoaded = false
+		return
+	}
+	if m.snap == nil || m.snap.Graph == nil || len(m.snap.Graph.Notes) == 0 {
+		m.state.RefMentionsByPara = nil
+		m.state.RefMentionsLoaded = true
+		return
+	}
+	cacheKey := baselineMentionsCacheKey(m.state.RefResolved)
+	if m.baselineMentionsCache == nil {
+		m.baselineMentionsCache = make(map[string]map[int][]linker.Mention)
+	}
+	if cached, ok := m.baselineMentionsCache[cacheKey]; ok {
+		m.state.RefMentionsByPara = cached
+		m.state.RefMentionsLoaded = true
+		return
+	}
+	if m.baselineGazetteer == nil {
+		m.baselineGazetteer = linker.NewGazetteer(m.snap.Graph)
+	}
+	mentions := resolveBaselineMentions(m.snap.Graph, m.baselineGazetteer, m.state.RefResolved.Scene.Paragraphs)
+	m.baselineMentionsCache[cacheKey] = mentions
+	m.state.RefMentionsByPara = mentions
+	m.state.RefMentionsLoaded = true
+}
+
 func (m *Model) refreshRefPaneState(resetManual bool) {
 	if m.state.View != ViewReference && !m.state.SplitOpen {
 		return
@@ -2428,11 +2550,17 @@ func (m *Model) refreshRefPaneState(resetManual bool) {
 		m.state.RefDarlingsLoaded = true
 		m.state.RefFeedbackIdx = 0
 	}
-	if resetManual {
+	switch {
+	case resetManual:
+		m.state.RefParaIdx = 0
 		m.state.RefManualScroll = false
 		m.state.RefScrollOffset = 0
+	case m.state.RefResolved.HasScene:
+		m.state.RefParaIdx = clampIndex(m.state.RefParaIdx, len(m.state.RefResolved.Scene.Paragraphs))
+	default:
+		m.state.RefParaIdx = 0
 	}
-	m.alignRefScrollIfSynced()
+	m.realignOrClampRefScroll()
 }
 
 func (m *Model) alignRefScrollIfSynced() {
@@ -2449,21 +2577,49 @@ func (m *Model) alignRefScrollIfSynced() {
 	for i, p := range baseParas {
 		baseTexts[i] = p.PlainText
 	}
+	liveIdx := m.state.ParaIdx
 	liveText := ""
-	if len(sv.Scene.Paragraphs) > 0 {
+	liveTotal := len(sv.Scene.Paragraphs)
+	if isSceneRewriteMode(m.state.EditMode) && !m.state.DraftPaused {
+		liveIdx, liveText, liveTotal = activeEditorParagraph(m.editor.Value(), m.editor.Line())
+	} else if len(sv.Scene.Paragraphs) > 0 {
 		liveText = sv.Scene.Paragraphs[clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))].PlainText
 	}
-	targetIdx := AlignParagraph(baseTexts, liveText, m.state.ParaIdx, len(sv.Scene.Paragraphs))
+	targetIdx := AlignParagraph(baseTexts, liveText, liveIdx, liveTotal)
+	m.state.RefParaIdx = clampIndex(targetIdx, len(baseParas))
+	m.centerRefParaInView()
+}
+
+func (m *Model) centerRefParaInView() {
+	if m.state.RefTab != RefTabProse || !m.state.RefResolved.HasScene {
+		return
+	}
+	baseParas := m.state.RefResolved.Scene.Paragraphs
+	if len(baseParas) == 0 {
+		m.state.RefParaIdx = 0
+		m.state.RefScrollOffset = 0
+		return
+	}
+	m.state.RefParaIdx = clampIndex(m.state.RefParaIdx, len(baseParas))
 	pal, refW, refH := m.refPaneGeometry()
-	_, totalLines, availLines, paraLineStarts := renderReferencePane(
+	_, totalLines, availLines, spans := renderReferencePane(
 		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), refW, refH,
 	)
-	if targetIdx >= 0 && targetIdx < len(paraLineStarts) {
-		maxOffset := max(0, totalLines-availLines)
-		m.state.RefScrollOffset = clampRange(paraLineStarts[targetIdx], 0, maxOffset)
+	if m.state.RefParaIdx >= 0 && m.state.RefParaIdx < len(spans) {
+		sp := spans[m.state.RefParaIdx]
+		m.state.RefScrollOffset = centeredManuscriptOffset(sp.StartLine, sp.EndLine, availLines, totalLines)
 		return
 	}
 	m.state.RefScrollOffset = 0
+}
+
+func (m *Model) stepRefPara(delta int) {
+	if !m.state.RefResolved.HasScene || len(m.state.RefResolved.Scene.Paragraphs) == 0 {
+		return
+	}
+	m.state.RefParaIdx = clampIndex(m.state.RefParaIdx+delta, len(m.state.RefResolved.Scene.Paragraphs))
+	m.state.RefManualScroll = true
+	m.centerRefParaInView()
 }
 
 func (m *Model) scrollRefPane(delta int) {
@@ -2472,7 +2628,8 @@ func (m *Model) scrollRefPane(delta int) {
 		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), refW, refH,
 	)
 	maxOffset := max(0, totalLines-availLines)
-	m.state.RefScrollOffset = clampRange(m.state.RefScrollOffset+delta, 0, maxOffset)
+	cur := clampRange(m.state.RefScrollOffset, 0, maxOffset)
+	m.state.RefScrollOffset = clampRange(cur+delta, 0, maxOffset)
 	m.state.RefManualScroll = true
 }
 
@@ -2548,6 +2705,9 @@ func (m *Model) scrollRefFeedbackIntoView() {
 }
 
 func (m *Model) handleRefPaneLocalKey(msg tea.KeyPressMsg) bool {
+	if key.Matches(msg, m.keys.OpenSelection) {
+		return true
+	}
 	keyStr := normalizeKeyToken(msg.String())
 	switch keyStr {
 	case "1":
@@ -2583,22 +2743,19 @@ func (m *Model) handleRefPaneLocalKey(msg tea.KeyPressMsg) bool {
 }
 
 func (m *Model) handleRefPaneScrollKey(keyStr string) bool {
-	var delta int
-	var edge int
 	switch keyStr {
-	case "j", keyNameDown:
-		delta = 1
-	case "k", keyNameUp:
-		delta = -1
-	case "ctrl+d", keyNamePgDown:
-		delta = pageJumpCount
-	case "ctrl+u", keyNamePgUp:
-		delta = -pageJumpCount
-	case "g":
-		edge = -1
-	case "G":
-		edge = 1
-	default:
+	case keyNameCtrlJ, keyNameAltDown:
+		m.state.StatusBanner = ""
+		m.scrollRefPane(1)
+		return true
+	case keyNameCtrlK, keyNameAltUp:
+		m.state.StatusBanner = ""
+		m.scrollRefPane(-1)
+		return true
+	}
+
+	delta, edge, ok := parseRefScrollMotion(keyStr)
+	if !ok {
 		return false
 	}
 	m.state.StatusBanner = ""
@@ -2606,10 +2763,54 @@ func (m *Model) handleRefPaneScrollKey(keyStr string) bool {
 		m.moveRefFeedbackSelection(delta, edge)
 		return true
 	}
+	if m.state.RefTab == RefTabProse && m.state.RefResolved.HasScene && len(m.state.RefResolved.Scene.Paragraphs) > 0 {
+		m.moveRefProsePara(delta, edge)
+		return true
+	}
+	m.scrollRefLines(delta, edge)
+	return true
+}
+
+func parseRefScrollMotion(keyStr string) (int, int, bool) {
+	switch keyStr {
+	case "j", keyNameDown:
+		return 1, 0, true
+	case "k", keyNameUp:
+		return -1, 0, true
+	case "ctrl+d", keyNamePgDown:
+		return pageJumpCount, 0, true
+	case "ctrl+u", keyNamePgUp:
+		return -pageJumpCount, 0, true
+	case "0", keyNameHome, "g":
+		return 0, -1, true
+	case "$", keyNameEnd, "G":
+		return 0, 1, true
+	default:
+		return 0, 0, false
+	}
+}
+
+func (m *Model) moveRefProsePara(delta, edge int) {
+	paras := m.state.RefResolved.Scene.Paragraphs
+	switch {
+	case edge < 0:
+		m.state.RefParaIdx = 0
+		m.state.RefManualScroll = true
+		m.centerRefParaInView()
+	case edge > 0:
+		m.state.RefParaIdx = len(paras) - 1
+		m.state.RefManualScroll = true
+		m.centerRefParaInView()
+	default:
+		m.stepRefPara(delta)
+	}
+}
+
+func (m *Model) scrollRefLines(delta, edge int) {
 	if edge < 0 {
 		m.state.RefScrollOffset = 0
 		m.state.RefManualScroll = true
-		return true
+		return
 	}
 	if edge > 0 {
 		pal, refW, refH := m.refPaneGeometry()
@@ -2618,10 +2819,9 @@ func (m *Model) handleRefPaneScrollKey(keyStr string) bool {
 		)
 		m.state.RefScrollOffset = max(0, totalLines-availLines)
 		m.state.RefManualScroll = true
-		return true
+		return
 	}
 	m.scrollRefPane(delta)
-	return true
 }
 
 func (m *Model) moveRefFeedbackSelection(delta, edge int) {
@@ -2717,6 +2917,8 @@ func (m *Model) closeSplitPane() {
 
 func (m *Model) toggleRefDiff() {
 	m.state.RefDiff = !m.state.RefDiff
+	m.refreshRefMentions()
+	m.realignOrClampRefScroll()
 	if m.state.RefDiff {
 		m.state.StatusBanner = "reference word diff ON"
 		return
@@ -2762,6 +2964,9 @@ func (m *Model) setRefTab(tab RefTab) {
 		m.state.RefManualScroll = false
 	}
 	m.refreshRefPaneState(false)
+	if tab == RefTabProse && !m.state.RefAutoSync {
+		m.centerRefParaInView()
+	}
 	if tab == RefTabFeedback {
 		m.scrollRefFeedbackIntoView()
 	}

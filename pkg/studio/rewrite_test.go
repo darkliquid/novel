@@ -484,7 +484,7 @@ func TestRenderReferencePaneAllTabsAndBridge(t *testing.T) {
 		paneH = 22
 	)
 
-	t.Run("prose tab normal and diff mode with height width and paraLineStarts", func(t *testing.T) {
+	t.Run("prose tab normal and diff mode with height width and paraLineSpans", func(t *testing.T) {
 		t.Parallel()
 		opts := RefPaneRenderOpts{
 			Tab:         RefTabProse,
@@ -495,34 +495,43 @@ func TestRenderReferencePaneAllTabsAndBridge(t *testing.T) {
 			Focused:     true,
 			SceneIdx:    0,
 		}
-		out, totalLines, availLines, starts := renderReferencePane(pal, snap, opts, paneW, paneH)
+		out, totalLines, availLines, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
 		assertPaneGeometry(t, out, paneW, paneH, availLines)
 		if totalLines < len(baseScene.Paragraphs) {
 			t.Fatalf("totalLines = %d, expected at least %d", totalLines, len(baseScene.Paragraphs))
 		}
-		if len(starts) != len(baseScene.Paragraphs) {
-			t.Fatalf("len(paraLineStarts) = %d, want %d", len(starts), len(baseScene.Paragraphs))
+		if len(spans) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
 		}
-		for i := 1; i < len(starts); i++ {
-			if starts[i] <= starts[i-1] {
-				t.Fatalf("paraLineStarts not strictly increasing: %v", starts)
+		for i, sp := range spans {
+			if sp.ParaIdx != i || sp.EndLine <= sp.StartLine {
+				t.Fatalf("invalid span[%d]: %+v", i, sp)
+			}
+			if i > 0 && sp.StartLine <= spans[i-1].EndLine {
+				t.Fatalf("spans not strictly separated: %+v", spans)
 			}
 		}
 
 		plain := ansi.Strip(out)
-		for _, want := range []string{"◉ REF", "1·Prose", "2·Feedback", "3·Context", "snap: 20261201 (draft1)", "[SYNC]", "¶1", "¶2", "¶3"} {
+		for _, want := range []string{
+			"◉ REF", "1·Prose", "2·Feedback", "3·Context", "snap: 20261201 (draft1)", "[SYNC]",
+			"▌ The old brass lantern", "Julian stood", "A distant train whistle",
+		} {
 			if !strings.Contains(plain, want) {
 				t.Fatalf("prose tab missing %q in:\n%s", want, plain)
 			}
+		}
+		if strings.Contains(plain, "¶1 ") || strings.Contains(plain, "¶2 ") || strings.Contains(plain, "¶3 ") {
+			t.Fatalf("prose tab must not render legacy inline ¶N prefixes:\n%s", plain)
 		}
 
 		// Diff mode adds [DIFF] badge and strikethrough ANSI SGR on removed tokens,
 		// and fits cleanly at narrower widths and shorter heights too.
 		opts.DiffEnabled = true
-		diffOut, _, diffAvail, diffStarts := renderReferencePane(pal, snap, opts, 44, 18)
+		diffOut, _, diffAvail, diffSpans := renderReferencePane(pal, snap, opts, 44, 18)
 		assertPaneGeometry(t, diffOut, 44, 18, diffAvail)
-		if len(diffStarts) != len(baseScene.Paragraphs) {
-			t.Fatalf("diff len(paraLineStarts) = %d, want %d", len(diffStarts), len(baseScene.Paragraphs))
+		if len(diffSpans) != len(baseScene.Paragraphs) {
+			t.Fatalf("diff len(spans) = %d, want %d", len(diffSpans), len(baseScene.Paragraphs))
 		}
 		if !strings.Contains(ansi.Strip(diffOut), "[DIFF]") {
 			t.Fatalf("expected [DIFF] badge in diff mode")
@@ -534,9 +543,9 @@ func TestRenderReferencePaneAllTabsAndBridge(t *testing.T) {
 			t.Fatalf("expected ANSI strikethrough SGR for DiffRemoved tokens in diff output")
 		}
 		diffPlain := ansi.Strip(diffOut)
-		for _, word := range []string{"old", "brass", "northern", "quietly", "darkened"} {
+		for _, word := range []string{"▌ ", "old", "brass", "northern", "quietly", "darkened"} {
 			if !strings.Contains(diffPlain, word) {
-				t.Fatalf("diff output lost baseline word %q:\n%s", word, diffPlain)
+				t.Fatalf("diff output lost baseline token %q:\n%s", word, diffPlain)
 			}
 		}
 	})
@@ -560,10 +569,10 @@ func TestRenderReferencePaneAllTabsAndBridge(t *testing.T) {
 			Resolved: bridgeResolved,
 			Focused:  false,
 		}
-		out, _, avail, starts := renderReferencePane(pal, snap, opts, paneW, paneH)
+		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
 		assertPaneGeometry(t, out, paneW, paneH, avail)
-		if starts != nil {
-			t.Fatalf("expected nil paraLineStarts in bridge mode, got %v", starts)
+		if spans != nil {
+			t.Fatalf("expected nil paraLineSpans in bridge mode, got %v", spans)
 		}
 		plain := ansi.Strip(out)
 		for _, want := range []string{
@@ -857,7 +866,7 @@ func TestRenderSplitNarrowStandardUltrawideAndStandalone(t *testing.T) {
 			}
 		}
 
-		// Zen mode temporarily hides Split.
+		// Zen mode preserves Split while stripping top/bottom chrome, scene card, drawers, and scrollbars.
 		zenFrame := RenderFrame(snap, ViewState{
 			View:        ViewManuscript,
 			SplitOpen:   true,
@@ -868,8 +877,15 @@ func TestRenderSplitNarrowStandardUltrawideAndStandalone(t *testing.T) {
 			Height:      36,
 		})
 		zenPlain := ansi.Strip(zenFrame)
-		if strings.Contains(zenPlain, "1·Prose") || strings.Contains(zenPlain, "◉ LIVE") {
-			t.Fatalf("expected Zen mode to temporarily hide Split:\n%s", zenPlain)
+		for _, want := range []string{"1·Prose", "◉ LIVE"} {
+			if !strings.Contains(zenPlain, want) {
+				t.Fatalf("expected Zen mode to preserve Split (%q missing):\n%s", want, zenPlain)
+			}
+		}
+		for _, forbid := range []string{"✦ STUDIO", "Layers:", "POV:", "┃"} {
+			if strings.Contains(zenPlain, forbid) {
+				t.Fatalf("expected Zen mode in Split to strip %q:\n%s", forbid, zenPlain)
+			}
 		}
 	})
 
@@ -886,10 +902,13 @@ func TestRenderSplitNarrowStandardUltrawideAndStandalone(t *testing.T) {
 		})
 		assertFrameBounds(t, frame, 200, 40)
 		plain := ansi.Strip(frame)
-		for _, want := range []string{"◉ REF", "○ LIVE", "¶1", "old brass lantern", "The lantern flared"} {
+		for _, want := range []string{"◉ REF", "○ LIVE", "▌ The old brass lantern", "The lantern flared"} {
 			if !strings.Contains(plain, want) {
 				t.Fatalf("ultrawide split missing %q in:\n%s", want, plain)
 			}
+		}
+		if strings.Contains(plain, "¶1 ") {
+			t.Fatalf("ultrawide split must not render legacy inline ¶1 prefix:\n%s", plain)
 		}
 
 		leftW, rightW, ok := SplitRewriteWidths(200)
@@ -1573,6 +1592,538 @@ func TestSceneRewriteReviewRegressions(t *testing.T) {
 	}
 }
 
+func TestReferenceProseVisualParityAndParagraphStepping(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	if _, err := bible.UpsertNote(proj, g, core.Note{
+		Type:  core.NoteTypeCharacter,
+		Title: "Clara",
+		Body:  "Clockmaker investigating Blackwood Station.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	draft1Paras := []core.Paragraph{
+		{
+			Index: 0,
+			HTML: "<p>Clara inspected the <em>brass</em> dial beside the <strong>iron</strong> lantern " +
+				"while cold fog drifted across Blackwood Station.</p>",
+			PlainText: "Clara inspected the brass dial beside the iron lantern " +
+				"while cold fog drifted across Blackwood Station.",
+		},
+		{
+			Index: 1,
+			HTML: "<p>Second paragraph of the frosted platform scene where distant rails hummed " +
+				"beneath the midnight freight schedule.</p>",
+			PlainText: "Second paragraph of the frosted platform scene where distant rails hummed " +
+				"beneath the midnight freight schedule.",
+		},
+		{
+			Index: 2,
+			HTML: "<p>Third paragraph describing the locked signal box and the copper wire " +
+				"stretching north over the frozen embankment.</p>",
+			PlainText: "Third paragraph describing the locked signal box and the copper wire " +
+				"stretching north over the frozen embankment.",
+		},
+		{
+			Index: 3,
+			HTML: "<p>Fourth paragraph noting how the watchman stamped his boots beside the " +
+				"coal brazier and checked his pocket timepiece.</p>",
+			PlainText: "Fourth paragraph noting how the watchman stamped his boots beside the " +
+				"coal brazier and checked his pocket timepiece.",
+		},
+		{
+			Index: 4,
+			HTML: "<p>Fifth paragraph centering Clara as she unlatched the leather satchel " +
+				"and spread the stamped harbor manifest over the bench.</p>",
+			PlainText: "Fifth paragraph centering Clara as she unlatched the leather satchel " +
+				"and spread the stamped harbor manifest over the bench.",
+		},
+		{
+			Index: 5,
+			HTML: "<p>Sixth paragraph tracing the smudged ink seal along the lower margin " +
+				"where someone had altered the berth assignment.</p>",
+			PlainText: "Sixth paragraph tracing the smudged ink seal along the lower margin " +
+				"where someone had altered the berth assignment.",
+		},
+		{
+			Index: 6,
+			HTML: "<p>Seventh paragraph hearing an iron gate rattle at the far end of the " +
+				"concourse as footsteps approached through the mist.</p>",
+			PlainText: "Seventh paragraph hearing an iron gate rattle at the far end of the " +
+				"concourse as footsteps approached through the mist.",
+		},
+		{
+			Index: 7,
+			HTML: "<p>Eighth paragraph closing the opening scene as the departing whistle " +
+				"cut cleanly across the darkened valley below.</p>",
+			PlainText: "Eighth paragraph closing the opening scene as the departing whistle " +
+				"cut cleanly across the darkened valley below.",
+		},
+	}
+	draft1Plain := make([]string, len(draft1Paras))
+	for i, p := range draft1Paras {
+		draft1Plain[i] = p.PlainText
+	}
+	draft1Scene := core.Scene{
+		ID:          ch1 + "#s1",
+		ChapterID:   ch1,
+		ChapterNum:  1,
+		SceneInChap: 1,
+		GlobalNum:   1,
+		Title:       "Blackwood Arrival",
+		Paragraphs:  draft1Paras,
+		PlainText:   strings.Join(draft1Plain, "\n\n"),
+	}
+	if _, err := proj.SaveChapter(ch1, []core.Scene{draft1Scene}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "draft1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Edit live scene 1 slightly so [DIFF] produces DiffRemoved tokens, and append a brand-new
+	// scene 1.2 (Bridge Context) plus scene 1.3 so bridge context overflows vertically.
+	liveParas := append([]core.Paragraph(nil), draft1Paras...)
+	liveParas[0] = core.Paragraph{
+		Index: 0,
+		HTML: "<p>Clara checked the <em>silver</em> dial beside the <strong>steel</strong> lamp " +
+			"while mist drifted across Blackwood Station.</p>",
+		PlainText: "Clara checked the silver dial beside the steel lamp " +
+			"while mist drifted across Blackwood Station.",
+	}
+	livePlain := make([]string, len(liveParas))
+	for i, p := range liveParas {
+		livePlain[i] = p.PlainText
+	}
+	liveScene1 := core.Scene{
+		ID:          ch1 + "#s1",
+		ChapterID:   ch1,
+		ChapterNum:  1,
+		SceneInChap: 1,
+		GlobalNum:   1,
+		Title:       "Blackwood Arrival",
+		Paragraphs:  liveParas,
+		PlainText:   strings.Join(livePlain, "\n\n"),
+	}
+	bridgeScene := makeTestScene(ch1, 1, 2, "Bridge Interlude", []string{
+		"A newly inserted interlude scene with no baseline counterpart in draft1.",
+	})
+	nextScene := makeTestScene(ch1, 1, 3, "Harbor Quays", []string{
+		"Next scene opening paragraph one with enough prose to wrap across multiple lines in the split pane.",
+		"Next scene opening paragraph two carrying lantern smoke across the wet granite cobbles.",
+		"Next scene opening paragraph three watching the ferry lamps disappear into the northern channel.",
+	})
+	if _, err := proj.SaveChapter(ch1, []core.Scene{liveScene1, bridgeScene, nextScene}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(snap, Options{
+		View:    ViewManuscript,
+		Compare: "auto",
+		Width:   130,
+		Height:  24,
+		Layers:  DefaultLayers(),
+	})
+
+	leftW, _, okSplit := SplitRewriteWidths(130)
+	if !okSplit {
+		t.Fatal("expected SplitRewriteWidths(130) to succeed")
+	}
+
+	// 1. Rendered left 1·Prose pane omits inline "¶1 " prefixes and renders "▌ " on active paragraph 0.
+	splitFrame := RenderFrame(m.snap, m.State())
+	assertFrameBounds(t, splitFrame, 130, 24)
+	var leftLines []string
+	for line := range strings.SplitSeq(ansi.Strip(splitFrame), "\n") {
+		runes := []rune(line)
+		if len(runes) >= leftW {
+			leftLines = append(leftLines, string(runes[:leftW]))
+		}
+	}
+	leftPlain := strings.Join(leftLines, "\n")
+	if strings.Contains(leftPlain, "¶1 ") || strings.Contains(leftPlain, "¶2 ") {
+		t.Fatalf("left 1·Prose pane must omit inline ¶N prefixes:\n%s", leftPlain)
+	}
+	if !strings.Contains(leftPlain, "▌ Clara inspected") {
+		t.Fatalf("left 1·Prose pane missing active cursor bar on paragraph 0 ('▌ Clara inspected'):\n%s", leftPlain)
+	}
+
+	// 2. Inline italic (<em>brass</em>), bold (<strong>iron</strong>), and Story Bible entity highlight (Clara)
+	// render in 1·Prose when LayerEntities is ON, and entity highlight turns OFF when LayerEntities is removed.
+	pal, refW, refH := m.refPaneGeometry()
+	refProseOut, refTotal, refAvail, refRenderedSpans := renderReferencePane(
+		pal, m.snap, refOptsFromState(m.snap, m.State(), true), refW, refH,
+	)
+	assertPaneGeometry(t, refProseOut, refW, refH, refAvail)
+	if refTotal <= refAvail || !strings.Contains(ansi.Strip(refProseOut), "── ¶ 1/8") {
+		t.Fatalf("expected overflowing 1·Prose pane with scroll footer '── ¶ 1/8', total=%d avail=%d:\n%s",
+			refTotal, refAvail, ansi.Strip(refProseOut))
+	}
+	if len(refRenderedSpans) != len(draft1Paras) {
+		t.Fatalf("len(refRenderedSpans) = %d, want %d", len(refRenderedSpans), len(draft1Paras))
+	}
+	wantItalic := pal.proseActive.Italic(true).Render("brass")
+	if !strings.Contains(refProseOut, wantItalic) {
+		t.Fatalf("1·Prose missing inline italic fragment %q in:\n%q", wantItalic, refProseOut)
+	}
+	wantBold := pal.proseActive.Bold(true).Render("iron")
+	if !strings.Contains(refProseOut, wantBold) {
+		t.Fatalf("1·Prose missing inline bold fragment %q in:\n%q", wantBold, refProseOut)
+	}
+	wantClara := pal.entityChar.Render("Clara")
+	if !strings.Contains(refProseOut, wantClara) {
+		t.Fatalf("1·Prose missing Story Bible entityChar highlight %q when LayerEntities ON:\n%q",
+			wantClara, refProseOut)
+	}
+	if strings.Contains(ansi.Strip(refProseOut), "… │") || strings.Contains(ansi.Strip(refProseOut), "… ┃") {
+		t.Fatalf("1·Prose viewport should not append spurious ellipsis before scrollbar:\n%s", ansi.Strip(refProseOut))
+	}
+
+	// Toggle LayerEntities OFF and verify entity highlight disappears while inline italic remains,
+	// and verify the cached baselineGazetteer is reused when toggling back ON.
+	initialGazetteer := m.baselineGazetteer
+	if initialGazetteer == nil || !m.State().RefMentionsLoaded {
+		t.Fatalf("expected lazy baselineGazetteer and RefMentionsLoaded populated, got gz=%v loaded=%v",
+			initialGazetteer != nil, m.State().RefMentionsLoaded)
+	}
+	m.toggleDisplayLayer(LayerEntities)
+	refNoEntOut, _, _, _ := renderReferencePane(pal, m.snap, refOptsFromState(m.snap, m.State(), true), refW, refH)
+	if strings.Contains(refNoEntOut, wantClara) {
+		t.Fatalf("1·Prose should NOT render entityChar highlight when LayerEntities is OFF:\n%q", refNoEntOut)
+	}
+	if !strings.Contains(refNoEntOut, wantItalic) {
+		t.Fatalf("1·Prose should keep inline italic when LayerEntities is OFF")
+	}
+	m.toggleDisplayLayer(LayerEntities)
+	if m.baselineGazetteer != initialGazetteer || !m.State().RefMentionsLoaded {
+		t.Fatal("expected toggling LayerEntities back ON to reuse cached baselineGazetteer and mentions")
+	}
+
+	// 3. 1·Prose body does NOT paint BgPanel background wash, while 2·Feedback and 3·Context retain BgPanel.
+	bgPanelSeq := bgSGRSeq(pal.colors.BgPanel)
+	if bgPanelSeq == "" {
+		t.Fatal("expected non-empty BgPanel SGR sequence for default theme")
+	}
+	proseBodyRows := strings.Split(refProseOut, "\n")[refPaneHeaderLines:]
+	if strings.Contains(strings.Join(proseBodyRows, "\n"), bgPanelSeq) {
+		t.Fatalf("1·Prose body must NOT paint BgPanel wash (%q)", bgPanelSeq)
+	}
+	for _, tab := range []RefTab{RefTabFeedback, RefTabContext} {
+		tabState := m.State()
+		tabState.RefTab = tab
+		tabOut, _, _, _ := renderReferencePane(pal, m.snap, refOptsFromState(m.snap, tabState, true), refW, refH)
+		tabBodyRows := strings.Split(tabOut, "\n")[refPaneHeaderLines:]
+		if !strings.Contains(strings.Join(tabBodyRows, "\n"), bgPanelSeq) {
+			t.Fatalf("%s body must retain BgPanel wash (%q)", tab.Label(), bgPanelSeq)
+		}
+	}
+
+	// 4. When [DIFF] is ON, "▌ " active-paragraph highlight is preserved alongside strikethrough DiffRemoved tokens.
+	diffState := m.State()
+	diffState.RefDiff = true
+	diffOut, _, _, _ := renderReferencePane(pal, m.snap, refOptsFromState(m.snap, diffState, true), refW, refH)
+	diffPlain := ansi.Strip(diffOut)
+	if !strings.Contains(diffPlain, "▌ Clara inspected") {
+		t.Fatalf("1·Prose [DIFF] mode must preserve '▌ ' active paragraph gutter:\n%s", diffPlain)
+	}
+	hasStrike := strings.Contains(diffOut, ";9m") ||
+		strings.Contains(diffOut, "\x1b[9;") ||
+		strings.Contains(diffOut, ";9;")
+	if !hasStrike {
+		t.Fatalf("1·Prose [DIFF] mode missing strikethrough SGR for DiffRemoved tokens")
+	}
+
+	// 5. Focus Left pane (Ctrl+H) and verify paragraph stepping, jumps, and fine line scrolling.
+	m.Update(tea.KeyPressMsg{Code: 'h', Mod: tea.ModCtrl})
+	if m.State().FocusPane != PaneLeft {
+		t.Fatalf("expected FocusPane=PaneLeft, got %v", m.State().FocusPane)
+	}
+
+	// j / ↓ steps RefParaIdx to 1 and sets RefManualScroll=true; k / ↑ steps back to 0.
+	m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if m.State().RefParaIdx != 1 || !m.State().RefManualScroll {
+		t.Fatalf("after j: RefParaIdx=%d RefManualScroll=%v, want 1/true",
+			m.State().RefParaIdx, m.State().RefManualScroll)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if m.State().RefParaIdx != 2 {
+		t.Fatalf("after ↓: RefParaIdx=%d, want 2", m.State().RefParaIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	if m.State().RefParaIdx != 1 {
+		t.Fatalf("after k: RefParaIdx=%d, want 1", m.State().RefParaIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	if m.State().RefParaIdx != 0 {
+		t.Fatalf("after ↑: RefParaIdx=%d, want 0", m.State().RefParaIdx)
+	}
+
+	// Ctrl+D / PgDn steps RefParaIdx forward by pageJumpCount; Ctrl+U / PgUp steps backward.
+	m.Update(tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl})
+	if m.State().RefParaIdx != pageJumpCount {
+		t.Fatalf("after Ctrl+D: RefParaIdx=%d, want %d", m.State().RefParaIdx, pageJumpCount)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	if m.State().RefParaIdx != 0 {
+		t.Fatalf("after Ctrl+U: RefParaIdx=%d, want 0", m.State().RefParaIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if m.State().RefParaIdx != pageJumpCount {
+		t.Fatalf("after PgDn: RefParaIdx=%d, want %d", m.State().RefParaIdx, pageJumpCount)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	if m.State().RefParaIdx != 0 {
+		t.Fatalf("after PgUp: RefParaIdx=%d, want 0", m.State().RefParaIdx)
+	}
+
+	// $ / End / G jumps RefParaIdx to len(paras)-1 (vertically centered); 0 / Home / g jumps to 0.
+	lastIdx := len(draft1Paras) - 1
+	for _, endKey := range []tea.KeyPressMsg{
+		{Code: '$', Text: "$"},
+		{Code: tea.KeyEnd},
+		{Code: 'G', Text: "G"},
+	} {
+		m.Update(tea.KeyPressMsg{Code: 'g', Text: "g"})
+		m.Update(endKey)
+		if m.State().RefParaIdx != lastIdx || m.State().RefScrollOffset <= 0 {
+			t.Fatalf("after %q: RefParaIdx=%d RefScrollOffset=%d, want %d/>0",
+				endKey.String(), m.State().RefParaIdx, m.State().RefScrollOffset, lastIdx)
+		}
+	}
+	for _, startKey := range []tea.KeyPressMsg{
+		{Code: '0', Text: "0"},
+		{Code: tea.KeyHome},
+		{Code: 'g', Text: "g"},
+	} {
+		m.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+		m.Update(startKey)
+		if m.State().RefParaIdx != 0 || m.State().RefScrollOffset != 0 {
+			t.Fatalf("after %q: RefParaIdx=%d RefScrollOffset=%d, want 0/0",
+				startKey.String(), m.State().RefParaIdx, m.State().RefScrollOffset)
+		}
+	}
+
+	// Ctrl+J / Ctrl+K and Alt+Down / Alt+Up fine-scroll RefScrollOffset by ±1 line without changing RefParaIdx.
+	beforeFineIdx := m.State().RefParaIdx
+	beforeFineOff := m.State().RefScrollOffset
+	m.Update(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
+	if m.State().RefParaIdx != beforeFineIdx || m.State().RefScrollOffset != beforeFineOff+1 {
+		t.Fatalf("after Ctrl+J: RefParaIdx=%d RefScrollOffset=%d, want %d/%d",
+			m.State().RefParaIdx, m.State().RefScrollOffset, beforeFineIdx, beforeFineOff+1)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl})
+	if m.State().RefParaIdx != beforeFineIdx || m.State().RefScrollOffset != beforeFineOff {
+		t.Fatalf("after Ctrl+K: RefParaIdx=%d RefScrollOffset=%d, want %d/%d",
+			m.State().RefParaIdx, m.State().RefScrollOffset, beforeFineIdx, beforeFineOff)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModAlt})
+	if m.State().RefParaIdx != beforeFineIdx || m.State().RefScrollOffset != beforeFineOff+1 {
+		t.Fatalf("after Alt+Down: RefParaIdx=%d RefScrollOffset=%d, want %d/%d",
+			m.State().RefParaIdx, m.State().RefScrollOffset, beforeFineIdx, beforeFineOff+1)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt})
+	if m.State().RefParaIdx != beforeFineIdx || m.State().RefScrollOffset != beforeFineOff {
+		t.Fatalf("after Alt+Up: RefParaIdx=%d RefScrollOffset=%d, want %d/%d",
+			m.State().RefParaIdx, m.State().RefScrollOffset, beforeFineIdx, beforeFineOff)
+	}
+
+	// 6. Focus Right pane (Ctrl+L), move down 4 paragraphs, focus Left pane (Ctrl+H), press y ->
+	// clears RefManualScroll, aligns RefParaIdx == 4, and vertically centers paragraph 4 via centeredManuscriptOffset.
+	m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
+	if m.State().FocusPane != PaneRight {
+		t.Fatalf("expected FocusPane=PaneRight, got %v", m.State().FocusPane)
+	}
+	for range 4 {
+		m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	}
+	if m.State().ParaIdx != 4 {
+		t.Fatalf("expected right pane ParaIdx=4, got %d", m.State().ParaIdx)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'h', Mod: tea.ModCtrl})
+	m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	if m.State().RefManualScroll || !m.State().RefAutoSync || m.State().RefParaIdx != 4 {
+		t.Fatalf("after y re-sync: manual=%v sync=%v RefParaIdx=%d, want false/true/4",
+			m.State().RefManualScroll, m.State().RefAutoSync, m.State().RefParaIdx)
+	}
+	colW := min(refW, resolveColumnWidth(refW, m.State().ColumnWidth))
+	proseW := max(minProseWidth-proseGutterWidth-scrollbarGutter, colW-proseGutterWidth-scrollbarGutter)
+	refLines, refSpans := buildProseParagraphLines(pal, proseBuildOpts{
+		Paragraphs:     m.State().RefResolved.Scene.Paragraphs,
+		ActiveIdx:      4,
+		ProseWidth:     proseW,
+		MentionsByPara: resolveBaselineMentions(m.snap.Graph, nil, m.State().RefResolved.Scene.Paragraphs),
+	})
+	bodyH := max(1, refH-refPaneHeaderLines)
+	availLines := bodyH
+	if len(refLines) > bodyH && bodyH > 1 {
+		availLines = bodyH - 1
+	}
+	wantCenteredOff := centeredManuscriptOffset(refSpans[4].StartLine, refSpans[4].EndLine, availLines, len(refLines))
+	if wantCenteredOff <= 0 {
+		t.Fatalf("test setup sanity: expected centered offset > 0 for paragraph 4, got %d (total=%d avail=%d)",
+			wantCenteredOff, len(refLines), availLines)
+	}
+	if m.State().RefScrollOffset != wantCenteredOff {
+		t.Fatalf("after y re-sync: RefScrollOffset=%d, want centeredManuscriptOffset=%d",
+			m.State().RefScrollOffset, wantCenteredOff)
+	}
+
+	// 7. In Bridge Context (new scene 1.2 without baseline counterpart), j/k/g/G fall back to line scrolling cleanly.
+	m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
+	m.jumpToSceneIndex(1, 0)
+	if !m.State().RefResolved.IsBridge || m.State().RefResolved.HasScene {
+		t.Fatalf("expected scene 1.2 to resolve Bridge Context, got %+v", m.State().RefResolved)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'h', Mod: tea.ModCtrl})
+	m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if !m.State().RefManualScroll || m.State().RefScrollOffset != 1 {
+		t.Fatalf("bridge j: manual=%v off=%d, want true/1", m.State().RefManualScroll, m.State().RefScrollOffset)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	if m.State().RefScrollOffset != 0 {
+		t.Fatalf("bridge k: off=%d, want 0", m.State().RefScrollOffset)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+	if m.State().RefScrollOffset <= 0 {
+		t.Fatalf("bridge G: expected RefScrollOffset > 0, got %d", m.State().RefScrollOffset)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'g', Text: "g"})
+	if m.State().RefScrollOffset != 0 {
+		t.Fatalf("bridge g: off=%d, want 0", m.State().RefScrollOffset)
+	}
+
+	// 8. Standalone ViewReference shares exact 1·Prose parity and paragraph stepping.
+	mRef := NewModel(snap, Options{
+		View:    ViewReference,
+		Compare: "auto",
+		Width:   120,
+		Height:  24,
+		Layers:  DefaultLayers(),
+	})
+	refFrame := RenderFrame(mRef.snap, mRef.State())
+	assertFrameBounds(t, refFrame, 120, 24)
+	refFramePlain := ansi.Strip(refFrame)
+	if strings.Contains(refFramePlain, "¶1 ") || !strings.Contains(refFramePlain, "▌ Clara inspected") {
+		t.Fatalf("standalone ViewReference missing parity gutter or has legacy ¶1:\n%s", refFramePlain)
+	}
+	if !strings.Contains(refFrame, wantItalic) || !strings.Contains(refFrame, wantClara) {
+		t.Fatalf("standalone ViewReference missing inline italic or Clara entity highlight")
+	}
+	mRef.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if mRef.State().RefParaIdx != 1 || !mRef.State().RefManualScroll {
+		t.Fatalf("standalone ViewReference j: RefParaIdx=%d manual=%v, want 1/true",
+			mRef.State().RefParaIdx, mRef.State().RefManualScroll)
+	}
+
+	// 9. Edge cases: narrow <44 cols, empty baseline scene nav, stateless RenderFrame entity highlights,
+	// post-forceReloadSnapshot cache warmth, and top-bar col: click re-clamping Reference scroll.
+	narrowOut, _, narrowAvail, narrowSpans := renderReferencePane(
+		pal, m.snap, refOptsFromState(m.snap, mRef.State(), true), 30, 14,
+	)
+	assertPaneGeometry(t, narrowOut, 30, 14, narrowAvail)
+	if len(narrowSpans) != len(draft1Paras) {
+		t.Fatalf("narrow 30x14 len(spans) = %d, want %d", len(narrowSpans), len(draft1Paras))
+	}
+
+	mEmpty := NewModel(snap, Options{
+		View:    ViewReference,
+		Compare: "auto",
+		Width:   100,
+		Height:  20,
+		Layers:  DefaultLayers(),
+	})
+	mEmpty.state.RefResolved = ResolvedBaseline{
+		Mode:     BaselineSnapshot,
+		Label:    "snap: empty",
+		HasScene: true,
+		Scene:    core.Scene{ID: ch1 + "#s1", ChapterID: ch1, ChapterNum: 1, SceneInChap: 1},
+	}
+	for _, msg := range []tea.KeyPressMsg{
+		{Code: 'j', Text: "j"},
+		{Code: 'k', Text: "k"},
+		{Code: 'g', Text: "g"},
+		{Code: 'G', Text: "G"},
+		{Code: '0', Text: "0"},
+		{Code: '$', Text: "$"},
+		{Code: 'd', Mod: tea.ModCtrl},
+		{Code: 'u', Mod: tea.ModCtrl},
+		{Code: 'j', Mod: tea.ModCtrl},
+		{Code: 'k', Mod: tea.ModCtrl},
+	} {
+		mEmpty.Update(msg)
+	}
+	if mEmpty.State().RefParaIdx != 0 || mEmpty.State().RefScrollOffset != 0 {
+		t.Fatalf("empty baseline scene nav: RefParaIdx=%d off=%d, want 0/0",
+			mEmpty.State().RefParaIdx, mEmpty.State().RefScrollOffset)
+	}
+	emptyOut := RenderFrame(mEmpty.snap, mEmpty.State())
+	if !strings.Contains(ansi.Strip(emptyOut), "(empty baseline scene)") {
+		t.Fatalf("expected empty baseline placeholder in:\n%s", ansi.Strip(emptyOut))
+	}
+
+	statelessFrame := RenderFrame(snap, ViewState{
+		View:   ViewReference,
+		Layers: DefaultLayers(),
+		Width:  100,
+		Height: 24,
+	})
+	assertFrameBounds(t, statelessFrame, 100, 24)
+	if !strings.Contains(statelessFrame, wantClara) || !strings.Contains(statelessFrame, wantItalic) {
+		t.Fatalf("stateless ViewReference RenderFrame missing entity highlight or inline italic")
+	}
+
+	mRef.forceReloadSnapshot()
+	if !mRef.State().RefMentionsLoaded || mRef.baselineGazetteer == nil {
+		t.Fatalf("expected forceReloadSnapshot to keep mention cache warm, got loaded=%v gz=%v",
+			mRef.State().RefMentionsLoaded, mRef.baselineGazetteer != nil)
+	}
+
+	mCol := NewModel(snap, Options{
+		View:        ViewReference,
+		Compare:     "auto",
+		ColumnWidth: ColWidth80,
+		Width:       130,
+		Height:      18,
+		Layers:      DefaultLayers(),
+	})
+	mCol.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+	off80 := mCol.State().RefScrollOffset
+	if off80 <= 0 {
+		t.Fatalf("expected RefScrollOffset > 0 at bottom of 80c ViewReference, got %d", off80)
+	}
+	row0 := ansi.Strip(strings.SplitN(RenderFrame(mCol.snap, mCol.State()), "\n", 2)[0])
+	beforeCol, _, foundCol := strings.Cut(row0, "col:")
+	if !foundCol {
+		t.Fatalf("missing col: badge in top bar: %q", row0)
+	}
+	colX := lipgloss.Width(beforeCol)
+	mCol.Update(tea.MouseClickMsg{X: colX, Y: 0, Button: tea.MouseLeft})
+	if mCol.State().ColumnWidth != ColWidth120 {
+		t.Fatalf("clicking col: expected ColumnWidth=%d, got %d", ColWidth120, mCol.State().ColumnWidth)
+	}
+	palCol, colRefW, colRefH := mCol.refPaneGeometry()
+	_, total120, avail120, _ := renderReferencePane(
+		palCol, mCol.snap, refOptsFromState(mCol.snap, mCol.State(), true), colRefW, colRefH,
+	)
+	maxOff120 := max(0, total120-avail120)
+	if mCol.State().RefScrollOffset > maxOff120 || mCol.State().RefScrollOffset >= off80 {
+		t.Fatalf("top-bar col: click failed to re-clamp RefScrollOffset: got %d (max=%d, prev80=%d)",
+			mCol.State().RefScrollOffset, maxOff120, off80)
+	}
+}
+
 func assertFrameBounds(t *testing.T, frame string, maxW, maxH int) {
 	t.Helper()
 	lines := strings.Split(frame, "\n")
@@ -1592,8 +2143,9 @@ func assertPaneGeometry(t *testing.T, rendered string, wantW, wantH, gotAvail in
 	if len(lines) != wantH {
 		t.Fatalf("rendered lines = %d, want %d", len(lines), wantH)
 	}
-	if gotAvail != wantH-refPaneHeaderLines {
-		t.Fatalf("availLines = %d, want %d", gotAvail, wantH-refPaneHeaderLines)
+	bodyH := wantH - refPaneHeaderLines
+	if gotAvail != bodyH && gotAvail != max(1, bodyH-1) {
+		t.Fatalf("availLines = %d, want %d or %d", gotAvail, bodyH, max(1, bodyH-1))
 	}
 	for i, line := range lines {
 		if w := lipgloss.Width(line); w != wantW {
@@ -1630,6 +2182,312 @@ func makeTestScene(chID string, chNum, sceneInChap int, title string, paras []st
 		Title:       title,
 		Paragraphs:  ps,
 		PlainText:   strings.Join(paras, "\n\n"),
+	}
+}
+
+func findMarkerPosInFrame(frame, marker string, xStart, xEnd int) (int, int, bool) {
+	lines := strings.Split(ansi.Strip(frame), "\n")
+	for y, line := range lines {
+		runes := []rune(line)
+		lo := max(0, min(xStart, len(runes)))
+		hi := len(runes)
+		if xEnd > 0 {
+			hi = min(xEnd, len(runes))
+		}
+		if lo >= hi {
+			continue
+		}
+		seg := string(runes[lo:hi])
+		if before, _, found := strings.Cut(seg, marker); found {
+			colOffset := lipgloss.Width(before)
+			return lo + colOffset, y, true
+		}
+	}
+	return 0, 0, false
+}
+
+func TestMouseLeftClickSelectsParagraphWithoutScrollJump(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	proj.Manifest.ChapterTitles[ch1] = "Brass Station"
+	_ = proj.SaveManifest()
+
+	baseParas := []string{
+		"BASE_P0 opening sentence describing the brass engine hall beneath the arched glass roof and drifting coal smoke.",
+		"BASE_P1 second baseline paragraph following the ticket clerk along the damp granite concourse in pale light.",
+		"BASE_P2 third baseline paragraph counting the iron levers beside the northern switchbox as the clock chimes.",
+		"BASE_P3 fourth baseline paragraph inspecting the copper pressure gauges along the boiler walkway in silence.",
+		"BASE_P4 fifth baseline paragraph listening to distant whistle echoes fading across the salt marsh channel.",
+		"BASE_P5 sixth baseline paragraph opening the leather ledger filled with neat timetables and grease smudges.",
+		"BASE_P6 seventh baseline paragraph checking the waxed parcels stacked beside the telegraph booth counter.",
+		"BASE_P7 eighth baseline paragraph watching lantern shadows stretch across the frosted glass canopy doors.",
+		"BASE_P8 ninth baseline paragraph folding the dispatch telegram into a coat pocket before stepping outside.",
+		"BASE_P9 tenth baseline paragraph hearing the midnight express slow along the frosted steel rails ahead.",
+	}
+	if _, err := proj.SaveChapter(ch1, []core.Scene{
+		makeTestScene(ch1, 1, 1, "Engine Hall", baseParas),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "draft1"); err != nil {
+		t.Fatal(err)
+	}
+
+	liveParas := []string{
+		"LIVE_P0 opening sentence describing the brass engine hall beneath the arched glass roof and drifting coal smoke.",
+		"LIVE_P1 second live paragraph following the ticket clerk along the damp granite concourse in pale light.",
+		"LIVE_P2 third live paragraph counting the iron levers beside the northern switchbox as the clock chimes.",
+		"LIVE_P3 fourth live paragraph inspecting the copper pressure gauges along the boiler walkway in silence.",
+		"LIVE_P4 fifth live paragraph listening to distant whistle echoes fading across the salt marsh channel.",
+		"LIVE_P5 sixth live paragraph opening the leather ledger filled with neat timetables and grease smudges.",
+		"LIVE_P6 seventh live paragraph checking the waxed parcels stacked beside the telegraph booth counter.",
+		"LIVE_P7 eighth live paragraph watching lantern shadows stretch across the frosted glass canopy doors.",
+		"LIVE_P8 ninth live paragraph folding the dispatch telegram into a coat pocket before stepping outside.",
+		"LIVE_P9 tenth live paragraph hearing the midnight express slow along the frosted steel rails ahead.",
+	}
+	if _, err := proj.SaveChapter(ch1, []core.Scene{
+		makeTestScene(ch1, 1, 1, "Engine Hall", liveParas),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Single-pane Manuscript (normal mode): scroll manually, click visible prose line ->
+	// moves ParaIdx WITHOUT changing ScrollOffset; clicking blank separator is safe no-op.
+	m := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  100,
+		Height: 24,
+	})
+	m.scrollLine(4)
+	if m.State().ScrollOffset != 4 || !m.State().ManualScroll || m.State().ParaIdx != 0 {
+		t.Fatalf("after scrollLine(4): ScrollOffset=%d Manual=%v ParaIdx=%d, want 4/true/0",
+			m.State().ScrollOffset, m.State().ManualScroll, m.State().ParaIdx)
+	}
+	frame := RenderFrame(m.snap, m.State())
+	p3X, p3Y, ok := findMarkerPosInFrame(frame, "LIVE_P3", 0, 0)
+	if !ok {
+		t.Fatalf("expected LIVE_P3 visible after scrollLine(4):\n%s", ansi.Strip(frame))
+	}
+	m.Update(tea.MouseClickMsg{X: p3X, Y: p3Y, Button: tea.MouseLeft})
+	if m.State().ParaIdx != 3 || m.State().ScrollOffset != 4 || !m.State().ManualScroll {
+		t.Fatalf("single-pane click LIVE_P3: ParaIdx=%d ScrollOffset=%d Manual=%v, want 3/4/true",
+			m.State().ParaIdx, m.State().ScrollOffset, m.State().ManualScroll)
+	}
+	// Blank separator line immediately above LIVE_P3 does not crash or jump scroll.
+	m.Update(tea.MouseClickMsg{X: p3X, Y: p3Y - 1, Button: tea.MouseLeft})
+	if m.State().ParaIdx != 3 || m.State().ScrollOffset != 4 {
+		t.Fatalf("single-pane blank separator click: ParaIdx=%d ScrollOffset=%d, want 3/4",
+			m.State().ParaIdx, m.State().ScrollOffset)
+	}
+
+	// 2. Single-pane Manuscript (Zen mode): scroll manually, click visible prose line -> no scroll jump.
+	mZen := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  100,
+		Height: 22,
+	})
+	mZen.toggleZenMode()
+	mZen.scrollLine(4)
+	if mZen.State().ScrollOffset != 4 || mZen.State().ParaIdx != 0 {
+		t.Fatalf("Zen after scrollLine(4): ScrollOffset=%d ParaIdx=%d, want 4/0",
+			mZen.State().ScrollOffset, mZen.State().ParaIdx)
+	}
+	zenFrame := RenderFrame(mZen.snap, mZen.State())
+	zX, zY, ok := findMarkerPosInFrame(zenFrame, "LIVE_P4", 0, 0)
+	if !ok {
+		t.Fatalf("expected LIVE_P4 visible in Zen mode after scrollLine(4):\n%s", ansi.Strip(zenFrame))
+	}
+	mZen.Update(tea.MouseClickMsg{X: zX, Y: zY, Button: tea.MouseLeft})
+	if mZen.State().ParaIdx != 4 || mZen.State().ScrollOffset != 4 || !mZen.State().ManualScroll {
+		t.Fatalf("Zen click LIVE_P4: ParaIdx=%d ScrollOffset=%d Manual=%v, want 4/4/true",
+			mZen.State().ParaIdx, mZen.State().ScrollOffset, mZen.State().ManualScroll)
+	}
+
+	// 3. Split-pane Manuscript Right pane: click visible prose line -> focuses PaneRight,
+	// selects clicked paragraph WITHOUT jumping ScrollOffset, and triggers Reference Auto-Sync.
+	mSplit := NewModel(snap, Options{
+		View:    ViewManuscript,
+		Compare: "auto",
+		Width:   130,
+		Height:  24,
+	})
+	leftW, _, okSplit := SplitRewriteWidths(130)
+	if !okSplit {
+		t.Fatal("expected SplitRewriteWidths(130) ok")
+	}
+	mSplit.scrollLine(4)
+	wantRightScroll := mSplit.State().ScrollOffset
+	if wantRightScroll != 4 {
+		t.Fatalf("split scrollLine(4): ScrollOffset=%d, want 4", wantRightScroll)
+	}
+	mSplit.state.FocusPane = PaneLeft
+	splitFrame := RenderFrame(mSplit.snap, mSplit.State())
+	rX, rY, ok := findMarkerPosInFrame(splitFrame, "LIVE_P2", leftW+splitGutterWidth, 130)
+	if !ok {
+		t.Fatalf("expected LIVE_P2 visible in Split Right pane:\n%s", ansi.Strip(splitFrame))
+	}
+	mSplit.Update(tea.MouseClickMsg{X: rX, Y: rY, Button: tea.MouseLeft})
+	if mSplit.State().FocusPane != PaneRight ||
+		mSplit.State().ParaIdx != 2 ||
+		mSplit.State().ScrollOffset != wantRightScroll ||
+		mSplit.State().RefParaIdx != 2 {
+		t.Fatalf("split right click LIVE_P2: Focus=%v ParaIdx=%d Scroll=%d RefParaIdx=%d, want PaneRight/2/%d/2",
+			mSplit.State().FocusPane, mSplit.State().ParaIdx, mSplit.State().ScrollOffset,
+			mSplit.State().RefParaIdx, wantRightScroll)
+	}
+
+	// 4. Split-pane Reference 1·Prose Left pane: scroll ref pane manually, click visible baseline prose ->
+	// focuses PaneLeft, selects RefParaIdx WITHOUT changing RefScrollOffset or Right ScrollOffset.
+	mSplit.scrollRefPane(2)
+	wantRefScroll := mSplit.State().RefScrollOffset
+	if wantRefScroll <= 0 {
+		t.Fatalf("expected RefScrollOffset > 0 after scrollRefPane(2), got %d", wantRefScroll)
+	}
+	splitFrame2 := RenderFrame(mSplit.snap, mSplit.State())
+	lX, lY, ok := findMarkerPosInFrame(splitFrame2, "BASE_P3", 0, leftW)
+	if !ok {
+		t.Fatalf("expected BASE_P3 visible in Split Left pane:\n%s", ansi.Strip(splitFrame2))
+	}
+	mSplit.Update(tea.MouseClickMsg{X: lX, Y: lY, Button: tea.MouseLeft})
+	if mSplit.State().FocusPane != PaneLeft ||
+		mSplit.State().RefParaIdx != 3 ||
+		!mSplit.State().RefManualScroll ||
+		mSplit.State().RefScrollOffset != wantRefScroll ||
+		mSplit.State().ScrollOffset != wantRightScroll {
+		t.Fatalf(
+			"split left click BASE_P3: Focus=%v RefPara=%d RefManual=%v RefScroll=%d RightScroll=%d, "+
+				"want PaneLeft/3/true/%d/%d",
+			mSplit.State().FocusPane, mSplit.State().RefParaIdx, mSplit.State().RefManualScroll,
+			mSplit.State().RefScrollOffset, mSplit.State().ScrollOffset, wantRefScroll, wantRightScroll,
+		)
+	}
+	// Blank separator line above BASE_P3 in Left pane does not crash or jump scroll.
+	mSplit.Update(tea.MouseClickMsg{X: lX, Y: lY - 1, Button: tea.MouseLeft})
+	if mSplit.State().RefParaIdx != 3 || mSplit.State().RefScrollOffset != wantRefScroll ||
+		mSplit.State().ScrollOffset != wantRightScroll {
+		t.Fatalf("split left blank separator click: RefPara=%d RefScroll=%d RightScroll=%d, want 3/%d/%d",
+			mSplit.State().RefParaIdx, mSplit.State().RefScrollOffset, mSplit.State().ScrollOffset,
+			wantRefScroll, wantRightScroll)
+	}
+
+	// 5. Standalone ViewReference: scroll manually, click visible baseline prose -> selects RefParaIdx without jump.
+	mRef := NewModel(snap, Options{
+		View:    ViewReference,
+		Compare: "auto",
+		Width:   110,
+		Height:  24,
+	})
+	mRef.scrollRefPane(2)
+	wantStandaloneScroll := mRef.State().RefScrollOffset
+	if wantStandaloneScroll != 2 {
+		t.Fatalf("standalone ViewReference scrollRefPane(2): RefScrollOffset=%d, want 2", wantStandaloneScroll)
+	}
+	refFrame := RenderFrame(mRef.snap, mRef.State())
+	srX, srY, ok := findMarkerPosInFrame(refFrame, "BASE_P3", 0, 110)
+	if !ok {
+		t.Fatalf("expected BASE_P3 visible in standalone ViewReference:\n%s", ansi.Strip(refFrame))
+	}
+	mRef.Update(tea.MouseClickMsg{X: srX, Y: srY, Button: tea.MouseLeft})
+	if mRef.State().RefParaIdx != 3 || !mRef.State().RefManualScroll ||
+		mRef.State().RefScrollOffset != wantStandaloneScroll {
+		t.Fatalf("standalone ViewReference click BASE_P3: RefPara=%d RefManual=%v RefScroll=%d, want 3/true/%d",
+			mRef.State().RefParaIdx, mRef.State().RefManualScroll, mRef.State().RefScrollOffset, wantStandaloneScroll)
+	}
+	mRef.Update(tea.MouseClickMsg{X: srX, Y: srY - 1, Button: tea.MouseLeft})
+	if mRef.State().RefParaIdx != 3 || mRef.State().RefScrollOffset != wantStandaloneScroll {
+		t.Fatalf("standalone ViewReference blank separator click: RefPara=%d RefScroll=%d, want 3/%d",
+			mRef.State().RefParaIdx, mRef.State().RefScrollOffset, wantStandaloneScroll)
+	}
+
+	// 6. Single-pane Manuscript with Spine open: clicking visible prose right of spine selects paragraph without jump.
+	mSpine := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  130,
+		Height: 24,
+	})
+	mSpine.state.SpineOpen = true
+	mSpine.scrollLine(4)
+	spineFrame := RenderFrame(mSpine.snap, mSpine.State())
+	spX, spY, ok := findMarkerPosInFrame(spineFrame, "LIVE_P3", resolveSpineWidth(130)+proseGutterWidth, 130)
+	if !ok {
+		t.Fatalf("expected LIVE_P3 visible alongside Spine:\n%s", ansi.Strip(spineFrame))
+	}
+	mSpine.Update(tea.MouseClickMsg{X: spX, Y: spY, Button: tea.MouseLeft})
+	if mSpine.State().ParaIdx != 3 || mSpine.State().ScrollOffset != 4 || !mSpine.State().ManualScroll {
+		t.Fatalf("spine-open click LIVE_P3: ParaIdx=%d ScrollOffset=%d Manual=%v, want 3/4/true",
+			mSpine.State().ParaIdx, mSpine.State().ScrollOffset, mSpine.State().ManualScroll)
+	}
+
+	// 7. Non-prose clicks (Split Right header relY==0, Reference subheader relY==1 in both Split and standalone)
+	// do not crash or jump scroll, and single-pane click during paused Split still aligns RefParaIdx.
+	_, _, _, _, splitTopChrome, _ := computeInnerHeight(mSplit.snap, mSplit.State())
+	splitBodyY := countLines(splitTopChrome)
+	mSplit.state.FocusPane = PaneLeft
+	beforeSplitPara := mSplit.State().ParaIdx
+	beforeSplitRightScroll := mSplit.State().ScrollOffset
+	beforeSplitRefPara := mSplit.State().RefParaIdx
+	beforeSplitRefScroll := mSplit.State().RefScrollOffset
+
+	// Click Split Right header (relY == 0): focuses PaneRight without changing ParaIdx or jumping scroll.
+	mSplit.Update(tea.MouseClickMsg{X: leftW + splitGutterWidth + 2, Y: splitBodyY, Button: tea.MouseLeft})
+	if mSplit.State().FocusPane != PaneRight ||
+		mSplit.State().ParaIdx != beforeSplitPara ||
+		mSplit.State().ScrollOffset != beforeSplitRightScroll {
+		t.Fatalf("split right header click: Focus=%v ParaIdx=%d Scroll=%d, want PaneRight/%d/%d",
+			mSplit.State().FocusPane, mSplit.State().ParaIdx, mSplit.State().ScrollOffset,
+			beforeSplitPara, beforeSplitRightScroll)
+	}
+
+	// Click Split Left Reference subheader (relY == 1): focuses PaneLeft without changing RefParaIdx or jumping scroll.
+	mSplit.Update(tea.MouseClickMsg{X: 2, Y: splitBodyY + 1, Button: tea.MouseLeft})
+	if mSplit.State().FocusPane != PaneLeft ||
+		mSplit.State().RefParaIdx != beforeSplitRefPara ||
+		mSplit.State().RefScrollOffset != beforeSplitRefScroll ||
+		mSplit.State().ScrollOffset != beforeSplitRightScroll {
+		t.Fatalf("split left subheader click: Focus=%v RefPara=%d RefScroll=%d RightScroll=%d, want PaneLeft/%d/%d/%d",
+			mSplit.State().FocusPane, mSplit.State().RefParaIdx, mSplit.State().RefScrollOffset,
+			mSplit.State().ScrollOffset, beforeSplitRefPara, beforeSplitRefScroll, beforeSplitRightScroll)
+	}
+
+	// Click standalone ViewReference subheader (relY == 1): no crash, RefParaIdx and RefScrollOffset unchanged.
+	_, _, _, _, refTopChrome, _ := computeInnerHeight(mRef.snap, mRef.State())
+	refBodyY := countLines(refTopChrome)
+	mRef.Update(tea.MouseClickMsg{X: 2, Y: refBodyY + 1, Button: tea.MouseLeft})
+	if mRef.State().RefParaIdx != 3 || mRef.State().RefScrollOffset != wantStandaloneScroll {
+		t.Fatalf("standalone ViewReference subheader click: RefPara=%d RefScroll=%d, want 3/%d",
+			mRef.State().RefParaIdx, mRef.State().RefScrollOffset, wantStandaloneScroll)
+	}
+
+	// Paused Split (narrow width < minSplitWidth): single-pane click still aligns RefParaIdx when auto-synced.
+	mNarrowSplit := NewModel(snap, Options{
+		View:    ViewManuscript,
+		Compare: "auto",
+		Width:   120,
+		Height:  24,
+	})
+	mNarrowSplit.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if !mNarrowSplit.State().SplitOpen || isSplitLayoutActive(mNarrowSplit.State(), mNarrowSplit.State().Width) {
+		t.Fatalf("expected paused split at width 80, got SplitOpen=%v active=%v",
+			mNarrowSplit.State().SplitOpen, isSplitLayoutActive(mNarrowSplit.State(), mNarrowSplit.State().Width))
+	}
+	mNarrowSplit.scrollLine(4)
+	narrowFrame := RenderFrame(mNarrowSplit.snap, mNarrowSplit.State())
+	npX, npY, ok := findMarkerPosInFrame(narrowFrame, "LIVE_P2", 0, 80)
+	if !ok {
+		t.Fatalf("expected LIVE_P2 visible in narrow paused-split frame:\n%s", ansi.Strip(narrowFrame))
+	}
+	mNarrowSplit.Update(tea.MouseClickMsg{X: npX, Y: npY, Button: tea.MouseLeft})
+	if mNarrowSplit.State().ParaIdx != 2 || mNarrowSplit.State().ScrollOffset != 4 ||
+		mNarrowSplit.State().RefParaIdx != 2 {
+		t.Fatalf("paused-split single-pane click LIVE_P2: ParaIdx=%d Scroll=%d RefParaIdx=%d, want 2/4/2",
+			mNarrowSplit.State().ParaIdx, mNarrowSplit.State().ScrollOffset, mNarrowSplit.State().RefParaIdx)
 	}
 }
 

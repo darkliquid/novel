@@ -53,7 +53,7 @@ novel studio keys migrate --dry-run
 
 - **Full-Width UI Chrome & Centered Reading Column:** Top navigation tabs, layer pills, dividers, multi-level progress strip, and footer controls span the full terminal width. Your active reading viewport is **horizontally centered** on wide screens while keeping prose inside the column **left-aligned**.
 - **Dynamic Surface Width Scaling (`--column-width` / `Space l w` / `Space l +` / `Space l -`):** Split views (**Bible**, **Outline**, **Stats**, **Search**) dynamically scale to fill the terminal width by default, while **Manuscript** keeps your reading column centered (`80` or `120`). Pressing **`Space l w`** (cycles `80 → 120 → full`) or **`Space l +`** / **`Space l -`** (10-column increments) resizes the active view dynamically.
-- **Mouse Support & Scrollbars:** Left-click top tabs (`1:Manuscript`–`6:Ref`), Stats sub-tabs, Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), split panes (to switch Left/Right focus), `col:` / `follow:` badges, layer toggles, list rows, Command Palette rows, Story Bible relationship branches, and Story Bible asset rows (click once to select and preview its inline thumbnail, click again to open the Lightbox; click outside the Lightbox to close); scroll with the mouse wheel over Manuscript prose, Reference panes, Story Bible directories/dossiers/relationship trees, Outline lists, Stats lists, Search results, and the Asset Lightbox—each scrollable region displays a right-edge `┃`/`│` scrollbar indicator.
+- **Mouse Support & Scrollbars:** Left-click top tabs (`1:Manuscript`–`6:Ref`), Stats sub-tabs, Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), split panes (to switch Left/Right focus), any paragraph in Manuscript or Reference `1·Prose` (to move the `▌ ` cursor directly to it without jumping scroll), `col:` / `follow:` badges, layer toggles, list rows, Command Palette rows, Story Bible relationship branches, and Story Bible asset rows (click once to select and preview its inline thumbnail, click again to open the Lightbox; click outside the Lightbox to close); scroll with the mouse wheel over Manuscript prose, Reference panes, Story Bible directories/dossiers/relationship trees, Outline lists, Stats lists, Search results, and the Asset Lightbox—each scrollable region displays a right-edge `┃`/`│` scrollbar indicator.
 - **Borderless Surface Blocks & Configurable Derived Themes:** Panels and full-bleed toolbars use clean gutter separation and solid surface tones derived mathematically from a few seed colors (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, or custom hex overrides via `studio.theme` in `.novel.json` / `config.json`). Switch themes live via the Command Palette (`Ctrl+P` → type `theme`) or unified command bar (`:theme:nord`).
 - **4-Level Progress Strip:** Always displays explicit completion across **`Scene`** (paragraph cursor), **`Chapter`** (words & scenes in chapter), **`Act`** (Act I / II / III progress), and **`Novel`** (global scene & cumulative word count).
 
@@ -66,7 +66,7 @@ novel studio keys migrate --dry-run
 | Mode Pill | Purpose | How to Enter / Exit |
 | :--- | :--- | :--- |
 | **`NORMAL`** | Default browsing, reading, navigation, and `Space` Which-Key menus. Keeps single-key bindings small and predictable (~15 core keys, zero required `Alt+` chords). | Default on launch · `Esc` from any other mode |
-| **`INSERT`** | In-place prose editor (`textarea`), full-scene / clean-sheet rewrite editor, or interactive Story Bible / Outline `huh` form. All printable keys go straight into your text buffer; `Ctrl+S` saves, `Esc` cancels (or pauses without discarding during a scene rewrite). | `i` (edit active paragraph/form or resume paused rewrite), `o` / `O` (insert ¶ below/above), `Space r w` / `Space r c` (scene rewrite) · `Esc` or `Ctrl+S` exits |
+| **`INSERT`** | In-place prose editor (`textarea`), full-scene / clean-sheet rewrite editor, or interactive Story Bible / Outline `huh` form. All printable keys go straight into your text buffer; `Ctrl+S` saves, `Esc` cancels (or pauses without discarding during a scene rewrite). | `Enter` / `i` (edit active paragraph or resume paused rewrite; `i` for Story Bible / Outline forms), `o` / `O` (insert ¶ below/above), `Space r w` / `Space r c` (scene rewrite) · `Esc` or `Ctrl+S` exits |
 | **`REVIEW`** | Fast pacing & revision pass in Manuscript view with single-key paragraph tagging (`s` `SLOW`, `u` `CONFUSING`, `y` `CLUNKY`, `c` comment, `r` resolve, `x`/`Bksp` clear, `n`/`p` jump tags). Comments remain visible. | `v` (or `Space c v`) in Manuscript · `Esc` or `v` exits |
 | **`COMMAND`** | Active while typing in the unified `:` command/jump bar, `Ctrl+P` / `Space Space` Command Palette, `/` search or Bible filter input, or inline comment/creation prompts. | `:`, `Ctrl+P`, `Space Space`, `/`, or prompt actions · `Enter` submits, `Esc` cancels |
 
@@ -84,7 +84,7 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | **`Space l t`** | `:tags` | `tags` *(default ON)* | [`comments`](../pkg/comments/review.go) | Toggles paragraph review tags (`SLOW`, `CONFUSING`, `CLUNKY`) in the right margin (or inline when narrow). |
 | **`Space l l`** | `:lint` | `lint` *(default OFF)* | [`AnalyzeNative`](../pkg/lint/native.go) | On-demand fiction diagnostics (filter words/1k, `-ly` adverbs/1k, crutch words, AI-tell pattern hits). |
 | **`v`** / **`Space c v`** | — *(use `v`, `Space c v`, or `Ctrl+P`)* | `quick review` | [`comments`](../pkg/comments/review.go) | Enters **`REVIEW`** mode for single-key paragraph tagging (`s`/`u`/`y`) and comments (`c`). |
-| **`Space l z`** | `:zen` | `zen` | Manuscript View | **Zen Mode** — strips all bars, progress strips, cards, drawers, and overlay layers to show only centered manuscript prose (when paired with `REVIEW` mode, review tags and comments remain visible). |
+| **`Space l z`** | `:zen` | `zen` | Active View | **Zen Mode** — strips top/bottom bars, progress strips, scene cards, drawers, scrollbars, and overlay layers from the active view while preserving Split mode (when paired with `REVIEW` mode, review tags and comments remain visible). |
 
 ---
 
@@ -105,8 +105,10 @@ Every `NORMAL` binding works reliably across Linux, macOS, and Windows terminals
 | `}`, `{` | Next / previous **chapter** |
 | `)` / `>`, `(` / `<` | Next / previous **act** (`Act I` / `II` / `III`) |
 | `Ctrl+H`, `Ctrl+L` | Focus **Left** (Reference) / **Right** (Manuscript) pane in Dual-Pane Split mode |
-| `Enter` | Inspect active paragraph's entity in Story Bible, follow selected graph link, or open selected chapter/hit |
-| `i` | Enter **`INSERT`** mode: edit active paragraph in-place, or open interactive `huh` form for Bible entity / Outline Scene Sheet |
+| `Tab`, `Shift+Tab` | Flip **Left/Right** pane focus when Dual-Pane Split is active; cycle views forward / backward when Split is closed |
+| `Enter` | Edit active paragraph (or resume paused rewrite) in Manuscript; follow selected graph link in Story Bible; open selected scene/chapter/hit in Outline, Stats, and Search (safe no-op in Left Reference pane) |
+| `i` | Enter **`INSERT`** mode: alias for `Enter` in Manuscript (edit active paragraph or resume paused rewrite), or open interactive `huh` form for Story Bible note / Outline Scene Sheet |
+| `K` | Inspect active paragraph's entity in Story Bible (also `Space v e` / `:inspect`) |
 | `o`, `O` | Enter **`INSERT`** mode: insert a new paragraph **below** (`o`) or **above** (`O`) active paragraph |
 | `v` | Toggle **`REVIEW`** mode (Quick Review) in Manuscript view |
 | `/` | Search manuscript (or live-filter Story Bible entities when in Bible view) |
@@ -117,7 +119,7 @@ Every `NORMAL` binding works reliably across Linux, macOS, and Windows terminals
 | `q` / `Ctrl+C` | Quit |
 
 **View-Local `NORMAL` Keys:**
-- **Reference Pane (Left pane focused in split mode, or standalone `reference` view):** `1`/`2`/`3` switches Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), `d` toggles word-level diff, `y` toggles semantic paragraph auto-sync, `[` / `]` cycles baseline snapshots and `pre-edit`, `j`/`k` (plus `↑`/`↓`, `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp`, `g`/`G`) scrolls prose/context or selects open feedback, `r` resolves the selected open comment in `2·Feedback`, and `p` (modal mode) opens the Asset Lightbox from `3·Context`.
+- **Reference Pane (Left pane focused in split mode, or standalone `reference` view):** `1`/`2`/`3` switches Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), `d` toggles word-level diff, `y` toggles semantic paragraph auto-sync, `[` / `]` cycles baseline snapshots and `pre-edit`, `j`/`k`/`↑`/`↓` steps paragraphs in `1·Prose` (moving `▌ `), selects items in `2·Feedback`, or scrolls lines in `3·Context` / Bridge Context, `Ctrl+D`/`PgDn` and `Ctrl+U`/`PgUp` page paragraphs/items, `0`/`Home`/`g` and `$`/`End`/`G` jump to first/last paragraph (or top/bottom), `Ctrl+J`/`Ctrl+K` *(or `Alt+↓`/`Alt+↑`)* fine-scrolls lines without moving `▌ `, `r` resolves the selected open comment in `2·Feedback`, and `p` (modal mode) opens the Asset Lightbox from `3·Context`.
 - **Story Bible:** `x` expands/collapses the Relationships graph tree, `]` / `[` selects next/prev linked entity, `Enter` follows the link, `Backspace` steps back in link history, `/` filters entities, and `p` (modal mode) opens the Asset Lightbox for the selected asset.
 - **Outline:** `m` toggles between Split Dramaturgy and the 3-column Act Corkboard; `p` (modal mode) opens the Asset Lightbox for the selected scene.
 - **Stats:** `m` switches between `1·Overview & Pacing` and `2·Trends & Snapshots`; `x` expands/collapses all chapter bars; `Enter` opens the selected chapter in Manuscript view.
@@ -129,7 +131,7 @@ Pressing **`Space`** in `NORMAL` mode displays a live **Which-Key** footer bar g
 | Sequence | Group / Action |
 | :--- | :--- |
 | `Space Space` | Open global **Command Palette** |
-| **`Space v`** | **Views:** `m` Manuscript · `b` Story Bible · `o` Outline · `s` Stats · `f` Search · `r` Reference |
+| **`Space v`** | **Views:** `m` Manuscript · `b` Story Bible · `o` Outline · `s` Stats · `f` Search · `r` Reference · `e` Inspect Entity in Paragraph |
 | **`Space l`** | **Layers & Layout:** `e` Entities · `a` Attribution · `c` Comments · `t` Review Tags · `l` Craft Lint · `z` Zen Mode · `s` Chapter Spine Rail · `w` Cycle Width (`80→120→full`) · `+`/`=` Widen · `-` Narrow · `f` Toggle Follow |
 | **`Space r`** | **Rewrite & Reference:** `s` Toggle Split · `w` Full-Scene Rewrite · `c` Clean-Sheet Rewrite · `d` Toggle Word Diff · `y` Toggle Auto-Sync · `b` Cycle Baseline · `k` Stash ¶ to Darlings · `1` Prose Tab · `2` Feedback Tab · `3` Context Tab |
 | **`Space a`** | **Assets:** `p` Preview Lightbox (`:asset`) · `o` Open Externally (`:open-asset`) · `n` Next Asset · `b` Previous Asset |
@@ -154,14 +156,19 @@ Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jum
 - **Navigation & Review Jumps:** `start`, `end`, `ch2` (or `c2`), `2.1` (chapter.scene), `#5` (or `5` / `s5`), `act2` (or `a2`), `p8` (or `¶8`, `:8`), `tag` / `next-tag` / `review` (next tagged ¶), `prev-tag`, `slow`, `confusing`, `clunky`.
 - **Views & Layout Commands:** `:manuscript`, `:bible`, `:outline`, `:stats`, `:search`, `:reference` (or `:ref`), `:corkboard`, `:entities`, `:attribution`, `:comments`, `:tags`, `:lint`, `:zen`, `:spine` (or `:toc`), `:width`, `:follow`.
 - **Rewrite & Reference Commands:** `:split`, `:nosplit`, `:rewrite`, `:clean`, `:diff`, `:sync`, `:baseline`, `:compare <auto|pre-edit|latest|<snapshot>>`, `:darling`, `:w` (save active draft), `:q!` (discard unsaved rewrite draft).
-- **Actions & Themes:** `:comment`, `:resolve`, `:new-scene`, `:new-note`, `:link-asset`, `:asset`, `:open-asset`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
+- **Actions & Themes:** `:inspect`, `:comment`, `:resolve`, `:new-scene`, `:new-note`, `:link-asset`, `:asset`, `:open-asset`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
 
 ### 5. `INSERT` & `REVIEW` Mode Shortcuts
 
 - **`INSERT` (Prose Editor, Scene Rewrite & `huh` Forms):**
   - `Ctrl+S` *(or `Alt+Enter`)* — Save human-attributed edit/rewrite/form (acquires cooperative lock lease, creates a session snapshot before first save, records 2D `Author × human` / `human_edited_ai` attribution).
-  - `Esc` — Cancel single-paragraph/form edit and return to `NORMAL`; during a **Full-Scene** or **Clean-Sheet Rewrite**, pauses the editor without discarding your draft and displays `[MODIFIED]` (press `i` or `Space r w` to resume, `:w` / `Space b w` to save, or `:q!` / `Space b x` to discard).
-  - `Ctrl+B` *(or `Alt+B`)* / `Ctrl+T` *(or `Alt+I`)* — Insert `**bold**` or `*italic*` Markdown formatting markers inside the prose editor.
+  - `Esc` — Cancel single-paragraph/form edit and return to `NORMAL`; during a **Full-Scene** or **Clean-Sheet Rewrite**, pauses the editor without discarding your draft and displays `[MODIFIED]` (press `Enter`, `i`, or `Space r w` to resume, `:w` / `Space b w` to save, or `:q!` / `Space b x` to discard).
+  - `Alt+←` / `Alt+→` *(or `Alt+b` / `Alt+f`)* — Jump backward / forward by **word** (crosses line breaks; also works in `huh` forms).
+  - `Ctrl+←` / `Ctrl+→` — Jump backward / forward by **sentence** (abbreviation- and dialogue-aware).
+  - `Ctrl+↑` / `Ctrl+↓` — Jump backward / forward by **paragraph**.
+  - `Alt+Backspace` / `Ctrl+Backspace` / `Ctrl+W` and `Alt+Delete` / `Ctrl+Delete` / `Alt+d` — Delete word backward / forward.
+  - `Ctrl+B` / `Ctrl+T` *(or `Alt+I`)* — Insert `**bold**` or `*italic*` Markdown formatting markers inside the prose editor (`Alt+b` is freed for word-left).
+  - All editor motion and word-delete shortcuts are configurable via `studio.keybindings` (`editor_word_left`, `editor_word_right`, `editor_sentence_left`, `editor_sentence_right`, `editor_para_up`, `editor_para_down`, `editor_delete_word_back`, `editor_delete_word_fwd`).
   - `Tab` / `Shift+Tab`, `←` / `→` — Navigate `huh` form fields and `Select`/`Confirm` widgets.
   - `Ctrl+P` — Open the Command Palette without leaving `INSERT` for safe toggles.
 - **`REVIEW` (Quick Review Mode):**
@@ -181,17 +188,17 @@ When revising a chapter, `novel studio` lets you compare a baseline draft side-b
 - **Toggle Dual-Pane Split (`Space r s` / `:split`, `:nosplit` to close, or `--compare <ref>` on launch):** Opens the Reference Pane on the left and your live Manuscript on the right (requires terminal width `>= 100` columns; automatically closes the Chapter Spine Rail while open).
 - **Full-Scene Rewrite (`Space r w` / `:rewrite`):** Opens Dual-Pane Split (when wide enough) and loads the entire active scene's Markdown into the right-pane editor while pinning the baseline in the left Reference Pane.
 - **Clean-Sheet Rewrite (`Space r c` / `:clean`):** Opens a blank right-pane editor next to the Reference Pane so you can redraft the scene fresh without editing inline over old phrasing (saving an empty clean-sheet buffer is blocked to prevent accidental scene wipes).
-- **Pause-Without-Discarding (`Esc` + `[MODIFIED]`):** Pressing `Esc` during a Full-Scene or Clean-Sheet Rewrite blurs the editor back to `NORMAL` mode **without discarding your unsaved draft**, showing a **`[MODIFIED]`** indicator in the live pane header. While paused, you can focus the Reference Pane (`Ctrl+H`), inspect feedback, check the Story Bible, or run commands; press `i` or `Space r w` to resume right where you left off.
+- **Pause-Without-Discarding (`Esc` + `[MODIFIED]`):** Pressing `Esc` during a Full-Scene or Clean-Sheet Rewrite blurs the editor back to `NORMAL` mode **without discarding your unsaved draft**, showing a **`[MODIFIED]`** indicator in the live pane header. While paused, you can focus the Reference Pane (`Tab` / `Ctrl+H`), inspect feedback, check the Story Bible, or run commands; press `Enter`, `i`, or `Space r w` to resume right where you left off.
 - **Save & Safe Discard (`Space b w` / `:w`, `Space b x` / `:q!`):** Save a paused or active rewrite draft with `Space b w` / `:w` (or `Ctrl+S` in `INSERT`). Discard an unsaved draft with `Space b x` / `:q!`—if the buffer is dirty, Studio prompts for explicit confirmation (`y` to discard, any other key to keep).
 
 ### 2. Reference Pane Capabilities & Layout
 
 - **Three Sub-Tabs (`1·Prose`, `2·Feedback`, `3·Context`):** Switch via `Space r 1`/`2`/`3`, clicking the tab header, or pressing `1`/`2`/`3` when the Reference Pane is focused:
-  - **`1·Prose`:** Displays the resolved baseline scene with word-count delta and optional inline word-level diff.
+  - **`1·Prose`:** Renders the resolved baseline scene with identical Manuscript typography on the clean canvas surface—centered reading column, `▌ ` active-paragraph bar, `FgBright` highlight contrast, inline bold/italic, `entities` highlights, vertically centered scroll, overflow scroll footer, word-count delta, and optional inline word-level `[DIFF]` strikethrough preserving `▌ `.
   - **`2·Feedback`:** Lists open comments and review feedback for the current scene; navigate with `j`/`k` and resolve directly with `r`.
   - **`3·Context`:** Displays the scene's dramaturgy sheet, **`ASSETS · THIS SCENE (N)`** linked to the scene, and **Curated Darlings** archived for the chapter (and other chapters).
-- **Word-Level Diff (`Space r d` / `:diff` / `--diff`):** Toggles inline word-level diffing (`[DIFF]`) between the baseline scene and your live prose (including live unsaved rewrite text).
-- **Semantic Paragraph Alignment (`Space r y` / `:sync`):** Keeps the Reference Pane scrolled to the baseline paragraph semantically aligned with your active paragraph (`[SYNC]`). Manual scrolling pauses alignment until you toggle sync or change scenes.
+- **Word-Level Diff (`Space r d` / `:diff` / `--diff`):** Toggles inline word-level diffing (`[DIFF]`) between the baseline scene and your live prose (including live unsaved rewrite text) while preserving the `▌ ` active-paragraph marker.
+- **Semantic Paragraph Alignment (`Space r y` / `:sync`):** Keeps the Reference Pane's `▌ ` active-paragraph highlight and vertically centered scroll aligned live with your active paragraph (`[SYNC]`) both while browsing and while editing in **Full-Scene** (`Space r w`) or **Clean-Sheet** (`Space r c`) rewrites. Manual scrolling or paragraph stepping pauses alignment until you toggle sync or change scenes.
 - **Baseline Pinning (`Space r b` / `:baseline` / `:compare <ref>` / `--compare <ref>`):** Cycle through project snapshots (newest first) and `pre-edit` with `Space r b` (or `[` / `]` in the Reference Pane), pin a specific target with `:compare auto|pre-edit|latest|<snapshot>`, or search `Compare Snapshot: <name>` in the `Ctrl+P` Command Palette.
 - **Curated Darlings Archival (`Space r k` / `:darling`):** Stashes the active paragraph into `darlings.json` with chapter metadata so cut passages remain browsable under `3·Context`.
 - **New-Scene Bridge Context:** When you are working on a newly created scene that does not exist in the selected baseline snapshot, `1·Prose` automatically displays **Bridge Context**—the final paragraphs of the previous scene and opening paragraphs of the next scene—to keep voice and continuity anchored.
@@ -199,7 +206,7 @@ When revising a chapter, `novel studio` lets you compare a baseline draft side-b
 
 ### 3. Left / Right Pane Focus & Local Reference Shortcuts
 
-- **Switch Focus:** Press **`Ctrl+H`** to focus the Left Reference Pane, **`Ctrl+L`** to return to the Right Manuscript Pane, or **left-click** either pane.
+- **Switch Focus:** Press **`Tab`** / **`Shift+Tab`** (flips Left/Right panes in split mode), **`Ctrl+H`** (Left Reference Pane), **`Ctrl+L`** (Right Manuscript Pane), or **left-click** either pane (clicking any paragraph in `1·Prose` also moves `▌ ` directly to that paragraph without jumping scroll).
 - **Reference Pane Local Keys** (active when the Left Reference Pane is focused in split mode, or in standalone `novel studio reference`):
 
 | Key | Action |
@@ -208,8 +215,11 @@ When revising a chapter, `novel studio` lets you compare a baseline draft side-b
 | `d` | Toggle inline word-level diff (`[DIFF]`) |
 | `y` | Toggle semantic paragraph auto-sync (`[SYNC]`) |
 | `[`, `]` | Cycle baseline backward / forward across snapshots and `pre-edit` |
-| `j` / `↓`, `k` / `↑` | Scroll Reference prose/context (or move selection in `2·Feedback`) |
-| `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp`, `g`/`G` | Page scroll or jump to top / bottom of Reference pane |
+| `j` / `↓`, `k` / `↑` | Step active paragraph (`▌ `) in `1·Prose`, move selection in `2·Feedback`, or scroll lines in `3·Context` / Bridge Context |
+| `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp` | Page paragraphs in `1·Prose` (or page items/lines in `2·Feedback` / `3·Context`) |
+| `0`/`Home`/`g`, `$`/`End`/`G` | Jump to first / last paragraph in `1·Prose` (or top / bottom in `2·Feedback` / `3·Context`) |
+| `Ctrl+J`/`Alt+↓`, `Ctrl+K`/`Alt+↑` | Fine-scroll 1 line down / up without moving the `▌ ` cursor |
+| `Enter` | Safe no-op in Left Reference pane (avoids unintended manuscript edits while reading baseline) |
 | `r` | Resolve selected open comment (in `2·Feedback`) |
 | `p` | Open Asset Lightbox for the active scene's linked assets (modal mode, in `3·Context`) |
 

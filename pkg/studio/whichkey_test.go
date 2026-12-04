@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/lock"
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
@@ -827,6 +829,783 @@ func TestRenderReviewRegressionsPalettePrecedenceZenHelp80ColAndShortHeight(t *t
 	}))
 	if strings.Contains(wkInEdit, "Esc cancel") {
 		t.Fatalf("expected Which-Key bar suppressed during EditMode:\n%s", wkInEdit)
+	}
+}
+
+func TestUpdatedModalDefaultsAndEditorMotionActions(t *testing.T) {
+	t.Parallel()
+
+	modal := NewKeyMapWithPreset(KeymapPresetModal, nil)
+
+	if !modal.MatchesDirect("open_selection", "enter") {
+		t.Fatalf("expected modal open_selection bound to enter, got %v", modal.BindingsFor("open_selection"))
+	}
+	if !modal.MatchesDirect("insert", "i") {
+		t.Fatalf("expected modal insert bound to i, got %v", modal.BindingsFor("insert"))
+	}
+	if !modal.MatchesDirect("inspect", "K") {
+		t.Fatalf("expected modal inspect bound to K, got %v", modal.BindingsFor("inspect"))
+	}
+	if modal.MatchesDirect("inspect", "enter") {
+		t.Fatalf("expected modal inspect NOT bound to enter, got %v", modal.BindingsFor("inspect"))
+	}
+	if action, ok := modal.MatchLeaderSequence([]string{"space", "v", "e"}); !ok || action != actionInspect {
+		t.Fatalf("sequence space v e -> (%q, %v), want (%q, true)", action, ok, actionInspect)
+	}
+	if !modal.MatchesDirect("toggle_pane_focus", "tab") || !modal.MatchesDirect("toggle_pane_focus", "shift+tab") {
+		t.Fatalf(
+			"expected modal toggle_pane_focus bound to tab and shift+tab, got %v",
+			modal.BindingsFor("toggle_pane_focus"),
+		)
+	}
+	if !modal.MatchesDirect("next_view", "tab") {
+		t.Fatalf("expected modal next_view bound to tab, got %v", modal.BindingsFor("next_view"))
+	}
+	if !modal.MatchesDirect("prev_view", "shift+tab") {
+		t.Fatalf("expected modal prev_view bound to shift+tab, got %v", modal.BindingsFor("prev_view"))
+	}
+	if !modal.MatchesDirect("editor_bold", "ctrl+b") || modal.MatchesDirect("editor_bold", "alt+b") {
+		t.Fatalf("expected modal editor_bold bound to ctrl+b and NOT alt+b, got %v", modal.BindingsFor("editor_bold"))
+	}
+
+	wantEditorBindings := map[string][]string{
+		"editor_word_left":        {"alt+left", "alt+b"},
+		"editor_word_right":       {"alt+right", "alt+f"},
+		"editor_sentence_left":    {"ctrl+left"},
+		"editor_sentence_right":   {"ctrl+right"},
+		"editor_para_up":          {"ctrl+up"},
+		"editor_para_down":        {"ctrl+down"},
+		"editor_delete_word_back": {"alt+backspace", "ctrl+backspace", "ctrl+w"},
+		"editor_delete_word_fwd":  {"alt+delete", "ctrl+delete", "alt+d"},
+	}
+	for id, wantKeys := range wantEditorBindings {
+		got := modal.BindingsFor(id)
+		if !slices.Equal(got, wantKeys) {
+			t.Fatalf("modal %s bindings = %v, want %v", id, got, wantKeys)
+		}
+		for _, k := range wantKeys {
+			if !modal.MatchesDirect(id, k) {
+				t.Fatalf("expected modal %s to match direct key %q", id, k)
+			}
+		}
+	}
+
+	classic := NewKeyMapWithPreset(KeymapPresetClassic, nil)
+	if !classic.MatchesDirect("open_selection", "enter") {
+		t.Fatalf("expected classic open_selection bound to enter, got %v", classic.BindingsFor("open_selection"))
+	}
+	if !classic.MatchesDirect("inspect", "i") || classic.MatchesDirect("inspect", "enter") {
+		t.Fatalf("expected classic inspect bound to i (not enter), got %v", classic.BindingsFor("inspect"))
+	}
+	if !classic.MatchesDirect("insert", "E") {
+		t.Fatalf("expected classic insert bound to E, got %v", classic.BindingsFor("insert"))
+	}
+	if !classic.MatchesDirect("editor_bold", "ctrl+b") || classic.MatchesDirect("editor_bold", "alt+b") {
+		t.Fatalf(
+			"expected classic editor_bold bound to ctrl+b and NOT alt+b, got %v",
+			classic.BindingsFor("editor_bold"),
+		)
+	}
+	if !classic.MatchesDirect("editor_word_left", "alt+left") || !classic.MatchesDirect("editor_word_left", "alt+b") {
+		t.Fatalf(
+			"expected classic editor_word_left bound to alt+left and alt+b, got %v",
+			classic.BindingsFor("editor_word_left"),
+		)
+	}
+
+	hasClassicOpen := false
+	for _, group := range classic.FullHelp() {
+		for _, b := range group {
+			if b.Help().Key == "↵" && b.Help().Desc == "open" {
+				hasClassicOpen = true
+			}
+		}
+	}
+	if !hasClassicOpen {
+		t.Fatalf("expected classic FullHelp() to include OpenSelection (↵ open)")
+	}
+
+	for _, entry := range BuildPaletteEntries(modal, nil) {
+		if strings.HasPrefix(entry.ActionID, "editor_") {
+			t.Fatalf("expected editor_* action %q omitted from Command Palette", entry.ActionID)
+		}
+	}
+
+	_, rep := MigrateStudioKeybindings(core.StudioConfig{
+		Keybindings: map[string][]string{
+			"toggle_pane_focus":    {"tab", "ctrl+l"},
+			"editor_sentence_left": {"ctrl+left", "j"},
+		},
+	}, KeymapPresetModal)
+	if len(rep.Collisions) != 0 {
+		t.Fatalf("expected zero collisions for toggle_pane_focus and editor_sentence_left, got %+v", rep.Collisions)
+	}
+	if !isModalNonGlobalAction(actionTogglePaneFocus) {
+		t.Fatalf("expected toggle_pane_focus to be marked non-global in modal collision checks")
+	}
+
+	unboundPane := NewKeyMapWithPreset(KeymapPresetModal, map[string][]string{
+		"toggle_pane_focus": {},
+	})
+	if unboundPane.TogglePaneFocus.Enabled() || len(unboundPane.BindingsFor("toggle_pane_focus")) != 0 {
+		t.Fatalf("expected explicit empty toggle_pane_focus override to disable TogglePaneFocus")
+	}
+	if !unboundPane.NextView.Enabled() || !unboundPane.MatchesDirect("next_view", "tab") ||
+		!unboundPane.PrevView.Enabled() || !unboundPane.MatchesDirect("prev_view", "shift+tab") {
+		t.Fatalf("expected NextView/PrevView to remain enabled when toggle_pane_focus is unbound")
+	}
+
+	if got := modal.OpenSelection.Help().Key; got != "↵" {
+		t.Fatalf("modal OpenSelection.Help().Key = %q, want ↵", got)
+	}
+	if got := modal.TogglePaneFocus.Help().Key; got != "Tab" {
+		t.Fatalf("modal TogglePaneFocus.Help().Key = %q, want Tab", got)
+	}
+	if got := modal.Inspect.Help().Key; got != "K" {
+		t.Fatalf("modal Inspect.Help().Key = %q, want K", got)
+	}
+	if got := modal.Edit.Help().Key; got != "↵/i" {
+		t.Fatalf("modal Edit.Help().Key = %q, want ↵/i", got)
+	}
+	if got := classic.Inspect.Help().Key; got != "i" {
+		t.Fatalf("classic Inspect.Help().Key = %q, want i", got)
+	}
+	if got := classic.OpenSelection.Help().Key; got != "↵" {
+		t.Fatalf("classic OpenSelection.Help().Key = %q, want ↵", got)
+	}
+	if classic.TogglePaneFocus.Enabled() {
+		t.Fatalf("expected classic TogglePaneFocus disabled by default")
+	}
+
+	editorFieldKeys := map[string][]string{
+		actionEditorWordLeft:       modal.EditorWordLeft.Keys(),
+		actionEditorWordRight:      modal.EditorWordRight.Keys(),
+		actionEditorSentenceLeft:   modal.EditorSentenceLeft.Keys(),
+		actionEditorSentenceRight:  modal.EditorSentenceRight.Keys(),
+		actionEditorParaUp:         modal.EditorParaUp.Keys(),
+		actionEditorParaDown:       modal.EditorParaDown.Keys(),
+		actionEditorDeleteWordBack: modal.EditorDeleteWordBack.Keys(),
+		actionEditorDeleteWordFwd:  modal.EditorDeleteWordFwd.Keys(),
+	}
+	for id, got := range editorFieldKeys {
+		if !slices.Equal(got, wantEditorBindings[id]) {
+			t.Fatalf("modal struct binding %s Keys() = %v, want %v", id, got, wantEditorBindings[id])
+		}
+	}
+
+	for raw, want := range map[string]string{
+		"ctrl+backspace": "ctrl+backspace",
+		"ctrl+bksp":      "ctrl+backspace",
+		"ctrl+delete":    "ctrl+delete",
+		"ctrl+del":       "ctrl+delete",
+	} {
+		if got := normalizeKeyToken(raw); got != want {
+			t.Fatalf("normalizeKeyToken(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func setupModalKeybindTestSnapshot(t *testing.T) (*storage.Project, *DataSnapshot) {
+	t.Helper()
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	proj.Manifest.ChapterTitles[ch1] = "Clockwork Dawn"
+	chEmpty, err := proj.CreateChapter("Blank Interlude", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch3, err := proj.CreateChapter("Harbor Fog", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = proj.SaveManifest()
+
+	sc1 := makeTestScene(ch1, 1, 1, "Arrival", []string{
+		"Clara walked onto the platform of Blackwood Station as the bell tolled.",
+		"Fog curled silently around the iron stanchions in the dark.",
+	})
+	if _, err := proj.SaveChapter(ch1, []core.Scene{sc1}); err != nil {
+		t.Fatal(err)
+	}
+	_ = chEmpty
+	sc3 := makeTestScene(ch3, 3, 1, "Harbor Quays", []string{
+		"Clara watched salt wind sweep past the silent harbor cranes.",
+	})
+	if _, err := proj.SaveChapter(ch3, []core.Scene{sc3}); err != nil {
+		t.Fatal(err)
+	}
+
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = bible.UpsertNote(proj, g, core.Note{
+		ID:    "char-clara",
+		Type:  core.NoteTypeCharacter,
+		Title: "Clara",
+		Body:  "Protagonist horologist.",
+	})
+	_, _ = bible.UpsertNote(proj, g, core.Note{
+		ID:    "loc-blackwood",
+		Type:  core.NoteTypeLocation,
+		Title: "Blackwood Station",
+		Body:  "Foggy rail terminus.",
+	})
+	_, _ = bible.AddOrUpdateEdge(proj, g, core.Edge{
+		From:     "char-clara",
+		To:       "loc-blackwood",
+		Category: core.EdgeRelationship,
+		Label:    "works at",
+	})
+
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proj, snap
+}
+
+func TestModalEnterEditsKInspectsAndTabSwitchesPaneOrView(t *testing.T) {
+	t.Parallel()
+	proj, snap := setupModalKeybindTestSnapshot(t)
+
+	sendLeader := func(m *Model, keys ...rune) {
+		m.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+		for _, r := range keys {
+			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+	}
+	sendColon := func(m *Model, cmd string) {
+		m.Update(tea.KeyPressMsg{Code: ':', Text: ":"})
+		for _, r := range cmd {
+			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	}
+
+	m := NewModel(snap, Options{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		Layers:       DefaultLayers(),
+		Width:        130,
+		Height:       28,
+	})
+
+	// 1. Modal Enter in Manuscript enters EditParagraph (ModeInsert), resumes paused rewrite,
+	// and starts EditInsertBelow on an empty scene.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().EditMode != EditParagraph || m.State().Mode != ModeInsert {
+		t.Fatalf("modal Enter in Manuscript: EditMode=%v Mode=%v, want EditParagraph/ModeInsert",
+			m.State().EditMode, m.State().Mode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().EditMode != EditNone || m.State().Mode != ModeNormal {
+		t.Fatalf("Esc after Enter edit: EditMode=%v Mode=%v, want EditNone/ModeNormal",
+			m.State().EditMode, m.State().Mode)
+	}
+
+	// Start scene rewrite, Esc to pause, then Enter resumes it.
+	sendLeader(m, 'r', 'w')
+	if m.State().EditMode != EditScene || m.State().DraftPaused {
+		t.Fatalf("Space r w: EditMode=%v DraftPaused=%v, want EditScene/false",
+			m.State().EditMode, m.State().DraftPaused)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.State().DraftPaused || m.State().Mode != ModeNormal {
+		t.Fatalf("Esc in EditScene: DraftPaused=%v Mode=%v, want true/ModeNormal",
+			m.State().DraftPaused, m.State().Mode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().DraftPaused || m.State().EditMode != EditScene || m.State().Mode != ModeInsert {
+		t.Fatalf("Enter on paused rewrite: EditMode=%v DraftPaused=%v Mode=%v, want EditScene/false/ModeInsert",
+			m.State().EditMode, m.State().DraftPaused, m.State().Mode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	sendColon(m, "q!")
+	sendColon(m, "nosplit")
+
+	// Empty scene (scene index 1): Enter starts EditInsertBelow.
+	m.jumpToSceneIndex(1, 0)
+	if len(m.snap.Scenes[1].Scene.Paragraphs) != 0 {
+		t.Fatalf("test setup sanity: expected empty scene at index 1")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().EditMode != EditInsertBelow || m.State().Mode != ModeInsert {
+		t.Fatalf("modal Enter on empty scene: EditMode=%v Mode=%v, want EditInsertBelow/ModeInsert",
+			m.State().EditMode, m.State().Mode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.jumpToSceneIndex(0, 0)
+
+	// 2. Modal Enter in non-Manuscript views: Bible, Outline, Search, Stats.
+	m.switchView(ViewBible)
+	m.state.NoteIdx = m.snap.FindNoteIndex("char-clara")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if got := m.snap.Notes[m.State().NoteIdx].ID; got != "loc-blackwood" {
+		t.Fatalf("modal Enter in Bible: NoteID=%q, want loc-blackwood", got)
+	}
+
+	m.switchView(ViewOutline)
+	m.state.OutlineIdx = 2
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().View != ViewManuscript || m.State().SceneIdx != 2 {
+		t.Fatalf("modal Enter in Outline: View=%s SceneIdx=%d, want manuscript/2",
+			m.State().View, m.State().SceneIdx)
+	}
+
+	m.switchView(ViewSearch)
+	m.state.SearchQuery = "Harbor"
+	m.state.SearchIdx = 0
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().View != ViewManuscript || m.State().SceneIdx != 2 {
+		t.Fatalf("modal Enter in Search: View=%s SceneIdx=%d, want manuscript/2",
+			m.State().View, m.State().SceneIdx)
+	}
+
+	m.jumpToSceneIndex(0, 0)
+	m.switchView(ViewStats)
+	m.state.StatsTab = 0
+	m.state.StatsChapIdx = 2
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().View != ViewManuscript || m.snap.Scenes[m.State().SceneIdx].ChapterNum != 3 {
+		t.Fatalf("modal Enter in Stats: View=%s ChapterNum=%d, want manuscript/3",
+			m.State().View, m.snap.Scenes[m.State().SceneIdx].ChapterNum)
+	}
+	m.jumpToSceneIndex(0, 0)
+
+	// 3. K, Space v e, and :inspect in Manuscript and Reference view.
+	assertInspectsClara := func(label string, trigger func()) {
+		t.Helper()
+		trigger()
+		if m.State().View != ViewBible {
+			t.Fatalf("%s: expected ViewBible, got %s (banner=%q)", label, m.State().View, m.State().StatusBanner)
+		}
+		if got := m.snap.Notes[m.State().NoteIdx].ID; got != "char-clara" {
+			t.Fatalf("%s: NoteID=%q, want char-clara", label, got)
+		}
+	}
+	assertInspectsClara("Manuscript K", func() {
+		m.switchView(ViewManuscript)
+		m.jumpToSceneIndex(0, 0)
+		m.Update(tea.KeyPressMsg{Code: 'K', Text: "K"})
+	})
+	assertInspectsClara("Manuscript Space v e", func() {
+		m.switchView(ViewManuscript)
+		m.jumpToSceneIndex(0, 0)
+		sendLeader(m, 'v', 'e')
+	})
+	assertInspectsClara("Manuscript :inspect", func() {
+		m.switchView(ViewManuscript)
+		m.jumpToSceneIndex(0, 0)
+		sendColon(m, "inspect")
+	})
+
+	// Paragraph 1 has no entities -> stays in ViewManuscript with "no entities" banner.
+	m.switchView(ViewManuscript)
+	m.jumpToSceneIndex(0, 1)
+	for _, tc := range []struct {
+		name string
+		run  func()
+	}{
+		{"K", func() { m.Update(tea.KeyPressMsg{Code: 'K', Text: "K"}) }},
+		{"Space v e", func() { sendLeader(m, 'v', 'e') }},
+		{":inspect", func() { sendColon(m, "inspect") }},
+	} {
+		m.state.StatusBanner = ""
+		tc.run()
+		if m.State().View != ViewManuscript || !strings.Contains(m.State().StatusBanner, "no entities") {
+			t.Fatalf("Manuscript empty-entity %s: View=%s Banner=%q, want manuscript + 'no entities'",
+				tc.name, m.State().View, m.State().StatusBanner)
+		}
+	}
+
+	// Reference view K, Space v e, :inspect.
+	assertInspectsClara("Reference K", func() {
+		m.jumpToSceneIndex(0, 0)
+		m.switchView(ViewReference)
+		m.Update(tea.KeyPressMsg{Code: 'K', Text: "K"})
+	})
+	assertInspectsClara("Reference Space v e", func() {
+		m.jumpToSceneIndex(0, 0)
+		m.switchView(ViewReference)
+		sendLeader(m, 'v', 'e')
+	})
+	assertInspectsClara("Reference :inspect", func() {
+		m.jumpToSceneIndex(0, 0)
+		m.switchView(ViewReference)
+		sendColon(m, "inspect")
+	})
+	m.jumpToSceneIndex(0, 1)
+	m.switchView(ViewReference)
+	m.Update(tea.KeyPressMsg{Code: 'K', Text: "K"})
+	if m.State().View != ViewReference || !strings.Contains(m.State().StatusBanner, "no entities") {
+		t.Fatalf("Reference empty-entity K: View=%s Banner=%q, want reference + 'no entities'",
+			m.State().View, m.State().StatusBanner)
+	}
+
+	// 4. Tab / Shift+Tab cycles views when Split is closed.
+	m.switchView(ViewManuscript)
+	m.jumpToSceneIndex(0, 0)
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.State().View != ViewBible {
+		t.Fatalf("Tab with Split closed: View=%s, want bible", m.State().View)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	if m.State().View != ViewManuscript {
+		t.Fatalf("Shift+Tab with Split closed: View=%s, want manuscript", m.State().View)
+	}
+
+	// 5. Tab / Shift+Tab flips FocusPane when Split is open; Enter on PaneLeft is a safe no-op.
+	sendLeader(m, 'r', 's')
+	if !m.State().SplitOpen || m.State().FocusPane != PaneRight {
+		t.Fatalf("Space r s: SplitOpen=%v FocusPane=%v, want true/PaneRight",
+			m.State().SplitOpen, m.State().FocusPane)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.State().View != ViewManuscript || m.State().FocusPane != PaneLeft {
+		t.Fatalf("Tab with Split open: View=%s FocusPane=%v, want manuscript/PaneLeft",
+			m.State().View, m.State().FocusPane)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().EditMode != EditNone || m.State().View != ViewManuscript || m.State().FocusPane != PaneLeft {
+		t.Fatalf("Enter on PaneLeft: EditMode=%v View=%s FocusPane=%v, want EditNone/manuscript/PaneLeft",
+			m.State().EditMode, m.State().View, m.State().FocusPane)
+	}
+	// K still inspects active paragraph's entity even when PaneLeft is focused.
+	m.Update(tea.KeyPressMsg{Code: 'K', Text: "K"})
+	if m.State().View != ViewBible || m.snap.Notes[m.State().NoteIdx].ID != "char-clara" {
+		t.Fatalf("K on Split PaneLeft: View=%s NoteID=%q, want bible/char-clara",
+			m.State().View, m.snap.Notes[m.State().NoteIdx].ID)
+	}
+	m.switchView(ViewManuscript)
+	m.state.FocusPane = PaneLeft
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	if m.State().View != ViewManuscript || m.State().FocusPane != PaneRight {
+		t.Fatalf("Shift+Tab with Split open: View=%s FocusPane=%v, want manuscript/PaneRight",
+			m.State().View, m.State().FocusPane)
+	}
+
+	// 6. Unbinding toggle_pane_focus lets Tab cycle views even while Split is open.
+	mUnbound := NewModel(snap, Options{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		KeyOverrides: map[string][]string{"toggle_pane_focus": {}},
+		Compare:      "auto",
+		Width:        130,
+		Height:       28,
+	})
+	if !mUnbound.State().SplitOpen {
+		t.Fatal("expected SplitOpen=true for Compare=auto")
+	}
+	mUnbound.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if mUnbound.State().View != ViewBible {
+		t.Fatalf("Tab with toggle_pane_focus unbound: View=%s, want bible", mUnbound.State().View)
+	}
+	mUnbound.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	if mUnbound.State().View != ViewManuscript {
+		t.Fatalf("Shift+Tab with toggle_pane_focus unbound: View=%s, want manuscript", mUnbound.State().View)
+	}
+
+	// 7. Inside huh forms (EditBibleNote / EditSceneSheet), Tab navigates fields without switching views.
+	m.closeSplitPane()
+	m.switchView(ViewBible)
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	if m.State().EditMode != EditBibleNote {
+		t.Fatalf("expected EditBibleNote on 'i' in Bible, got %v", m.State().EditMode)
+	}
+	beforeBibleView := m.State().EditorView
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.State().View != ViewBible || m.State().EditMode != EditBibleNote || m.State().EditorView == beforeBibleView {
+		t.Fatalf("Tab in EditBibleNote should move form field, not switch views (view=%s edit=%v)",
+			m.State().View, m.State().EditMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	m.switchView(ViewOutline)
+	m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	if m.State().EditMode != EditSceneSheet {
+		t.Fatalf("expected EditSceneSheet on 'i' in Outline, got %v", m.State().EditMode)
+	}
+	beforeSheetView := m.State().EditorView
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.State().View != ViewOutline ||
+		m.State().EditMode != EditSceneSheet ||
+		m.State().EditorView == beforeSheetView {
+		t.Fatalf("Tab in EditSceneSheet should move form field, not switch views (view=%s edit=%v)",
+			m.State().View, m.State().EditMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// 8. Classic preset: Enter inspects entity (NOT EditParagraph), i inspects entity in Manuscript
+	// and activates items in Bible/Outline/Search/Stats, E edits paragraph.
+	mClassic := NewModel(snap, Options{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetClassic,
+		Width:        130,
+		Height:       28,
+	})
+	mClassic.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if mClassic.State().View != ViewBible || mClassic.State().EditMode != EditNone {
+		t.Fatalf("classic Enter in Manuscript: View=%s EditMode=%v, want bible/EditNone",
+			mClassic.State().View, mClassic.State().EditMode)
+	}
+	mClassic.switchView(ViewManuscript)
+	mClassic.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	if mClassic.State().View != ViewBible || mClassic.State().EditMode != EditNone {
+		t.Fatalf("classic i in Manuscript: View=%s EditMode=%v, want bible/EditNone",
+			mClassic.State().View, mClassic.State().EditMode)
+	}
+	// Classic i in Bible/Outline/Search/Stats activates the selected item.
+	mClassic.state.NoteIdx = mClassic.snap.FindNoteIndex("char-clara")
+	mClassic.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	if got := mClassic.snap.Notes[mClassic.State().NoteIdx].ID; got != "loc-blackwood" {
+		t.Fatalf("classic i in Bible: NoteID=%q, want loc-blackwood", got)
+	}
+	mClassic.switchView(ViewOutline)
+	mClassic.state.OutlineIdx = 2
+	mClassic.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	if mClassic.State().View != ViewManuscript || mClassic.State().SceneIdx != 2 {
+		t.Fatalf("classic i in Outline: View=%s SceneIdx=%d, want manuscript/2",
+			mClassic.State().View, mClassic.State().SceneIdx)
+	}
+	mClassic.jumpToSceneIndex(0, 0)
+	mClassic.switchView(ViewSearch)
+	mClassic.state.SearchQuery = "Harbor"
+	mClassic.state.SearchIdx = 0
+	mClassic.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	if mClassic.State().View != ViewManuscript || mClassic.State().SceneIdx != 2 {
+		t.Fatalf("classic i in Search: View=%s SceneIdx=%d, want manuscript/2",
+			mClassic.State().View, mClassic.State().SceneIdx)
+	}
+	mClassic.jumpToSceneIndex(0, 0)
+	mClassic.switchView(ViewStats)
+	mClassic.state.StatsTab = 0
+	mClassic.state.StatsChapIdx = 2
+	mClassic.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+	if mClassic.State().View != ViewManuscript || mClassic.snap.Scenes[mClassic.State().SceneIdx].ChapterNum != 3 {
+		t.Fatalf("classic i in Stats: View=%s ChapterNum=%d, want manuscript/3",
+			mClassic.State().View, mClassic.snap.Scenes[mClassic.State().SceneIdx].ChapterNum)
+	}
+	mClassic.jumpToSceneIndex(0, 0)
+	mClassic.Update(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if mClassic.State().EditMode != EditParagraph || mClassic.State().Mode != ModeInsert {
+		t.Fatalf("classic E in Manuscript: EditMode=%v Mode=%v, want EditParagraph/ModeInsert",
+			mClassic.State().EditMode, mClassic.State().Mode)
+	}
+	mClassic.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// 9. Regression edge cases: K with out-of-range ParaIdx, K while DraftPaused preserves rewrite + lease,
+	// Enter in REVIEW mode is a safe no-op, and Command Palette runs open_selection / toggle_pane_focus / inspect.
+	m.closeSplitPane()
+	m.switchView(ViewManuscript)
+	m.state.SceneIdx = 2
+	m.state.ParaIdx = 99
+	m.Update(tea.KeyPressMsg{Code: 'K', Text: "K"})
+	if m.State().View != ViewBible || m.snap.Notes[m.State().NoteIdx].ID != "char-clara" {
+		t.Fatalf("K with out-of-range ParaIdx=99 on scene 2: View=%s NoteID=%q, want bible/char-clara",
+			m.State().View, m.snap.Notes[m.State().NoteIdx].ID)
+	}
+	m.switchView(ViewManuscript)
+	m.jumpToSceneIndex(0, 0)
+	sendLeader(m, 'r', 'w')
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.State().DraftPaused || m.State().EditMode != EditScene {
+		t.Fatalf("expected paused EditScene before K inspect, got paused=%v edit=%v",
+			m.State().DraftPaused, m.State().EditMode)
+	}
+	leaseBefore := m.activeLeaseResource
+	m.Update(tea.KeyPressMsg{Code: 'K', Text: "K"})
+	if m.State().View != ViewBible || m.State().EditMode != EditScene || !m.State().DraftPaused ||
+		m.activeLeaseResource == "" || m.activeLeaseResource != leaseBefore {
+		t.Fatalf("K during DraftPaused should inspect while preserving paused rewrite + lease: "+
+			"view=%s edit=%v paused=%v lease=%q",
+			m.State().View, m.State().EditMode, m.State().DraftPaused, m.activeLeaseResource)
+	}
+	lockMgr := lock.NewManager(proj.Root)
+	if leases, lErr := lockMgr.ListLeases(t.Context()); lErr != nil || len(leases) != 1 {
+		t.Fatalf("expected active edit lease preserved after K during DraftPaused, got len=%d err=%v",
+			len(leases), lErr)
+	}
+	m.switchView(ViewManuscript)
+	sendColon(m, "q!")
+	sendColon(m, "nosplit")
+
+	// Enter in REVIEW mode is a safe no-op.
+	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	if !m.State().QuickReview || m.State().Mode != ModeReview {
+		t.Fatalf("expected ModeReview after 'v', got review=%v mode=%v", m.State().QuickReview, m.State().Mode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().EditMode != EditNone || !m.State().QuickReview ||
+		m.State().Mode != ModeReview || m.State().View != ViewManuscript {
+		t.Fatalf("Enter in REVIEW mode should be safe no-op: edit=%v review=%v mode=%v view=%s",
+			m.State().EditMode, m.State().QuickReview, m.State().Mode, m.State().View)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// Command Palette runs open_selection, toggle_pane_focus, and inspect cleanly.
+	runPalette := func(query string) {
+		m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+		for _, r := range query {
+			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	}
+	m.switchView(ViewManuscript)
+	m.jumpToSceneIndex(0, 0)
+	runPalette("Edit Paragraph / Open Selection")
+	if m.State().EditMode != EditParagraph || m.State().Mode != ModeInsert {
+		t.Fatalf("palette open_selection: EditMode=%v Mode=%v, want EditParagraph/ModeInsert",
+			m.State().EditMode, m.State().Mode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	sendLeader(m, 'r', 's')
+	runPalette("Flip Split Pane Focus")
+	if m.State().View != ViewManuscript || m.State().FocusPane != PaneLeft {
+		t.Fatalf("palette toggle_pane_focus: View=%s FocusPane=%v, want manuscript/PaneLeft",
+			m.State().View, m.State().FocusPane)
+	}
+	runPalette("Inspect Entity in Paragraph")
+	if m.State().View != ViewBible || m.snap.Notes[m.State().NoteIdx].ID != "char-clara" {
+		t.Fatalf("palette inspect: View=%s NoteID=%q, want bible/char-clara",
+			m.State().View, m.snap.Notes[m.State().NoteIdx].ID)
+	}
+	m.closeSplitPane()
+
+	// 10. Rendered modal UI hints: Enter/i:Edit, K inspect in drawer, Tab:View vs Tab:Pane,
+	// empty scene prompt, onboarding tip, ? cheatsheet, and custom override edge cases.
+	wideNoSplit := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		SceneIdx:     0,
+		ParaIdx:      0,
+		Layers:       []DisplayLayer{LayerEntities},
+		Width:        200,
+		Height:       30,
+	}))
+	for _, want := range []string{
+		"Enter/i:Edit", "K:Inspect", "Tab:View", "Space:Menus", "Ctrl+P:Palette",
+		"Entities in active paragraph (press K or Space v e to inspect):",
+	} {
+		if !strings.Contains(wideNoSplit, want) {
+			t.Fatalf("expected %q in wide modal frame (split closed):\n%s", want, wideNoSplit)
+		}
+	}
+
+	wideSplit := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		SplitOpen:    true,
+		SceneIdx:     0,
+		ParaIdx:      0,
+		Layers:       []DisplayLayer{LayerEntities},
+		Width:        200,
+		Height:       30,
+	}))
+	if !strings.Contains(wideSplit, "Tab:Pane") {
+		t.Fatalf("expected 'Tab:Pane' in wide modal frame (split open):\n%s", wideSplit)
+	}
+
+	customInspectFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		KeyOverrides: map[string][]string{"inspect": {"g"}},
+		SceneIdx:     0,
+		ParaIdx:      0,
+		Layers:       []DisplayLayer{LayerEntities},
+		Width:        140,
+		Height:       30,
+	}))
+	if !strings.Contains(customInspectFrame, "Entities in active paragraph (press g to inspect):") {
+		t.Fatalf("expected overridden inspect hint 'press g to inspect' without duplication:\n%s", customInspectFrame)
+	}
+
+	emptySceneFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		SceneIdx:     1,
+		Width:        120,
+		Height:       26,
+	}))
+	if !strings.Contains(emptySceneFrame, "press Enter, 'i', or 'o' to start drafting") {
+		t.Fatalf("expected updated empty scene prompt:\n%s", emptySceneFrame)
+	}
+
+	tipFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:              ViewManuscript,
+		KeymapPreset:      KeymapPresetModal,
+		ShowOnboardingTip: true,
+		Width:             115,
+		Height:            26,
+	}))
+	for _, want := range []string{"Enter/i = edit", "K = inspect", "Tab = pane/view"} {
+		if !strings.Contains(tipFrame, want) {
+			t.Fatalf("expected %q in onboarding tip:\n%s", want, tipFrame)
+		}
+	}
+
+	helpFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		ShowFullHelp: true,
+		Width:        100,
+		Height:       28,
+	}))
+	for _, want := range []string{"Enter/i edit", "K inspect", "Tab pane/view"} {
+		if !strings.Contains(helpFrame, want) {
+			t.Fatalf("expected %q in modal cheatsheet:\n%s", want, helpFrame)
+		}
+	}
+	for i, line := range strings.Split(helpFrame, "\n") {
+		if lw := lipgloss.Width(line); lw > 100 {
+			t.Fatalf("cheatsheet line %d exceeded 100 cols: got %d (%q)", i, lw, line)
+		}
+	}
+
+	// Custom override edge cases: unbound insert falls back to Enter alone; unbound inspect/tab
+	// omit hints in cheatsheet; distinct pane/view keys show both.
+	unboundTip := ansi.Strip(RenderFrame(snap, ViewState{
+		View:              ViewManuscript,
+		KeymapPreset:      KeymapPresetModal,
+		ShowOnboardingTip: true,
+		KeyOverrides: map[string][]string{
+			"insert":            {},
+			"toggle_pane_focus": {"alt+tab"},
+			"next_view":         {"tab"},
+		},
+		Width:  130,
+		Height: 26,
+	}))
+	for _, want := range []string{"Enter = edit", "Alt+Tab = pane • Tab = view"} {
+		if !strings.Contains(unboundTip, want) {
+			t.Fatalf("expected %q in custom override tip:\n%s", want, unboundTip)
+		}
+	}
+	if strings.Contains(unboundTip, "Enter/i = edit") {
+		t.Fatalf("expected unbound insert to omit '/i' in tip:\n%s", unboundTip)
+	}
+
+	unboundHelp := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		ShowFullHelp: true,
+		KeyOverrides: map[string][]string{
+			"insert":            {},
+			"inspect":           {},
+			"toggle_pane_focus": {},
+			"next_view":         {},
+		},
+		Width:  100,
+		Height: 28,
+	}))
+	if !strings.Contains(unboundHelp, "Enter edit") {
+		t.Fatalf("expected unbound insert cheatsheet to show 'Enter edit':\n%s", unboundHelp)
+	}
+	for _, forbid := range []string{"K inspect", "Tab pane/view", "Enter/i edit"} {
+		if strings.Contains(unboundHelp, forbid) {
+			t.Fatalf("expected unbound actions to omit %q in cheatsheet:\n%s", forbid, unboundHelp)
+		}
 	}
 }
 
