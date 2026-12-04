@@ -1,8 +1,11 @@
 package studio
 
 import (
+	"fmt"
+	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,6 +13,7 @@ import (
 	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/darkliquid/novel/pkg/assets"
 	"github.com/darkliquid/novel/pkg/attribution"
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/comments"
@@ -2477,5 +2481,438 @@ func TestMouseLeftClickSelectsParagraphWithoutScrollJump(t *testing.T) {
 		mNarrowSplit.State().RefParaIdx != 2 {
 		t.Fatalf("paused-split single-pane click LIVE_P2: ParaIdx=%d Scroll=%d RefParaIdx=%d, want 2/4/2",
 			mNarrowSplit.State().ParaIdx, mNarrowSplit.State().ScrollOffset, mNarrowSplit.State().RefParaIdx)
+	}
+}
+
+func writeStudioAssetPNG(t *testing.T, dir, name string, w, h int) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatalf("create test PNG %s: %v", name, err)
+	}
+	if err := png.Encode(f, makeTestRGBA(w, h)); err != nil {
+		_ = f.Close()
+		t.Fatalf("encode test PNG %s: %v", name, err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close test PNG %s: %v", name, err)
+	}
+	return p
+}
+
+func collectCmdMsgs(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if msg == nil {
+		return nil
+	}
+	rv := reflect.ValueOf(msg)
+	if rv.Kind() == reflect.Slice && rv.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
+		var out []tea.Msg
+		for i := range rv.Len() {
+			sub, ok := reflect.TypeAssert[tea.Cmd](rv.Index(i))
+			if ok && sub != nil {
+				out = append(out, collectCmdMsgs(sub)...)
+			}
+		}
+		return out
+	}
+	return []tea.Msg{msg}
+}
+
+func TestInlineAssetsAndLightboxPreviewLifecycle(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	clara, err := bible.UpsertNote(proj, g, core.Note{
+		ID:    "char-clara",
+		Type:  core.NoteTypeCharacter,
+		Title: "Clara Voss",
+		Body:  "Clockmaker's apprentice with oil-stained sleeves.",
+	})
+	if err != nil {
+		t.Fatalf("UpsertNote Clara: %v", err)
+	}
+
+	snap0, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatalf("BuildDataSnapshot initial: %v", err)
+	}
+	if len(snap0.Scenes) == 0 {
+		t.Fatal("expected at least one scene in test project")
+	}
+	sceneID := snap0.Scenes[0].Scene.ID
+
+	imgDir := t.TempDir()
+	portraitSrc := writeStudioAssetPNG(t, imgDir, "clara-portrait.png", 64, 48)
+	sheetSrc := writeStudioAssetPNG(t, imgDir, "clara-sheet.png", 48, 48)
+	sceneSrc := writeStudioAssetPNG(t, imgDir, "station-fog.png", 80, 40)
+
+	portraitMeta, err := assets.LinkAsset(
+		proj, portraitSrc, clara.ID, core.AssetSlotPortrait,
+		"Warm lantern-lit portrait of Clara Voss", "Approved cover portrait", nil, true,
+	)
+	if err != nil {
+		t.Fatalf("LinkAsset portrait: %v", err)
+	}
+	sheetMeta, err := assets.LinkAsset(
+		proj, sheetSrc, clara.ID, core.AssetSlotTurnaround,
+		"Full-length turnaround reference", "", nil, true,
+	)
+	if err != nil {
+		t.Fatalf("LinkAsset sheet: %v", err)
+	}
+	sceneMeta, err := assets.LinkAsset(
+		proj, sceneSrc, sceneID, core.AssetSlotSceneIllustration,
+		"Misty brass station platform at dusk", "", nil, true,
+	)
+	if err != nil {
+		t.Fatalf("LinkAsset scene: %v", err)
+	}
+
+	reopened, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	snap, err := BuildDataSnapshot(reopened, false)
+	if err != nil {
+		t.Fatalf("BuildDataSnapshot: %v", err)
+	}
+
+	// 1. ViewBible renders Assets (2), slot badges, filenames, and inline half-block thumbnail
+	// in interactive ImageModeHalfBlock mode — and metadata-only with NO ▀ in --once / ImageModeOff.
+	mHalf := NewModel(snap, Options{
+		View:         ViewBible,
+		Note:         clara.ID,
+		Interactive:  true,
+		ImagePreview: "halfblock",
+		Width:        120,
+		Height:       42,
+	})
+	frameHalf := RenderFrame(mHalf.snap, mHalf.State())
+	plainHalf := ansi.Strip(frameHalf)
+	for _, want := range []string{
+		"Assets (2)",
+		"[portrait]",
+		portraitMeta.FileName + " · 64×48",
+		sheetMeta.FileName,
+	} {
+		if !strings.Contains(plainHalf, want) {
+			t.Errorf("ViewBible halfblock frame missing %q\n%s", want, plainHalf)
+		}
+	}
+	if !strings.ContainsRune(frameHalf, '\u2580') {
+		t.Errorf("ViewBible halfblock frame missing inline half-block pixels (▀)")
+	}
+
+	mOff := NewModel(snap, Options{
+		View:        ViewBible,
+		Note:        clara.ID,
+		Interactive: false,
+		Width:       120,
+		Height:      42,
+	})
+	frameOff := RenderFrame(mOff.snap, mOff.State())
+	plainOff := ansi.Strip(frameOff)
+	for _, want := range []string{"Assets (2)", "[portrait]", portraitMeta.FileName} {
+		if !strings.Contains(plainOff, want) {
+			t.Errorf("ViewBible --once/off frame missing metadata %q\n%s", want, plainOff)
+		}
+	}
+	if strings.ContainsRune(frameOff, '\u2580') {
+		t.Errorf("ViewBible --once/off frame must NOT contain half-block pixels (▀)")
+	}
+
+	// 2. Reference 3·Context renders ASSETS · THIS SCENE (1) with scene illustration filename.
+	mRef := NewModel(snap, Options{
+		View:        ViewReference,
+		Interactive: true,
+		Width:       120,
+		Height:      36,
+	})
+	mRef.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
+	refFrame := ansi.Strip(RenderFrame(mRef.snap, mRef.State()))
+	for _, want := range []string{"ASSETS · THIS SCENE (1)", sceneMeta.FileName} {
+		if !strings.Contains(refFrame, want) {
+			t.Errorf("Reference 3·Context missing %q\n%s", want, refFrame)
+		}
+	}
+
+	// 3. ViewOutline scene detail panel renders ASSETS (1) with scene illustration filename.
+	mOut := NewModel(snap, Options{
+		View:        ViewOutline,
+		Interactive: true,
+		Width:       120,
+		Height:      36,
+	})
+	outFrame := ansi.Strip(RenderFrame(mOut.snap, mOut.State()))
+	for _, want := range []string{"ASSETS (1)", sceneMeta.FileName} {
+		if !strings.Contains(outFrame, want) {
+			t.Errorf("ViewOutline dossier missing %q\n%s", want, outFrame)
+		}
+	}
+
+	// 4. Pressing 'p' in ViewBible opens Lightbox overlay with full metadata and preview.
+	noteIdxBefore := mHalf.State().NoteIdx
+	mHalf.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	if !mHalf.State().AssetPreviewOpen {
+		t.Fatal("expected pressing 'p' in ViewBible to open Lightbox (AssetPreviewOpen == true)")
+	}
+	lbFrame := RenderFrame(mHalf.snap, mHalf.State())
+	assertFrameBounds(t, lbFrame, 120, 42)
+
+	// Verify narrow (40×14) and ultra-wide (240×60) terminal bounds for Lightbox.
+	narrowState := mHalf.State()
+	narrowState.Width, narrowState.Height = 40, 14
+	assertFrameBounds(t, RenderFrame(mHalf.snap, narrowState), 40, 14)
+
+	wideState := mHalf.State()
+	wideState.Width, wideState.Height = 240, 60
+	assertFrameBounds(t, RenderFrame(mHalf.snap, wideState), 240, 60)
+	lbPlain := ansi.Strip(lbFrame)
+	for _, want := range []string{
+		"✦ ASSET PREVIEW",
+		"[1/2]",
+		portraitMeta.FileName,
+		"64×48",
+		"Warm lantern-lit portrait",
+		"←/→: Cycle • o/Enter: Open Externally • Esc/q: Close",
+	} {
+		if !strings.Contains(lbPlain, want) {
+			t.Errorf("Lightbox frame missing %q\n%s", want, lbPlain)
+		}
+	}
+	if !strings.ContainsRune(lbFrame, '\u2580') {
+		t.Errorf("Lightbox halfblock frame missing image preview pixels (▀)")
+	}
+
+	// 5. Right cycles to [2/2], Left cycles back to [1/2], Esc closes preserving ViewBible & NoteIdx.
+	mHalf.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	lbPlain2 := ansi.Strip(RenderFrame(mHalf.snap, mHalf.State()))
+	if !strings.Contains(lbPlain2, "[2/2]") || !strings.Contains(lbPlain2, sheetMeta.FileName) {
+		t.Errorf("expected Right to cycle to [2/2] %s\n%s", sheetMeta.FileName, lbPlain2)
+	}
+	mHalf.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	lbPlainBack := ansi.Strip(RenderFrame(mHalf.snap, mHalf.State()))
+	if !strings.Contains(lbPlainBack, "[1/2]") || !strings.Contains(lbPlainBack, portraitMeta.FileName) {
+		t.Errorf("expected Left to cycle back to [1/2] %s\n%s", portraitMeta.FileName, lbPlainBack)
+	}
+	mHalf.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if mHalf.State().AssetPreviewOpen {
+		t.Fatal("expected Esc to close Lightbox")
+	}
+	if mHalf.State().View != ViewBible || mHalf.State().NoteIdx != noteIdxBefore {
+		t.Fatalf("expected Esc to preserve ViewBible & NoteIdx=%d, got view=%v noteIdx=%d",
+			noteIdxBefore, mHalf.State().View, mHalf.State().NoteIdx)
+	}
+
+	// 6. Quitting in ImageModeKitty after transmitting an image emits tea.Raw with d=A and tea.QuitMsg.
+	mKitty := NewModel(snap, Options{
+		View:         ViewBible,
+		Note:         clara.ID,
+		Interactive:  true,
+		ImagePreview: "kitty",
+		Width:        120,
+		Height:       42,
+	})
+	_, openCmd := mKitty.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	if openCmd == nil && !mKitty.media.transmittedKitty {
+		t.Fatal("expected Kitty preview to transmit image")
+	}
+	mKitty.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	_, quitCmd := mKitty.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
+	if quitCmd == nil {
+		t.Fatal("expected quit command in Kitty mode")
+	}
+	msgs := collectCmdMsgs(quitCmd)
+	var sawDeleteAll, sawQuit bool
+	for _, msg := range msgs {
+		switch v := msg.(type) {
+		case tea.RawMsg:
+			if strings.Contains(fmt.Sprint(v.Msg), "d=A") {
+				sawDeleteAll = true
+			}
+		case tea.QuitMsg:
+			sawQuit = true
+		}
+	}
+	if !sawDeleteAll {
+		t.Errorf("expected Kitty quit command sequence to emit tea.Raw with d=A, got msgs=%#v", msgs)
+	}
+	if !sawQuit {
+		t.Errorf("expected Kitty quit command sequence to emit tea.QuitMsg, got msgs=%#v", msgs)
+	}
+}
+
+func TestAssetMouseClicksAndLightboxDismiss(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	clara, err := bible.UpsertNote(proj, g, core.Note{
+		ID:    "char-clara",
+		Type:  core.NoteTypeCharacter,
+		Title: "Clara Voss",
+		Body:  "Clockmaker's apprentice with oil-stained sleeves.",
+	})
+	if err != nil {
+		t.Fatalf("UpsertNote Clara: %v", err)
+	}
+
+	imgDir := t.TempDir()
+	portraitSrc := writeStudioAssetPNG(t, imgDir, "clara-portrait.png", 64, 48)
+	sheetSrc := writeStudioAssetPNG(t, imgDir, "clara-sheet.png", 36, 72)
+
+	if _, err := assets.LinkAsset(
+		proj, portraitSrc, clara.ID, core.AssetSlotPortrait,
+		"Warm lantern-lit portrait", "", nil, true,
+	); err != nil {
+		t.Fatalf("LinkAsset portrait: %v", err)
+	}
+	if _, err := assets.LinkAsset(
+		proj, sheetSrc, clara.ID, core.AssetSlotTurnaround,
+		"Tall turnaround reference", "", nil, true,
+	); err != nil {
+		t.Fatalf("LinkAsset sheet: %v", err)
+	}
+
+	reopened, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	snap, err := BuildDataSnapshot(reopened, false)
+	if err != nil {
+		t.Fatalf("BuildDataSnapshot: %v", err)
+	}
+
+	m := NewModel(snap, Options{
+		View:         ViewBible,
+		Note:         clara.ID,
+		Interactive:  true,
+		ImagePreview: "halfblock",
+		Width:        120,
+		Height:       42,
+	})
+
+	pal, width, colWidth, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
+	bodyY := countLines(topChrome)
+	spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
+	leftPad := centeredSpanLeftPad(width, spanW)
+	listW := resolveBibleListWidth(spanW)
+	rightStart := leftPad + listW + proseGutterWidth
+
+	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
+	activeNote, hasActive, vpColW, maxCardLines := resolveBibleViewportMetrics(
+		pal, m.snap, m.state, filtered, width, colWidth, innerHeight,
+	)
+	if !hasActive {
+		t.Fatal("expected active Bible note")
+	}
+	vp, _, _ := buildBibleViewport(pal, m.snap, m.state, activeNote, vpColW, maxCardLines)
+	contentW := max(minProseWidth-cardBorderPad-scrollbarGutter, vpColW-proseGutterWidth-cardBorderPad-scrollbarGutter)
+	formLines := buildBibleFormLines(pal, m.snap, m.state, activeNote, contentW)
+
+	assetsHdrIdx := -1
+	for i, l := range formLines {
+		if strings.HasPrefix(ansi.Strip(l), "Assets (") {
+			assetsHdrIdx = i
+			break
+		}
+	}
+	if assetsHdrIdx < 0 {
+		t.Fatalf("expected 'Assets (' header in Bible form lines")
+	}
+
+	assetClickX := rightStart + 2
+	assetRow1Y := bodyY + panelPadTopRows + (assetsHdrIdx + 2 - vp.YOffset())
+	thumbBefore := m.State().InlineThumbView
+	if thumbBefore == "" {
+		t.Fatal("expected initial inline half-block thumbnail for asset 0")
+	}
+
+	// 1. First click on asset row 1 selects asset 1 without opening Lightbox and updates inline thumbnail.
+	m.Update(tea.MouseClickMsg{X: assetClickX, Y: assetRow1Y, Button: tea.MouseLeft})
+	if m.State().AssetIdx != 1 {
+		t.Fatalf("after first click on asset row 1: AssetIdx = %d, want 1", m.State().AssetIdx)
+	}
+	if m.State().AssetPreviewOpen {
+		t.Fatal("after first click on asset row 1: expected AssetPreviewOpen == false")
+	}
+	if m.State().InlineThumbView == "" || m.State().InlineThumbView == thumbBefore {
+		t.Fatal("after first click on asset row 1: expected InlineThumbView to update for asset 1")
+	}
+
+	// 2. Second click on already-selected asset row 1 opens Lightbox.
+	m.Update(tea.MouseClickMsg{X: assetClickX, Y: assetRow1Y, Button: tea.MouseLeft})
+	if !m.State().AssetPreviewOpen {
+		t.Fatal("after second click on asset row 1: expected AssetPreviewOpen == true")
+	}
+	if m.State().AssetIdx != 1 {
+		t.Fatalf("after second click on asset row 1: AssetIdx = %d, want 1", m.State().AssetIdx)
+	}
+
+	// 3. Mouse wheel down inside Lightbox cycles to next asset (0); wheel up cycles back (1).
+	_, lbWidth, _, lbInnerHeight, lbTopChrome, _ := computeInnerHeight(m.snap, m.state)
+	lbBodyY := countLines(lbTopChrome)
+	cardX, cardY, cardW, cardH := computeLightboxBounds(lbWidth, lbInnerHeight)
+	insideX := cardX + cardW/2
+	insideY := lbBodyY + cardY + cardH/2
+
+	m.Update(tea.MouseWheelMsg{X: insideX, Y: insideY, Button: tea.MouseWheelDown})
+	if !m.State().AssetPreviewOpen || m.State().AssetIdx != 0 {
+		t.Fatalf("after Lightbox wheel down: open=%v idx=%d, want open=true idx=0",
+			m.State().AssetPreviewOpen, m.State().AssetIdx)
+	}
+	m.Update(tea.MouseWheelMsg{X: insideX, Y: insideY, Button: tea.MouseWheelUp})
+	if !m.State().AssetPreviewOpen || m.State().AssetIdx != 1 {
+		t.Fatalf("after Lightbox wheel up: open=%v idx=%d, want open=true idx=1",
+			m.State().AssetPreviewOpen, m.State().AssetIdx)
+	}
+
+	// 4. Left-clicking inside the Lightbox card keeps it open; right-click outside does not dismiss or switch views.
+	m.Update(tea.MouseClickMsg{X: insideX, Y: insideY, Button: tea.MouseLeft})
+	if !m.State().AssetPreviewOpen {
+		t.Fatal("after left-clicking inside Lightbox card: expected AssetPreviewOpen == true")
+	}
+	tabSpans, _, _ := topBarInteractiveBounds(pal, proj.Manifest.Title, m.snap, m.state, lbWidth)
+	topBarTabX := tabSpans[0].start
+	m.Update(tea.MouseClickMsg{X: topBarTabX, Y: 0, Button: tea.MouseRight})
+	if !m.State().AssetPreviewOpen || m.State().View != ViewBible {
+		t.Fatalf("right-click outside Lightbox must not dismiss or switch views: open=%v view=%v",
+			m.State().AssetPreviewOpen, m.State().View)
+	}
+
+	// 5. Left-clicking outside the Lightbox card on the top bar area dismisses Lightbox
+	// without switching views or toggling top-bar controls.
+	m.Update(tea.MouseClickMsg{X: topBarTabX, Y: 0, Button: tea.MouseLeft})
+	if m.State().AssetPreviewOpen {
+		t.Fatal("after clicking top bar outside Lightbox: expected AssetPreviewOpen == false")
+	}
+	if m.State().View != ViewBible {
+		t.Fatalf("clicking top bar while Lightbox open must not switch views: got View=%v, want ViewBible",
+			m.State().View)
+	}
+
+	// 6. Reopen Lightbox and click outside card in the body margin -> closes Lightbox.
+	m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	if !m.State().AssetPreviewOpen {
+		t.Fatal("expected 'p' to reopen Lightbox")
+	}
+	m.Update(tea.MouseClickMsg{X: 0, Y: lbBodyY, Button: tea.MouseLeft})
+	if m.State().AssetPreviewOpen {
+		t.Fatal("after clicking body margin outside Lightbox: expected AssetPreviewOpen == false")
+	}
+	if m.State().View != ViewBible {
+		t.Fatalf("expected ViewBible to remain active, got %v", m.State().View)
 	}
 }

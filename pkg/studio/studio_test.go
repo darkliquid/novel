@@ -11,6 +11,7 @@ import (
 	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/darkliquid/novel/pkg/assets"
 	"github.com/darkliquid/novel/pkg/attribution"
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/comments"
@@ -3412,4 +3413,128 @@ func TestPhase2Task5ReviewRegressions(t *testing.T) {
 				m.State().FocusPane, m.State().DraftPaused, m.State().Mode)
 		}
 	})
+}
+
+func TestSnapshotLoadsAssetsAndDiskStampTracksAssetsDir(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+
+	initialSnap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(initialSnap.Scenes) == 0 {
+		t.Fatal("expected at least one scene")
+	}
+	sc1ID := initialSnap.Scenes[0].Scene.ID
+
+	// Link a portrait to char-clara and a scene illustration to Scene 1.1.
+	portraitSrc := filepath.Join(t.TempDir(), "clara.png")
+	if err := os.WriteFile(portraitSrc, []byte("fakepng-clara"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	portraitMeta, err := assets.LinkAsset(
+		proj, portraitSrc, "char-clara", core.AssetSlotPortrait, "Clara portrait", "", nil, true,
+	)
+	if err != nil {
+		t.Fatalf("LinkAsset portrait: %v", err)
+	}
+
+	sceneSrc := filepath.Join(t.TempDir(), "station.png")
+	if err := os.WriteFile(sceneSrc, []byte("fakepng-station"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	sceneMeta, err := assets.LinkAsset(
+		proj, sceneSrc, sc1ID, core.AssetSlotSceneIllustration, "Station arrival", "", nil, true,
+	)
+	if err != nil {
+		t.Fatalf("LinkAsset scene: %v", err)
+	}
+
+	// Link an extra asset whose TargetID is different, and attach its ID to char-clara's note.Assets
+	// (plus duplicate portraitMeta.ID) to verify note.Assets inclusion without duplicates.
+	extraSrc := filepath.Join(t.TempDir(), "emblem.png")
+	if err := os.WriteFile(extraSrc, []byte("fakepng-emblem"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	extraMeta, err := assets.LinkAsset(
+		proj, extraSrc, "other-target", core.AssetSlotMoodboard, "Guild emblem", "", nil, true,
+	)
+	if err != nil {
+		t.Fatalf("LinkAsset extra: %v", err)
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claraNote, ok := bible.ResolveNote(g, "char-clara")
+	if !ok {
+		t.Fatal("expected char-clara note")
+	}
+	claraNote.Assets = append(claraNote.Assets, portraitMeta.ID, extraMeta.ID)
+	if _, err := bible.UpsertNote(proj, g, claraNote); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	claraAssets := snap.AssetsForTarget("char-clara")
+	if len(claraAssets) != 2 {
+		t.Fatalf("expected 2 unique assets for char-clara, got %d: %+v", len(claraAssets), claraAssets)
+	}
+	if claraAssets[0].ID != portraitMeta.ID || claraAssets[1].ID != extraMeta.ID {
+		t.Fatalf("unexpected char-clara assets: %+v", claraAssets)
+	}
+
+	sceneAssets := snap.AssetsForTarget(sc1ID)
+	if len(sceneAssets) != 1 || sceneAssets[0].ID != sceneMeta.ID {
+		t.Fatalf("expected scene illustration %q for %q, got %+v", sceneMeta.ID, sc1ID, sceneAssets)
+	}
+
+	if got := snap.AssetsForTarget("nonexistent"); len(got) != 0 {
+		t.Fatalf("expected empty assets for nonexistent target, got %+v", got)
+	}
+
+	for _, meta := range []core.AssetMeta{portraitMeta, sceneMeta, extraMeta} {
+		resolved, ok := snap.AssetPath(meta.ID)
+		if !ok || resolved == "" {
+			t.Fatalf("expected AssetPath(%q) to resolve, got (%q, %v)", meta.ID, resolved, ok)
+		}
+		if _, statErr := os.Stat(resolved); statErr != nil {
+			t.Fatalf("expected resolved asset path %q to exist on disk: %v", resolved, statErr)
+		}
+	}
+
+	stampBeforeRoot := studio.ComputeDiskStamp(proj.Root)
+	stampBeforeProj := studio.ComputeDiskStampForProject(proj)
+	sigBefore := snap.ModSignature
+
+	anotherSrc := filepath.Join(t.TempDir(), "station-night.png")
+	if err := os.WriteFile(anotherSrc, []byte("fakepng-station-night"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := assets.LinkAsset(
+		proj, anotherSrc, sc1ID, core.AssetSlotSceneIllustration, "Station at night", "", nil, true,
+	); err != nil {
+		t.Fatalf("LinkAsset second scene illustration: %v", err)
+	}
+
+	stampAfterRoot := studio.ComputeDiskStamp(proj.Root)
+	stampAfterProj := studio.ComputeDiskStampForProject(proj)
+	if stampAfterRoot == stampBeforeRoot {
+		t.Fatalf("expected ComputeDiskStamp(proj.Root) to change after linking asset")
+	}
+	if stampAfterProj == stampBeforeProj {
+		t.Fatalf("expected ComputeDiskStampForProject(proj) to change after linking asset")
+	}
+	snapAfter, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapAfter.ModSignature == sigBefore {
+		t.Fatalf("expected ModSignature to change after linking asset")
+	}
 }

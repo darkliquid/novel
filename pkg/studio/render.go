@@ -3,6 +3,7 @@ package studio
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,6 +84,24 @@ const (
 	onboardingTipPartsCap      = 6
 	topBarCompactMinWidth      = 124
 	modifiedPillText           = "[MODIFIED]"
+
+	inlineThumbMaxCols      = 28
+	inlineThumbMaxRows      = 10
+	lightboxMarginW         = 8
+	lightboxMinCardW        = 48
+	lightboxMaxCardW        = 100
+	lightboxMarginH         = 4
+	lightboxMinCardH        = 16
+	lightboxMinOuterPad     = 2
+	lightboxBorderChrome    = 2
+	lightboxInnerPadX       = 2
+	lightboxFixedChromeRows = 4
+	lightboxChromeRows      = 9
+	lightboxMinPreviewRows  = 4
+	lightboxPromptMaxRunes  = 96
+	lightboxNotesMaxRunes   = 80
+	bytesPerKiB             = 1024
+	bytesPerMiB             = 1024 * 1024
 )
 
 type topBarTab struct {
@@ -113,80 +132,90 @@ func topBarTabs(width int) []topBarTab {
 
 // ViewState captures the interactive viewport and overlay configuration of one studio pane.
 type ViewState struct {
-	View               ViewMode
-	Mode               StudioMode
-	KeymapPreset       string
-	LeaderPrefix       []string
-	PaletteOpen        bool
-	PaletteQuery       string
-	PaletteIdx         int
-	PaletteView        string
-	PaletteEntries     []PaletteEntry
-	ShowOnboardingTip  bool
-	SceneIdx           int
-	ParaIdx            int
-	ScrollOffset       int
-	ManualScroll       bool
-	FocusPane          PaneSide
-	SplitOpen          bool
-	RefTab             RefTab
-	RefBaseline        BaselineRef
-	RefDiff            bool
-	RefAutoSync        bool
-	RefScrollOffset    int
-	RefManualScroll    bool
-	RefFeedbackIdx     int
-	RefParaIdx         int
-	RefResolved        ResolvedBaseline
-	RefMentionsByPara  map[int][]linker.Mention
-	RefMentionsLoaded  bool
-	RefActiveDarlings  []core.Darling
-	RefOtherDarlings   []core.Darling
-	RefDarlingsLoaded  bool
-	DraftPaused        bool
-	EditorDirty        bool
-	EditorLivePlain    string
-	HasEditorLivePlain bool
-	NoteIdx            int
-	BibleLinkIdx       int
-	BibleScrollOffset  int
-	BibleLinksExpanded bool
-	BibleFilter        string
-	BibleFilterActive  bool
-	BibleFilterView    string
-	NoteHistory        []int
-	OutlineIdx         int
-	SearchIdx          int
-	SearchQuery        string
-	SearchInputActive  bool
-	SearchInputView    string
-	JumpInputActive    bool
-	JumpInputView      string
-	EditMode           EditKind
-	EditorTitle        string
-	EditorView         string
-	PromptMode         PromptKind
-	PromptView         string
-	ShowFullHelp       bool
-	Layers             []DisplayLayer
-	QuickReview        bool
-	ZenMode            bool
-	SpineOpen          bool
-	OutlineCorkboard   bool
-	StatsTab           int
-	StatsChapIdx       int
-	StatsExpandChaps   bool
-	StatsSnapIdx       int
-	Follow             bool
-	ColumnWidth        int
-	CustomWidthSet     bool
-	Theme              core.StudioThemeConfig
-	KeyOverrides       map[string][]string
-	HighlightText      string
-	LastSource         string
-	StatusBanner       string
-	Width              int
-	Height             int
+	View                 ViewMode
+	Mode                 StudioMode
+	KeymapPreset         string
+	LeaderPrefix         []string
+	PaletteOpen          bool
+	PaletteQuery         string
+	PaletteIdx           int
+	PaletteView          string
+	PaletteEntries       []PaletteEntry
+	ShowOnboardingTip    bool
+	SceneIdx             int
+	ParaIdx              int
+	ScrollOffset         int
+	ManualScroll         bool
+	FocusPane            PaneSide
+	SplitOpen            bool
+	RefTab               RefTab
+	RefBaseline          BaselineRef
+	RefDiff              bool
+	RefAutoSync          bool
+	RefScrollOffset      int
+	RefManualScroll      bool
+	RefFeedbackIdx       int
+	RefParaIdx           int
+	RefResolved          ResolvedBaseline
+	RefMentionsByPara    map[int][]linker.Mention
+	RefMentionsLoaded    bool
+	RefActiveDarlings    []core.Darling
+	RefOtherDarlings     []core.Darling
+	RefDarlingsLoaded    bool
+	DraftPaused          bool
+	EditorDirty          bool
+	EditorLivePlain      string
+	HasEditorLivePlain   bool
+	NoteIdx              int
+	BibleLinkIdx         int
+	AssetIdx             int
+	ImagePreviewMode     ImagePreviewMode
+	AssetPreviewOpen     bool
+	AssetPreviewTargetID string
+	AssetPreviewTitle    string
+	InlineThumbView      string
+	InlineAssetDims      map[string]string
+	LightboxPreviewView  string
+	LightboxDims         string
+	LightboxFileSize     int64
+	BibleScrollOffset    int
+	BibleLinksExpanded   bool
+	BibleFilter          string
+	BibleFilterActive    bool
+	BibleFilterView      string
+	NoteHistory          []int
+	OutlineIdx           int
+	SearchIdx            int
+	SearchQuery          string
+	SearchInputActive    bool
+	SearchInputView      string
+	JumpInputActive      bool
+	JumpInputView        string
+	EditMode             EditKind
+	EditorTitle          string
+	EditorView           string
+	PromptMode           PromptKind
+	PromptView           string
+	ShowFullHelp         bool
+	Layers               []DisplayLayer
+	QuickReview          bool
+	ZenMode              bool
+	SpineOpen            bool
+	OutlineCorkboard     bool
+	StatsTab             int
+	StatsChapIdx         int
+	StatsExpandChaps     bool
+	StatsSnapIdx         int
+	Follow               bool
+	ColumnWidth          int
+	CustomWidthSet       bool
+	Theme                core.StudioThemeConfig
+	KeyOverrides         map[string][]string
+	HighlightText        string
+	LastSource           string
+	StatusBanner         string
+	Width                int
+	Height               int
 }
 
 // ParseColumnWidth parses a CLI or user column-width spec ("80", "120", "full", or integer).
@@ -350,7 +379,7 @@ func isZenManuscript(st ViewState) bool {
 func hasActiveModalFooter(st ViewState) bool {
 	return (st.EditMode != EditNone && !st.DraftPaused) || st.PromptMode != PromptNone ||
 		st.JumpInputActive || st.SearchInputActive || st.BibleFilterActive ||
-		len(st.LeaderPrefix) > 0 || st.PaletteOpen || st.ShowFullHelp
+		len(st.LeaderPrefix) > 0 || st.PaletteOpen || st.AssetPreviewOpen || st.ShowFullHelp
 }
 
 func effectiveStudioMode(st ViewState) StudioMode {
@@ -426,7 +455,7 @@ func computeInnerHeight(snap *DataSnapshot, st ViewState) (studioPalette, int, i
 	footer := renderFooterBar(pal, snap, st, width)
 	chromeLines := countLines(topChrome) + outerBottomLines + countLines(footer)
 	innerMin := minInnerHeight
-	if st.PaletteOpen {
+	if st.PaletteOpen || st.AssetPreviewOpen {
 		innerMin = 1
 	}
 	innerHeight := max(innerMin, height-chromeLines)
@@ -438,10 +467,13 @@ func RenderFrame(snap *DataSnapshot, st ViewState) string {
 	pal, width, colWidth, innerHeight, topChrome, footer := computeInnerHeight(snap, st)
 
 	var body string
-	if st.PaletteOpen {
+	switch {
+	case st.PaletteOpen:
 		paletteInputView := nonEmpty(st.PaletteView, pal.sectionHdr.Render("Palette: "+st.PaletteQuery+"█"))
 		body = renderCommandPalette(pal, st.PaletteEntries, st.PaletteIdx, paletteInputView, width, innerHeight)
-	} else {
+	case st.AssetPreviewOpen:
+		body = renderAssetLightbox(pal, snap, st, width, innerHeight)
+	default:
 		body = renderViewBody(pal, snap, st, width, colWidth, innerHeight)
 	}
 	if isZenManuscript(st) {
@@ -846,14 +878,14 @@ func formatCompactWords(words int) string {
 
 func shouldShowOnboardingTip(st ViewState) bool {
 	return st.ShowOnboardingTip && effectiveKeymapPreset(st) == KeymapPresetModal &&
-		!st.ShowFullHelp && !st.PaletteOpen && len(st.LeaderPrefix) == 0 &&
+		!st.ShowFullHelp && !st.PaletteOpen && !st.AssetPreviewOpen && len(st.LeaderPrefix) == 0 &&
 		st.EditMode == EditNone && st.PromptMode == PromptNone && !st.QuickReview &&
 		!st.JumpInputActive && !st.SearchInputActive && !st.BibleFilterActive
 }
 
 func isInteractivePromptFooter(st ViewState) bool {
-	return (st.EditMode != EditNone && !st.DraftPaused) || st.PaletteOpen || st.PromptMode != PromptNone ||
-		st.BibleFilterActive || st.JumpInputActive || st.SearchInputActive
+	return (st.EditMode != EditNone && !st.DraftPaused) || st.PaletteOpen || st.AssetPreviewOpen ||
+		st.PromptMode != PromptNone || st.BibleFilterActive || st.JumpInputActive || st.SearchInputActive
 }
 
 func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
@@ -886,6 +918,14 @@ func renderFooterContent(
 	modePill := renderModePill(pal, effectiveStudioMode(st))
 	if st.PaletteOpen {
 		left := modePill + " " + pal.muted.Render("↑/↓ or Ctrl+J/K: select  •  Enter: run  •  Esc: close")
+		right := ""
+		if st.StatusBanner != "" {
+			right = pal.followOn.Render("● " + st.StatusBanner)
+		}
+		return fullWidthRow(left, right, width)
+	}
+	if st.AssetPreviewOpen {
+		left := modePill + " " + pal.muted.Render("←/→: Cycle  •  o/Enter: Open Externally  •  Esc/q: Close")
 		right := ""
 		if st.StatusBanner != "" {
 			right = pal.followOn.Render("● " + st.StatusBanner)
@@ -2614,8 +2654,273 @@ func buildBibleFormLines(
 		cardLines = append(cardLines, pal.muted.Render(emptyNotes))
 	}
 
+	cardLines = append(cardLines, buildBibleAssetsSection(pal, snap, st, n, contentWidth)...)
 	cardLines = append(cardLines, buildBibleLinksSection(pal, snap, st, n, contentWidth)...)
 	return cardLines
+}
+
+func buildBibleAssetsSection(
+	pal studioPalette,
+	snap *DataSnapshot,
+	st ViewState,
+	n core.Note,
+	contentWidth int,
+) []string {
+	noteAssets := snap.AssetsForTarget(n.ID)
+	if len(noteAssets) == 0 {
+		return nil
+	}
+	sel := clampIndex(st.AssetIdx, len(noteAssets))
+	lines := []string{
+		"",
+		pal.sectionHdr.Render(fmt.Sprintf("Assets (%d)", len(noteAssets))),
+	}
+	for i, meta := range noteAssets {
+		marker := "  "
+		if i == sel {
+			marker = "▶ "
+		}
+		slot := "[" + nonEmpty(string(meta.Slot), "asset") + "]"
+		name := nonEmpty(meta.FileName, meta.ID)
+		suffix := ""
+		if _, ok := snap.AssetPath(meta.ID); !ok {
+			suffix = " (missing on disk)"
+		} else if dims := st.InlineAssetDims[meta.ID]; dims != "" {
+			suffix = " · " + dims
+		}
+		row := truncateRunes(marker+slot+" "+name+suffix, max(1, contentWidth))
+		if i == sel {
+			lines = append(lines, pal.selectedRow.Render(row))
+		} else {
+			lines = append(lines, pal.prose.Render(row))
+		}
+	}
+	if st.InlineThumbView != "" {
+		lines = append(lines, "")
+		for thumbLine := range strings.SplitSeq(st.InlineThumbView, "\n") {
+			lines = append(lines, "  "+thumbLine)
+		}
+	}
+	return lines
+}
+
+func computeLightboxBounds(width, innerHeight int) (int, int, int, int) {
+	w := max(1, width)
+	h := max(1, innerHeight)
+	maxCardW := min(max(1, w-lightboxMinOuterPad), lightboxMaxCardW)
+	cardW := min(max(w-lightboxMarginW, lightboxMinCardW), maxCardW)
+	cardW = min(cardW, w)
+
+	maxCardH := max(1, h-lightboxMinOuterPad)
+	cardH := min(max(h-lightboxMarginH, lightboxMinCardH), maxCardH)
+	cardH = min(cardH, h)
+
+	x := max(0, (w-cardW)/bibleColSplitDivisor)
+	y := max(0, (h-cardH)/bibleColSplitDivisor)
+	return x, y, cardW, cardH
+}
+
+func lightboxPreviewAreaSize(width, innerHeight int) (int, int) {
+	_, _, cardW, cardH := computeLightboxBounds(width, innerHeight)
+	innerW := max(1, cardW-lightboxBorderChrome-lightboxInnerPadX)
+	innerH := max(1, cardH-lightboxBorderChrome)
+	cols := max(1, innerW)
+	rows := max(lightboxMinPreviewRows, innerH-lightboxChromeRows)
+	rows = min(rows, max(1, innerH-lightboxFixedChromeRows))
+	return cols, rows
+}
+
+func lightboxModePill(mode ImagePreviewMode) string {
+	switch mode {
+	case ImageModeKitty:
+		return "[kitty]"
+	case ImageModeHalfBlock:
+		return "[halfblock]"
+	case ImageModeAuto:
+		return "[auto]"
+	case ImageModeOff:
+		return "[meta]"
+	default:
+		return "[meta]"
+	}
+}
+
+func formatAssetFileSize(size int64) string {
+	if size <= 0 {
+		return ""
+	}
+	switch {
+	case size >= bytesPerMiB:
+		return fmt.Sprintf("%.1f MiB", float64(size)/float64(bytesPerMiB))
+	case size >= bytesPerKiB:
+		return fmt.Sprintf("%.1f KiB", float64(size)/float64(bytesPerKiB))
+	default:
+		return fmt.Sprintf("%d B", size)
+	}
+}
+
+func renderAssetLightbox(
+	pal studioPalette,
+	snap *DataSnapshot,
+	st ViewState,
+	width, innerHeight int,
+) string {
+	x, y, cardW, cardH := computeLightboxBounds(width, innerHeight)
+	innerW := max(1, cardW-lightboxBorderChrome-lightboxInnerPadX)
+	innerH := max(1, cardH-lightboxBorderChrome)
+
+	items := snap.AssetsForTarget(st.AssetPreviewTargetID)
+	total := len(items)
+	idx := clampIndex(st.AssetIdx, total)
+
+	var (
+		meta     core.AssetMeta
+		hasAsset bool
+		absPath  string
+		onDisk   bool
+	)
+	if total > 0 {
+		meta = items[idx]
+		hasAsset = true
+		absPath, onDisk = snap.AssetPath(meta.ID)
+	}
+
+	leftHdr := "✦ ASSET PREVIEW"
+	if title := strings.TrimSpace(st.AssetPreviewTitle); title != "" {
+		leftHdr += " · " + title
+	}
+	counter := "[0/0]"
+	if total > 0 {
+		counter = fmt.Sprintf("[%d/%d]", idx+1, total)
+	}
+	rightHdr := counter + " " + lightboxModePill(st.ImagePreviewMode)
+	header := fullWidthRow(
+		pal.sectionHdr.Render(truncateRunes(leftHdr, max(1, innerW-lipgloss.Width(rightHdr)-1))),
+		pal.muted.Render(rightHdr),
+		innerW,
+	)
+	divider := pal.muted.Render(strings.Repeat("─", innerW))
+	footer := pal.muted.Render(truncateRunes("←/→: Cycle • o/Enter: Open Externally • Esc/q: Close", innerW))
+
+	metaLines := buildLightboxMetaLines(pal, meta, hasAsset, absPath, onDisk, st, innerW)
+	fixedChrome := lightboxFixedChromeRows + len(metaLines) // header + top divider + bottom divider + footer + meta
+	availPreviewH := max(1, innerH-fixedChrome)
+	previewLines := buildLightboxPreviewLines(pal, meta, hasAsset, onDisk, st, innerW, availPreviewH)
+
+	lines := make([]string, 0, innerH)
+	lines = append(lines, header, divider)
+	lines = append(lines, previewLines...)
+	lines = append(lines, divider)
+	lines = append(lines, metaLines...)
+	lines = append(lines, footer)
+	if len(lines) > innerH {
+		lines = lines[:innerH]
+	}
+
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color(pal.colors.Accent)).
+		Background(lipgloss.Color(pal.colors.BgCard)).
+		Padding(0, 1).
+		Width(cardW).
+		Height(cardH).
+		Render(strings.Join(lines, "\n"))
+	return centerPaletteCard(pal, box, width, innerHeight, x, y)
+}
+
+func buildLightboxPreviewLines(
+	pal studioPalette,
+	meta core.AssetMeta,
+	hasAsset, onDisk bool,
+	st ViewState,
+	innerW, availH int,
+) []string {
+	var rawLines []string
+	if st.LightboxPreviewView != "" {
+		for ln := range strings.SplitSeq(st.LightboxPreviewView, "\n") {
+			pad := max(0, (innerW-ansi.StringWidth(ln))/bibleColSplitDivisor)
+			rawLines = append(rawLines, strings.Repeat(" ", pad)+ln)
+		}
+	} else {
+		rawLines = buildLightboxFallbackLines(pal, meta, hasAsset, onDisk, st.ImagePreviewMode, innerW)
+	}
+	if len(rawLines) > availH {
+		rawLines = rawLines[:availH]
+	}
+	for len(rawLines) < availH {
+		rawLines = append(rawLines, "")
+	}
+	return rawLines
+}
+
+func buildLightboxFallbackLines(
+	pal studioPalette,
+	meta core.AssetMeta,
+	hasAsset, onDisk bool,
+	mode ImagePreviewMode,
+	innerW int,
+) []string {
+	if !hasAsset {
+		return []string{lipgloss.PlaceHorizontal(innerW, lipgloss.Center, pal.muted.Render("No linked asset"))}
+	}
+	name := nonEmpty(meta.FileName, meta.ID)
+	ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(name), "."))
+	if ext == "" {
+		ext = "FILE"
+	}
+	status := fmt.Sprintf("[%s] %s", ext, name)
+	hint := "Press o or Enter to open externally"
+	switch {
+	case !onDisk:
+		status = fmt.Sprintf("[%s] %s (missing on disk)", ext, name)
+		hint = "File not found at resolved asset path"
+	case mode == ImageModeOff:
+		status = fmt.Sprintf("[%s] %s (metadata-only preview)", ext, name)
+	}
+	return []string{
+		"",
+		lipgloss.PlaceHorizontal(innerW, lipgloss.Center, pal.sectionHdr.Render(truncateRunes(status, innerW))),
+		lipgloss.PlaceHorizontal(innerW, lipgloss.Center, pal.muted.Render(truncateRunes(hint, innerW))),
+	}
+}
+
+func buildLightboxMetaLines(
+	pal studioPalette,
+	meta core.AssetMeta,
+	hasAsset bool,
+	absPath string,
+	onDisk bool,
+	st ViewState,
+	innerW int,
+) []string {
+	if !hasAsset {
+		return []string{pal.muted.Render("No asset metadata available.")}
+	}
+	slot := "[" + nonEmpty(string(meta.Slot), "asset") + "]"
+	parts := []string{slot, nonEmpty(meta.FileName, meta.ID)}
+	if st.LightboxDims != "" {
+		parts = append(parts, st.LightboxDims)
+	}
+	if sz := formatAssetFileSize(st.LightboxFileSize); sz != "" {
+		parts = append(parts, sz)
+	}
+	lines := []string{pal.prose.Render(truncateRunes(strings.Join(parts, "  •  "), innerW))}
+	if prompt := strings.TrimSpace(meta.Prompt); prompt != "" {
+		lines = append(lines, pal.muted.Render(
+			truncateRunes("Prompt: "+truncateRunes(prompt, lightboxPromptMaxRunes), innerW),
+		))
+	}
+	if notes := strings.TrimSpace(meta.Notes); notes != "" {
+		lines = append(lines, pal.muted.Render(
+			truncateRunes("Notes:  "+truncateRunes(notes, lightboxNotesMaxRunes), innerW),
+		))
+	}
+	pathLabel := "(missing on disk)"
+	if onDisk {
+		pathLabel = absPath
+	}
+	lines = append(lines, pal.muted.Render(truncateRunes("Path:   "+pathLabel, innerW)))
+	return lines
 }
 
 func renderFormSlot(pal studioPalette, val, placeholder string, boxInnerWidth int) string {

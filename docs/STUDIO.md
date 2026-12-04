@@ -33,8 +33,9 @@ novel studio manuscript --compare auto --diff
 novel studio reference --compare pre-edit --diff
 novel studio reference --compare <snapshot>
 
-# Override keymap preset for a session (modal default, or classic flat shortcuts)
+# Override keymap preset or native image preview mode for a session
 novel studio manuscript --keymap classic
+novel studio bible --image-preview auto   # auto (default) | kitty | halfblock | off
 
 # Print a single non-interactive frame (useful for scripts or snapshots)
 novel studio manuscript --once --layers entities,attribution,comments --column-width 120
@@ -52,7 +53,7 @@ novel studio keys migrate --dry-run
 
 - **Full-Width UI Chrome & Centered Reading Column:** Top navigation tabs, layer pills, dividers, multi-level progress strip, and footer controls span the full terminal width. Your active reading viewport is **horizontally centered** on wide screens while keeping prose inside the column **left-aligned**.
 - **Dynamic Surface Width Scaling (`--column-width` / `Space l w` / `Space l +` / `Space l -`):** Split views (**Bible**, **Outline**, **Stats**, **Search**) dynamically scale to fill the terminal width by default, while **Manuscript** keeps your reading column centered (`80` or `120`). Pressing **`Space l w`** (cycles `80 → 120 → full`) or **`Space l +`** / **`Space l -`** (10-column increments) resizes the active view dynamically.
-- **Mouse Support & Scrollbars:** Left-click top tabs (`1:Manuscript`–`6:Ref`), Stats sub-tabs, Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), split panes (to switch Left/Right focus), any paragraph in Manuscript or Reference `1·Prose` (to move the `▌ ` cursor directly to it without jumping scroll), `col:` / `follow:` badges, layer toggles, list rows, Command Palette rows, and Story Bible relationship branches; scroll with the mouse wheel over Manuscript prose, Reference panes, Story Bible directories/dossiers/relationship trees, Outline lists, Stats lists, and Search results—each scrollable region displays a right-edge `┃`/`│` scrollbar indicator.
+- **Mouse Support & Scrollbars:** Left-click top tabs (`1:Manuscript`–`6:Ref`), Stats sub-tabs, Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), split panes (to switch Left/Right focus), any paragraph in Manuscript or Reference `1·Prose` (to move the `▌ ` cursor directly to it without jumping scroll), `col:` / `follow:` badges, layer toggles, list rows, Command Palette rows, Story Bible relationship branches, and Story Bible asset rows (click once to select and preview its inline thumbnail, click again to open the Lightbox; click outside the Lightbox to close); scroll with the mouse wheel over Manuscript prose, Reference panes, Story Bible directories/dossiers/relationship trees, Outline lists, Stats lists, Search results, and the Asset Lightbox—each scrollable region displays a right-edge `┃`/`│` scrollbar indicator.
 - **Borderless Surface Blocks & Configurable Derived Themes:** Panels and full-bleed toolbars use clean gutter separation and solid surface tones derived mathematically from a few seed colors (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, or custom hex overrides via `studio.theme` in `.novel.json` / `config.json`). Switch themes live via the Command Palette (`Ctrl+P` → type `theme`) or unified command bar (`:theme:nord`).
 - **4-Level Progress Strip:** Always displays explicit completion across **`Scene`** (paragraph cursor), **`Chapter`** (words & scenes in chapter), **`Act`** (Act I / II / III progress), and **`Novel`** (global scene & cumulative word count).
 
@@ -118,9 +119,9 @@ Every `NORMAL` binding works reliably across Linux, macOS, and Windows terminals
 | `q` / `Ctrl+C` | Quit |
 
 **View-Local `NORMAL` Keys:**
-- **Reference Pane (Left pane focused in split mode, or standalone `reference` view):** `1`/`2`/`3` switches Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), `d` toggles word-level diff, `y` toggles semantic paragraph auto-sync, `[` / `]` cycles baseline snapshots and `pre-edit`, `j`/`k`/`↑`/`↓` steps paragraphs in `1·Prose` (moving `▌ `), selects items in `2·Feedback`, or scrolls lines in `3·Context` / Bridge Context, `Ctrl+D`/`PgDn` and `Ctrl+U`/`PgUp` page paragraphs/items, `0`/`Home`/`g` and `$`/`End`/`G` jump to first/last paragraph (or top/bottom), `Ctrl+J`/`Ctrl+K` *(or `Alt+↓`/`Alt+↑`)* fine-scrolls lines without moving `▌ `, and `r` resolves the selected open comment in `2·Feedback`.
-- **Story Bible:** `x` expands/collapses the Relationships graph tree, `]` / `[` selects next/prev linked entity, `Enter` follows the link, `Backspace` steps back in link history, `/` filters entities.
-- **Outline:** `m` toggles between Split Dramaturgy and the 3-column Act Corkboard.
+- **Reference Pane (Left pane focused in split mode, or standalone `reference` view):** `1`/`2`/`3` switches Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), `d` toggles word-level diff, `y` toggles semantic paragraph auto-sync, `[` / `]` cycles baseline snapshots and `pre-edit`, `j`/`k`/`↑`/`↓` steps paragraphs in `1·Prose` (moving `▌ `), selects items in `2·Feedback`, or scrolls lines in `3·Context` / Bridge Context, `Ctrl+D`/`PgDn` and `Ctrl+U`/`PgUp` page paragraphs/items, `0`/`Home`/`g` and `$`/`End`/`G` jump to first/last paragraph (or top/bottom), `Ctrl+J`/`Ctrl+K` *(or `Alt+↓`/`Alt+↑`)* fine-scrolls lines without moving `▌ `, `r` resolves the selected open comment in `2·Feedback`, and `p` (modal mode) opens the Asset Lightbox from `3·Context`.
+- **Story Bible:** `x` expands/collapses the Relationships graph tree, `]` / `[` selects next/prev linked entity, `Enter` follows the link, `Backspace` steps back in link history, `/` filters entities, and `p` (modal mode) opens the Asset Lightbox for the selected asset.
+- **Outline:** `m` toggles between Split Dramaturgy and the 3-column Act Corkboard; `p` (modal mode) opens the Asset Lightbox for the selected scene.
 - **Stats:** `m` switches between `1·Overview & Pacing` and `2·Trends & Snapshots`; `x` expands/collapses all chapter bars; `Enter` opens the selected chapter in Manuscript view.
 
 ### 2. `Space` Which-Key Leader Tree
@@ -133,8 +134,9 @@ Pressing **`Space`** in `NORMAL` mode displays a live **Which-Key** footer bar g
 | **`Space v`** | **Views:** `m` Manuscript · `b` Story Bible · `o` Outline · `s` Stats · `f` Search · `r` Reference · `e` Inspect Entity in Paragraph |
 | **`Space l`** | **Layers & Layout:** `e` Entities · `a` Attribution · `c` Comments · `t` Review Tags · `l` Craft Lint · `z` Zen Mode · `s` Chapter Spine Rail · `w` Cycle Width (`80→120→full`) · `+`/`=` Widen · `-` Narrow · `f` Toggle Follow |
 | **`Space r`** | **Rewrite & Reference:** `s` Toggle Split · `w` Full-Scene Rewrite · `c` Clean-Sheet Rewrite · `d` Toggle Word Diff · `y` Toggle Auto-Sync · `b` Cycle Baseline · `k` Stash ¶ to Darlings · `1` Prose Tab · `2` Feedback Tab · `3` Context Tab |
+| **`Space a`** | **Assets:** `p` Preview Lightbox (`:asset`) · `o` Open Externally (`:open-asset`) · `n` Next Asset · `b` Previous Asset |
 | **`Space c`** | **Comments & Review:** `a` Add Comment · `r` Resolve Open Comment · `v` Toggle Quick Review · `n` Next Tagged ¶ · `p` Previous Tagged ¶ |
-| **`Space n`** | **New:** `s` New Scene · `n` New Story Bible Note |
+| **`Space n`** | **New:** `s` New Scene · `n` New Story Bible Note · `a` Link Local Asset (`:link-asset`) |
 | **`Space b`** | **Buffer:** `r` Reload Project from Disk · `w` Save Active Rewrite Draft · `x` Discard Unsaved Rewrite Draft |
 
 ### 3. Global `Ctrl+P` Fuzzy Command Palette
@@ -154,7 +156,7 @@ Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jum
 - **Navigation & Review Jumps:** `start`, `end`, `ch2` (or `c2`), `2.1` (chapter.scene), `#5` (or `5` / `s5`), `act2` (or `a2`), `p8` (or `¶8`, `:8`), `tag` / `next-tag` / `review` (next tagged ¶), `prev-tag`, `slow`, `confusing`, `clunky`.
 - **Views & Layout Commands:** `:manuscript`, `:bible`, `:outline`, `:stats`, `:search`, `:reference` (or `:ref`), `:corkboard`, `:entities`, `:attribution`, `:comments`, `:tags`, `:lint`, `:zen`, `:spine` (or `:toc`), `:width`, `:follow`.
 - **Rewrite & Reference Commands:** `:split`, `:nosplit`, `:rewrite`, `:clean`, `:diff`, `:sync`, `:baseline`, `:compare <auto|pre-edit|latest|<snapshot>>`, `:darling`, `:w` (save active draft), `:q!` (discard unsaved rewrite draft).
-- **Actions & Themes:** `:inspect`, `:comment`, `:resolve`, `:new-scene`, `:new-note`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
+- **Actions & Themes:** `:inspect`, `:comment`, `:resolve`, `:new-scene`, `:new-note`, `:link-asset`, `:asset`, `:open-asset`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
 
 ### 5. `INSERT` & `REVIEW` Mode Shortcuts
 
@@ -194,7 +196,7 @@ When revising a chapter, `novel studio` lets you compare a baseline draft side-b
 - **Three Sub-Tabs (`1·Prose`, `2·Feedback`, `3·Context`):** Switch via `Space r 1`/`2`/`3`, clicking the tab header, or pressing `1`/`2`/`3` when the Reference Pane is focused:
   - **`1·Prose`:** Renders the resolved baseline scene with identical Manuscript typography on the clean canvas surface—centered reading column, `▌ ` active-paragraph bar, `FgBright` highlight contrast, inline bold/italic, `entities` highlights, vertically centered scroll, overflow scroll footer, word-count delta, and optional inline word-level `[DIFF]` strikethrough preserving `▌ `.
   - **`2·Feedback`:** Lists open comments and review feedback for the current scene; navigate with `j`/`k` and resolve directly with `r`.
-  - **`3·Context`:** Displays the scene's dramaturgy sheet plus **Curated Darlings** archived for the chapter (and other chapters).
+  - **`3·Context`:** Displays the scene's dramaturgy sheet, **`ASSETS · THIS SCENE (N)`** linked to the scene, and **Curated Darlings** archived for the chapter (and other chapters).
 - **Word-Level Diff (`Space r d` / `:diff` / `--diff`):** Toggles inline word-level diffing (`[DIFF]`) between the baseline scene and your live prose (including live unsaved rewrite text) while preserving the `▌ ` active-paragraph marker.
 - **Semantic Paragraph Alignment (`Space r y` / `:sync`):** Keeps the Reference Pane's `▌ ` active-paragraph highlight and vertically centered scroll aligned live with your active paragraph (`[SYNC]`) both while browsing and while editing in **Full-Scene** (`Space r w`) or **Clean-Sheet** (`Space r c`) rewrites. Manual scrolling or paragraph stepping pauses alignment until you toggle sync or change scenes.
 - **Baseline Pinning (`Space r b` / `:baseline` / `:compare <ref>` / `--compare <ref>`):** Cycle through project snapshots (newest first) and `pre-edit` with `Space r b` (or `[` / `]` in the Reference Pane), pin a specific target with `:compare auto|pre-edit|latest|<snapshot>`, or search `Compare Snapshot: <name>` in the `Ctrl+P` Command Palette.
@@ -219,6 +221,7 @@ When revising a chapter, `novel studio` lets you compare a baseline draft side-b
 | `Ctrl+J`/`Alt+↓`, `Ctrl+K`/`Alt+↑` | Fine-scroll 1 line down / up without moving the `▌ ` cursor |
 | `Enter` | Safe no-op in Left Reference pane (avoids unintended manuscript edits while reading baseline) |
 | `r` | Resolve selected open comment (in `2·Feedback`) |
+| `p` | Open Asset Lightbox for the active scene's linked assets (modal mode, in `3·Context`) |
 
 ### 4. Standalone Multiplexer Reference Pane
 
@@ -234,15 +237,61 @@ You can also switch any running `novel studio` window to the standalone Referenc
 
 ---
 
+## Linked Assets & Native Image Previews
+
+`novel studio` surfaces visual references, character portraits, location plates, scene illustrations, and companion files directly inside your reading and planning views—with zero CGO or external image-rendering binaries.
+
+### 1. Where Linked Assets Appear
+
+- **Story Bible (`bible`):** Displays an **`Assets (N)`** section on the active entity dossier alongside a compact inline thumbnail for the selected raster asset. Left-click an asset row to select it and update its inline thumbnail; click the selected asset row again to open the full Lightbox.
+- **Reference Pane (`3·Context`):** Displays **`ASSETS · THIS SCENE (N)`** for the active scene alongside its dramaturgy sheet and Curated Darlings.
+- **Outline (`outline`):** Displays **`ASSETS (N)`** inside the selected scene's dramaturgy dossier.
+
+### 2. Asset Lightbox & Controls
+
+Open the centered **Asset Lightbox** from any view with linked assets via **`Space a p`** / **`:asset`**, by pressing **`p`** in modal **Story Bible**, **Outline**, or **Reference `3·Context`**, or by clicking an already-selected Story Bible asset row:
+
+| Input | Action |
+| :--- | :--- |
+| `←` / `→`, `h` / `l`, `[` / `]`, or **mouse wheel** | Cycle previous / next linked asset |
+| `o` / `Enter` | Open the active asset externally in your OS default viewer |
+| `Esc` / `q` or **click outside** the Lightbox | Close the Lightbox |
+
+Without opening the Lightbox, you can also cycle assets with **`Space a n`** (Next Asset) and **`Space a b`** (Previous Asset), or launch the active asset directly via **`Space a o`** / **`:open-asset`**.
+
+### 3. Pure-Go Native Image Rendering & `--image-preview`
+
+Control how raster images render with the CLI flag `--image-preview <auto|kitty|halfblock|off>` or `studio.imagePreview` in `.novel.json` / `config.json` (`"auto"` by default):
+
+- **`auto` (default) / `kitty`:** Uses the **Kitty Graphics Protocol with Unicode Placeholders (`U=1` + `U+10EEEE`)** on Kitty, Ghostty, WezTerm, and Konsole—automatically wrapping APC sequences in `tmux` DCS passthrough when running inside `tmux`, and sending a `d=A` delete-all cleanup sequence on exit.
+- **`halfblock` (automatic fallback):** On other interactive terminals, renders 24-bit truecolor Unicode upper-half blocks (`▀`) with no external dependencies.
+- **`off` / `--once`:** Renders metadata-only asset entries with no terminal image escape sequences (also applied automatically during non-interactive `--once` frame renders).
+
+### 4. Supported Formats & External OS Opening
+
+- **Inline & Lightbox Previews:** Decodes **PNG, JPEG, GIF, and WebP** natively in pure Go (`CGO_ENABLED=0`).
+- **Open Externally (`Space a o` / `:open-asset`, or `o`/`Enter` in Lightbox):** Launches any linked file—including high-res images, PDFs, SVGs, audio, or reference documents—via a non-blocking cross-platform OS opener (`xdg-open` on Linux, `open` on macOS, `cmd /c start ""` on Windows).
+
+### 5. Linking Local Assets (`Space n a` / `:link-asset`)
+
+Press **`Space n a`** (or run **`:link-asset`**) to open the lightweight drag-and-drop asset prompt:
+
+- **Path & Slot Parsing:** Accepts dragged-and-dropped or pasted paths, strips surrounding single/double quotes, expands leading `~/`, and supports an optional trailing slot (`portrait`, `turnaround`, `location_plate`, `scene_illustration`, `moodboard`, or `cover`).
+- **Automatic Target & Slot Inference:** Links to the active Story Bible note when in `bible` (defaulting to `portrait` for characters, `location_plate` for locations, and `moodboard` for other note types) or to the active scene when in `manuscript`, `outline`, or `reference` (defaulting to `scene_illustration`).
+- **Managed Copy:** Copies the file into your project's `assets/` directory, records its metadata, and refreshes the active view immediately.
+
+---
+
 ## Keybinding Configuration, Classic Preset & Migration
 
-Every action keybinding, leader key, preset, column default, and theme seed color can be configured per-project (`.novel.json`) or globally (`~/.config/novel/config.json`) under `"studio"`:
+Every action keybinding, leader key, preset, column default, image preview mode, and theme seed color can be configured per-project (`.novel.json`) or globally (`~/.config/novel/config.json`) under `"studio"`:
 
 ```json
 {
   "studio": {
     "keymapPreset": "modal",
     "columnWidth": "120",
+    "imagePreview": "auto",
     "theme": {
       "preset": "catppuccin",
       "accent": "#89B4FA"

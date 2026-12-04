@@ -48,6 +48,11 @@ const (
 	actionEnterReview          = "enter_review"
 	actionNewScene             = "new_scene"
 	actionNewNote              = "new_note"
+	actionLinkAsset            = "link_asset"
+	actionPreviewAsset         = "preview_asset"
+	actionOpenAsset            = "open_asset"
+	actionNextAsset            = "next_asset"
+	actionPrevAsset            = "prev_asset"
 	actionSearch               = "search"
 	actionHelp                 = "help"
 	actionQuit                 = "quit"
@@ -142,6 +147,7 @@ const (
 	catEditor     = "Editor"
 	catRewrite    = "Rewrite"
 	catCompare    = "Compare"
+	catAssets     = "Assets"
 
 	minSequenceTokens = 2
 	minFKeyDigits     = 2
@@ -320,6 +326,7 @@ func CanonicalActions() []ActionSpec {
 		editingAndViewActions(),
 		layerActions(),
 		rewriteActions(),
+		assetActions(),
 		commentNewBufferActions(),
 		reviewAndViewLocalActions(),
 		editorMotionActions(),
@@ -652,6 +659,31 @@ func rewriteActions() []ActionSpec {
 	}
 }
 
+func assetActions() []ActionSpec {
+	return []ActionSpec{
+		{
+			ID: actionPreviewAsset, Category: catAssets, Title: "Preview Asset",
+			Keywords: actionKeywords("image asset lightbox preview portrait illustration"), Command: ":asset",
+			ModalDefault: []string{"<leader> a p"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionOpenAsset, Category: catAssets, Title: "Open Asset Externally",
+			Keywords: actionKeywords("image asset open viewer external file"), Command: ":open-asset",
+			ModalDefault: []string{"<leader> a o"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionNextAsset, Category: catAssets, Title: "Next Asset",
+			Keywords:     actionKeywords("image asset next cycle"),
+			ModalDefault: []string{"<leader> a n"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionPrevAsset, Category: catAssets, Title: "Previous Asset",
+			Keywords:     actionKeywords("image asset previous back cycle"),
+			ModalDefault: []string{"<leader> a b"}, ClassicDef: []string{},
+		},
+	}
+}
+
 func commentNewBufferActions() []ActionSpec {
 	return []ActionSpec{
 		{
@@ -683,6 +715,11 @@ func commentNewBufferActions() []ActionSpec {
 			ID: actionNewNote, Category: catNew, Title: "New Story Bible Note",
 			Keywords: actionKeywords("create character location entity"), Command: ":new-note",
 			ModalDefault: []string{"<leader> n n"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionLinkAsset, Category: catNew, Title: "Link Local Asset",
+			Keywords: actionKeywords("attach import image asset portrait illustration"), Command: ":link-asset",
+			ModalDefault: []string{"<leader> n a"}, ClassicDef: []string{},
 		},
 		{
 			ID: actionReload, Category: catBuffer, Title: "Reload Project from Disk",
@@ -1374,6 +1411,8 @@ func inferLeaderGroupLabel(groupKey string, children []ActionSpec) string {
 		return catBuffer
 	case "r":
 		return catRewrite
+	case "a":
+		return catAssets
 	default:
 		return strings.ToUpper(groupKey)
 	}

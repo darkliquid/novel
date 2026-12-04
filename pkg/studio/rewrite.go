@@ -35,6 +35,7 @@ const (
 	refDarlingDateMaxRunes = 16
 	refQuoteIndentWidth    = 2
 	refQuoteMaxRunes       = 120
+	refAssetPromptMaxRunes = 64
 	refSheetLabelWidth     = 10
 	refMinPrefixReserve    = 4
 	baselineAutoText       = "auto"
@@ -470,8 +471,12 @@ func renderRefPanelBody(
 			pal, sv, hasScene, opts.FeedbackIdx, contentW,
 		)
 	case RefTabContext:
+		var sceneAssets []core.AssetMeta
+		if hasScene {
+			sceneAssets = snap.AssetsForTarget(sv.Scene.ID)
+		}
 		bodyLines = renderRefContextLines(
-			pal, sv, hasScene, opts.ActiveDarlings, opts.OtherDarlings, contentW,
+			pal, sv, hasScene, opts.ActiveDarlings, opts.OtherDarlings, sceneAssets, contentW,
 		)
 	case RefTabProse:
 	default:
@@ -1179,6 +1184,7 @@ func renderRefContextLines(
 	sv SceneViewData,
 	hasScene bool,
 	activeDarlings, otherDarlings []core.Darling,
+	sceneAssets []core.AssetMeta,
 	contentW int,
 ) []string {
 	var lines []string
@@ -1205,6 +1211,7 @@ func renderRefContextLines(
 			prefix := pal.cursorBar.Render(lbl)
 			lines = append(lines, wrapPlainTextLines(f.val, pal.prose, prefix, contentW)...)
 		}
+		lines = append(lines, renderRefSceneAssetsLines(pal, sceneAssets, contentW)...)
 	} else {
 		lines = append(lines, pal.muted.Render("No active scene."))
 	}
@@ -1221,6 +1228,27 @@ func renderRefContextLines(
 		lines = append(lines, "")
 		otherHeading := fmt.Sprintf("DARLINGS · OTHER CHAPTERS (%d)", len(otherDarlings))
 		lines = append(lines, renderDarlingGroupLines(pal, otherHeading, otherDarlings, pal.muted, contentW)...)
+	}
+	return lines
+}
+
+func renderRefSceneAssetsLines(pal studioPalette, sceneAssets []core.AssetMeta, contentW int) []string {
+	if len(sceneAssets) == 0 {
+		return nil
+	}
+	heading := fmt.Sprintf("ASSETS · THIS SCENE (%d)", len(sceneAssets))
+	lines := []string{
+		"",
+		pal.sectionHdr.Render(truncateRunes(heading, contentW)),
+	}
+	for _, a := range sceneAssets {
+		slot := "[" + nonEmpty(string(a.Slot), "asset") + "]"
+		name := nonEmpty(a.FileName, a.ID)
+		row := "• " + slot + " " + name
+		if prompt := strings.TrimSpace(a.Prompt); prompt != "" {
+			row += " — " + truncateRunes(prompt, refAssetPromptMaxRunes)
+		}
+		lines = append(lines, pal.prose.Render(truncateRunes(row, contentW)))
 	}
 	return lines
 }

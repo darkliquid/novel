@@ -217,6 +217,7 @@ type EPUBConfig struct {
 type StudioConfig struct {
 	ColumnWidth  string              `json:"columnWidth,omitempty"`
 	KeymapPreset string              `json:"keymapPreset,omitempty"`
+	ImagePreview string              `json:"imagePreview,omitempty"`
 	Keybindings  map[string][]string `json:"keybindings,omitempty"`
 	Theme        StudioThemeConfig   `json:"theme,omitzero"`
 }
