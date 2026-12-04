@@ -372,10 +372,6 @@ func newPalette(width int, themeCfg core.StudioThemeConfig) studioPalette {
 	}
 }
 
-func isZenManuscript(st ViewState) bool {
-	return st.ZenMode && st.View == ViewManuscript
-}
-
 func hasActiveModalFooter(st ViewState) bool {
 	return (st.EditMode != EditNone && !st.DraftPaused) || st.PromptMode != PromptNone ||
 		st.JumpInputActive || st.SearchInputActive || st.BibleFilterActive ||
@@ -436,7 +432,7 @@ func computeInnerHeight(snap *DataSnapshot, st ViewState) (studioPalette, int, i
 	pal := newPalette(width, st.Theme)
 	colWidth := resolveColumnWidth(width, st.ColumnWidth)
 
-	if isZenManuscript(st) {
+	if st.ZenMode {
 		var footer string
 		chromeLines := 0
 		if hasActiveModalFooter(st) {
@@ -476,7 +472,7 @@ func RenderFrame(snap *DataSnapshot, st ViewState) string {
 	default:
 		body = renderViewBody(pal, snap, st, width, colWidth, innerHeight)
 	}
-	if isZenManuscript(st) {
+	if st.ZenMode {
 		if footer == "" {
 			return body
 		}
@@ -547,6 +543,7 @@ func refOptsFromState(snap *DataSnapshot, st ViewState, focused bool) RefPaneRen
 		Tab:            st.RefTab,
 		Resolved:       resolved,
 		LivePlain:      activeLivePlain(snap, st),
+		ZenMode:        st.ZenMode,
 		DiffEnabled:    st.RefDiff,
 		AutoSync:       st.RefAutoSync,
 		ScrollOffset:   st.RefScrollOffset,
@@ -585,7 +582,7 @@ func isSplitLayoutActive(st ViewState, width int) bool {
 			width = defaultWidth
 		}
 	}
-	return st.SplitOpen && !st.ZenMode && width >= minSplitWidth
+	return st.SplitOpen && width >= minSplitWidth
 }
 
 func renderCanvasDivider(_ studioPalette, width int) string {
@@ -1297,13 +1294,13 @@ func renderManuscript(
 	}
 	sIdx := clampIndex(st.SceneIdx, len(snap.Scenes))
 	sv := snap.Scenes[sIdx]
-	if st.ZenMode {
-		return renderZenManuscript(pal, sv, st, width, colWidth, innerHeight)
-	}
 	if st.SplitOpen {
 		if leftW, rightW, ok := SplitRewriteWidths(width); ok {
 			return renderSplitManuscript(pal, snap, sv, st, sIdx, leftW, rightW, innerHeight)
 		}
+	}
+	if st.ZenMode {
+		return renderZenManuscript(pal, sv, st, width, colWidth, innerHeight)
 	}
 	headerStr, headerLines := renderManuscriptHeader(pal, sv, st, colWidth)
 	if isShowingManuscriptDraft(st) {
@@ -1447,6 +1444,9 @@ func renderSplitRightEditor(
 	st ViewState,
 	rightW, rightColW, rightBodyH int,
 ) string {
+	if st.ZenMode {
+		return centerColumnBlock(renderEditorCard(pal, st, rightColW, rightBodyH), rightColW, rightW)
+	}
 	headerStr, headerLines := renderManuscriptHeader(pal, sv, st, rightColW)
 	availH := max(1, rightBodyH-headerLines)
 
@@ -1495,9 +1495,13 @@ func buildSplitManuscriptViewport(
 	st ViewState,
 	sIdx, rightW, rightColW, rightBodyH int,
 ) splitRightLayout {
-	headerStr, headerLines := renderManuscriptHeader(pal, sv, st, rightColW)
-	drawer := renderManuscriptDrawers(pal, snap, st, sIdx, rightColW)
-	drawerLines := countLines(drawer)
+	var headerStr, drawer string
+	var headerLines, drawerLines int
+	if !st.ZenMode {
+		headerStr, headerLines = renderManuscriptHeader(pal, sv, st, rightColW)
+		drawer = renderManuscriptDrawers(pal, snap, st, sIdx, rightColW)
+		drawerLines = countLines(drawer)
+	}
 	// Reserve +1 line for the scroll indicator row when prose overflows.
 	if drawerLines > 0 && headerLines+minProseViewportLines+1+drawerLines > rightBodyH {
 		drawer = ""
@@ -1528,10 +1532,14 @@ func renderSplitRightProse(
 	sIdx, rightW, rightColW, rightBodyH int,
 ) string {
 	if len(sv.Scene.Paragraphs) == 0 {
-		headerStr, headerLines := renderManuscriptHeader(pal, sv, st, rightColW)
-		drawer := renderManuscriptDrawers(pal, snap, st, sIdx, rightColW)
-		if countLines(drawer) > 0 && headerLines+minProseViewportLines+1+countLines(drawer) > rightBodyH {
-			drawer = ""
+		var headerStr, drawer string
+		var headerLines int
+		if !st.ZenMode {
+			headerStr, headerLines = renderManuscriptHeader(pal, sv, st, rightColW)
+			drawer = renderManuscriptDrawers(pal, snap, st, sIdx, rightColW)
+			if countLines(drawer) > 0 && headerLines+minProseViewportLines+1+countLines(drawer) > rightBodyH {
+				drawer = ""
+			}
 		}
 		var sb strings.Builder
 		sb.WriteString(headerStr)
@@ -1545,10 +1553,13 @@ func renderSplitRightProse(
 
 	lay := buildSplitManuscriptViewport(pal, snap, sv, st, sIdx, rightW, rightColW, rightBodyH)
 	pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
-	vpView := attachViewportScrollbar(
-		pal, lay.vp.View(), lay.vp.Width()+scrollbarGutter, lay.totalLines, lay.vp.YOffset(), lay.availLines,
-		pCursor, len(sv.Scene.Paragraphs),
-	)
+	vpView := lay.vp.View()
+	if !st.ZenMode {
+		vpView = attachViewportScrollbar(
+			pal, vpView, lay.vp.Width()+scrollbarGutter, lay.totalLines, lay.vp.YOffset(), lay.availLines,
+			pCursor, len(sv.Scene.Paragraphs),
+		)
+	}
 
 	alignCol := func(block string) string {
 		if lay.sideAnnotations {
@@ -1558,14 +1569,16 @@ func renderSplitRightProse(
 	}
 
 	var sb strings.Builder
-	sb.WriteString(alignCol(strings.TrimRight(lay.headerStr, "\n")))
-	sb.WriteByte('\n')
+	if lay.headerStr != "" {
+		sb.WriteString(alignCol(strings.TrimRight(lay.headerStr, "\n")))
+		sb.WriteByte('\n')
+	}
 	if lay.sideAnnotations {
 		sb.WriteString(indentBlock(vpView, lay.leftPad))
 	} else {
 		sb.WriteString(centerColumnBlock(vpView, rightColW, rightW))
 	}
-	if lay.totalLines > lay.availLines {
+	if !st.ZenMode && lay.totalLines > lay.availLines {
 		pct := math.Round(lay.vp.ScrollPercent() * pctFactor)
 		scrollLine := pal.muted.Render(fmt.Sprintf(
 			"── ¶ %d/%d  •  lines %d-%d of %d (%.0f%%) ──",
@@ -2026,7 +2039,7 @@ func ComputeManuscriptScrollOffset(snap *DataSnapshot, st ViewState) int {
 		return 0
 	}
 	st.ManualScroll = false
-	if st.SplitOpen && !st.ZenMode {
+	if st.SplitOpen {
 		if _, rightW, ok := SplitRewriteWidths(width); ok {
 			rightColW := resolveColumnWidth(rightW, st.ColumnWidth)
 			rightBodyH := max(1, innerHeight-1)

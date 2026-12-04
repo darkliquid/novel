@@ -230,7 +230,7 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	m.state.StatusBanner = ""
 	pal, width, colWidth, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
 
-	if !isZenManuscript(m.state) {
+	if !m.state.ZenMode {
 		if m.handleTopChromeClick(msg.X, msg.Y, pal, width) {
 			m.state.LeaderPrefix = nil
 			m.syncMode()
@@ -240,7 +240,7 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	bodyY := countLines(topChrome)
-	if isZenManuscript(m.state) {
+	if m.state.ZenMode {
 		bodyY = 0
 	}
 	if msg.Y >= bodyY && msg.Y < bodyY+innerHeight {
@@ -264,7 +264,7 @@ func (m *Model) handleLightboxMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.
 	}
 	_, width, _, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
 	bodyTop := countLines(topChrome)
-	if isZenManuscript(m.state) {
+	if m.state.ZenMode {
 		bodyTop = 0
 	}
 	cardX, cardY, cardW, cardH := computeLightboxBounds(width, innerHeight)
@@ -284,7 +284,7 @@ func (m *Model) handlePaletteMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.C
 	}
 	_, width, _, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
 	bodyY := countLines(topChrome)
-	if isZenManuscript(m.state) {
+	if m.state.ZenMode {
 		bodyY = 0
 	}
 	b := computePaletteBounds(m.state.PaletteEntries, m.state.PaletteIdx, width, innerHeight)

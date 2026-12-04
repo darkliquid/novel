@@ -128,6 +128,7 @@ type RefPaneRenderOpts struct {
 	SceneIdx       int
 	ActiveDarlings []core.Darling
 	OtherDarlings  []core.Darling
+	ZenMode        bool
 }
 
 // SplitRewriteWidths computes left and right pane widths for dual-pane rewrite mode.
@@ -385,7 +386,7 @@ func renderRefProseBody(
 	hasParas := opts.Resolved.HasScene && len(opts.Resolved.Scene.Paragraphs) > 0
 	availLines := bodyH
 	showScrollFooter := false
-	if len(bodyLines) > bodyH && bodyH > 1 && hasParas {
+	if !opts.ZenMode && len(bodyLines) > bodyH && bodyH > 1 && hasParas {
 		availLines = bodyH - 1
 		showScrollFooter = true
 	}
@@ -400,9 +401,12 @@ func renderRefProseBody(
 	vp.SetContentLines(bodyLines)
 	vp.SetYOffset(clampRange(opts.ScrollOffset, 0, max(0, len(bodyLines)-availLines)))
 
-	vpView := attachViewportScrollbar(
-		pal, vp.View(), colW, len(bodyLines), vp.YOffset(), availLines, activePara, scrollItems,
-	)
+	vpView := vp.View()
+	if !opts.ZenMode {
+		vpView = attachViewportScrollbar(
+			pal, vpView, colW, len(bodyLines), vp.YOffset(), availLines, activePara, scrollItems,
+		)
+	}
 	proseBody := centerColumnBlock(vpView, colW, width)
 	if showScrollFooter {
 		pct := math.Round(vp.ScrollPercent() * pctFactor)

@@ -1474,6 +1474,21 @@ func TestSideMarginLayersAndZenMode(t *testing.T) {
 		t.Fatalf("expected ExecuteJump('zen') to toggle ZenMode ON, got %v", m.State().ZenMode)
 	}
 
+	// Zen mode preserves non-Manuscript views while stripping top/bottom chrome.
+	outlineZen := studio.NewModel(snap, studio.Options{View: studio.ViewOutline, Width: 120, Height: 30})
+	if !outlineZen.ExecuteJump("zen") || !outlineZen.State().ZenMode {
+		t.Fatalf("expected ExecuteJump('zen') to enable ZenMode in Outline, got %v", outlineZen.State().ZenMode)
+	}
+	if outlineZen.State().View != studio.ViewOutline {
+		t.Fatalf("expected ZenMode to preserve ViewOutline, got %s", outlineZen.State().View)
+	}
+	outlineZenOut := ansi.Strip(studio.RenderFrame(snap, outlineZen.State()))
+	for _, forbid := range []string{"✦ STUDIO", "Layers:", "NORMAL"} {
+		if strings.Contains(outlineZenOut, forbid) {
+			t.Fatalf("expected ZenMode in Outline to strip chrome %q:\n%s", forbid, outlineZenOut)
+		}
+	}
+
 	// Zen mode + Quick Review ('v'): tags and comments display in side margin (or inline on narrow terminals) while chrome/other layers stay hidden.
 	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
 	if !m.State().QuickReview {
@@ -2033,14 +2048,21 @@ func TestMouseClickTabsTogglesAndWheelScrollingWithScrollbars(t *testing.T) {
 		t.Fatalf("missing z:zen pill in row1: %q", row1)
 	}
 	m.Update(tea.MouseClickMsg{X: zenX, Y: 1, Button: tea.MouseLeft})
-	if !m.State().ZenMode || m.State().View != studio.ViewManuscript {
-		t.Fatalf("expected clicking 'z:zen' pill to enable ZenMode in Manuscript, got zen=%v view=%s",
+	if !m.State().ZenMode || m.State().View != studio.ViewStats {
+		t.Fatalf("expected clicking 'z:zen' pill to enable ZenMode while preserving Stats view, got zen=%v view=%s",
 			m.State().ZenMode, m.State().View)
 	}
-	// Zen mode omits scrollbars so prose stays distraction-free.
+	// Zen mode omits top/bottom chrome in active view, and omits scrollbars in Manuscript.
+	statsZenOut := ansi.Strip(studio.RenderFrame(snap, m.State()))
+	for _, forbid := range []string{"✦ STUDIO", "Layers:", "NORMAL"} {
+		if strings.Contains(statsZenOut, forbid) {
+			t.Fatalf("expected no chrome %q in Stats Zen mode:\n%s", forbid, statsZenOut)
+		}
+	}
+	m.ExecuteJump("manuscript")
 	zenOut := ansi.Strip(studio.RenderFrame(snap, m.State()))
 	if strings.Contains(zenOut, "┃") || strings.Contains(zenOut, "│") {
-		t.Fatalf("expected no scrollbars in Zen mode:\n%s", zenOut)
+		t.Fatalf("expected no scrollbars in Manuscript Zen mode:\n%s", zenOut)
 	}
 }
 

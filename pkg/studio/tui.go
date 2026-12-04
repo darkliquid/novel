@@ -1220,7 +1220,6 @@ func (m *Model) stepTaggedParagraph(dir int, filterTag core.ReviewTag) {
 func (m *Model) toggleZenMode() {
 	m.state.ZenMode = !m.state.ZenMode
 	if m.state.ZenMode {
-		m.state.View = ViewManuscript
 		zenKey := nonEmpty(m.keys.DisplayShortcut(actionToggleZen), ":zen")
 		m.state.StatusBanner = fmt.Sprintf("zen mode ON (press %s to restore chrome)", zenKey)
 	} else {
@@ -1745,7 +1744,7 @@ func (m *Model) cycleColumnWidth() {
 func (m *Model) adjustColumnWidth(delta int) {
 	m.state.CustomWidthSet = true
 	base := resolveColumnWidth(m.state.Width, m.state.ColumnWidth)
-	if m.state.View != ViewManuscript && !m.state.ZenMode {
+	if m.state.View != ViewManuscript {
 		base = wideSurfaceWidth(m.state.Width, m.state.ColumnWidth, m.state.CustomWidthSet)
 	}
 	m.state.ColumnWidth = clampRange(base+delta, colWidthMinCustom, colWidthMaxCustom)

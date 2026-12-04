@@ -866,7 +866,7 @@ func TestRenderSplitNarrowStandardUltrawideAndStandalone(t *testing.T) {
 			}
 		}
 
-		// Zen mode temporarily hides Split.
+		// Zen mode preserves Split while stripping top/bottom chrome, scene card, drawers, and scrollbars.
 		zenFrame := RenderFrame(snap, ViewState{
 			View:        ViewManuscript,
 			SplitOpen:   true,
@@ -877,8 +877,15 @@ func TestRenderSplitNarrowStandardUltrawideAndStandalone(t *testing.T) {
 			Height:      36,
 		})
 		zenPlain := ansi.Strip(zenFrame)
-		if strings.Contains(zenPlain, "1·Prose") || strings.Contains(zenPlain, "◉ LIVE") {
-			t.Fatalf("expected Zen mode to temporarily hide Split:\n%s", zenPlain)
+		for _, want := range []string{"1·Prose", "◉ LIVE"} {
+			if !strings.Contains(zenPlain, want) {
+				t.Fatalf("expected Zen mode to preserve Split (%q missing):\n%s", want, zenPlain)
+			}
+		}
+		for _, forbid := range []string{"✦ STUDIO", "Layers:", "POV:", "┃"} {
+			if strings.Contains(zenPlain, forbid) {
+				t.Fatalf("expected Zen mode in Split to strip %q:\n%s", forbid, zenPlain)
+			}
 		}
 	})
 

@@ -84,7 +84,7 @@ In **Manuscript** view, `novel studio` renders stripped, wrapped plain prose (`P
 | **`Space l t`** | `:tags` | `tags` *(default ON)* | [`comments`](../pkg/comments/review.go) | Toggles paragraph review tags (`SLOW`, `CONFUSING`, `CLUNKY`) in the right margin (or inline when narrow). |
 | **`Space l l`** | `:lint` | `lint` *(default OFF)* | [`AnalyzeNative`](../pkg/lint/native.go) | On-demand fiction diagnostics (filter words/1k, `-ly` adverbs/1k, crutch words, AI-tell pattern hits). |
 | **`v`** / **`Space c v`** | — *(use `v`, `Space c v`, or `Ctrl+P`)* | `quick review` | [`comments`](../pkg/comments/review.go) | Enters **`REVIEW`** mode for single-key paragraph tagging (`s`/`u`/`y`) and comments (`c`). |
-| **`Space l z`** | `:zen` | `zen` | Manuscript View | **Zen Mode** — strips all bars, progress strips, cards, drawers, and overlay layers to show only centered manuscript prose (when paired with `REVIEW` mode, review tags and comments remain visible). |
+| **`Space l z`** | `:zen` | `zen` | Active View | **Zen Mode** — strips top/bottom bars, progress strips, scene cards, drawers, scrollbars, and overlay layers from the active view while preserving Split mode (when paired with `REVIEW` mode, review tags and comments remain visible). |
 
 ---
 
