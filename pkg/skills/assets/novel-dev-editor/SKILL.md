@@ -8,6 +8,8 @@ description: Perform developmental editing, multi-granularity pacing audits, sce
 ## 1. Quantify Pacing Across All Granularities
 Run multi-granularity telemetry before making structural diagnoses:
 - **CLI:**
+  - `novel edit-tools triage --view all` (compact forensic scorecard + grouped audit + aligned chapter stats table with words, dialogue%, burstiness, MATTR, em-dashes/1k, drift Z, and chapter CV%)
+  - `novel edit-tools scan --word-counts --openings` (per-chapter word-count goal delta, CV%, and side-by-side chapter openings/closings)
   - `novel stats --granularity all --json`
   - `novel stats --granularity scene --format csv --out scene-stats.csv`
   - `novel stats trajectory --granularity scene --format csv --out scene-deltas.csv`
@@ -22,7 +24,8 @@ Look for:
 - **Trajectory drops** (`wordCountDelta`, `dialogueDeltaPct`, `burstinessDelta`) where conflict slows down.
 
 ## 2. Audit Story Graph, Atmosphere & Plausibility Seams
-- **CLI:** `novel audit`, `novel lint forensic --json`, `novel outline audit <framework>`, `novel viz setups`, `novel viz matrix`
+- **CLI:** `novel edit-tools triage --view audit` (groups issues by `kind`, highlighting critical errors without drowning in `uncarded_noun`), `novel edit-tools scan --scope all --term <legacy-name>`, `novel audit`, `novel lint forensic --json`, `novel outline audit <framework>`, `novel viz setups`, `novel viz matrix`
+- **Batch scene-sheet updates:** `novel edit-tools patch-sheets --spec sheets.yaml --dry-run` (or `--scene 1-5 --add-cast <id> --synopsis-append "..."`) to keep `scenes/*.json` in sync after structural revisions without hand-editing JSON.
 - **MCP:** `audit_project`, `forensic_lint`, `visualize_graph`
 
 Flag:

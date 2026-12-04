@@ -1,0 +1,147 @@
+package commands
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/edittools"
+	"github.com/darkliquid/novel/pkg/storage"
+)
+
+func setupEditToolsCLIProject(t *testing.T) *storage.Project {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "cli-edit-tools")
+	proj, err := storage.InitProject(dir, "CLI Edit Book", "Author", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch1 := proj.Manifest.ChapterOrder[0]
+	ch2, err := proj.CreateChapter("Second Chapter", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1, err := storage.ParseNEOHTML(ch1, 1, `<p>Callum stood on the pier,waiting for Tasha.</p>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proj.SaveChapter(ch1, s1); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := storage.ParseNEOHTML(ch2, 2, `<p>Tasha waved back at Callum from the ferry.</p>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proj.SaveChapter(ch2, s2); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = proj.RecalcWordCount()
+	return proj
+}
+
+func TestEditToolsCLIScanRenameReplaceSyncAndTriage(t *testing.T) {
+	origProj := flagProject
+	origJSON := flagJSON
+	t.Cleanup(func() {
+		flagProject = origProj
+		flagJSON = origJSON
+	})
+
+	proj := setupEditToolsCLIProject(t)
+	flagProject = proj.Root
+
+	// 1. scan --term Callum --check-punctuation --fail-on-match should fail with non-nil error.
+	flagJSON = true
+	var scanBuf bytes.Buffer
+	scanErr := runEditScan(&scanBuf, scanCLIFlags{
+		terms:            []string{"Callum"},
+		checkPunctuation: true,
+		wordCounts:       true,
+		failOnMatch:      true,
+	})
+	if scanErr == nil || !strings.Contains(scanErr.Error(), "scan found") {
+		t.Fatalf("expected fail-on-match error, got %v", scanErr)
+	}
+	var scanRep edittools.ScanReport
+	if err := json.Unmarshal(scanBuf.Bytes(), &scanRep); err != nil {
+		t.Fatalf("unmarshal scan JSON: %v\n%s", err, scanBuf.String())
+	}
+	if scanRep.TotalMatches != 2 || scanRep.PunctuationCount != 1 {
+		t.Fatalf("unexpected scan counts: %+v", scanRep)
+	}
+
+	// 2. rename --pair Callum=Colin --pair Tasha=Katy.
+	var renameBuf bytes.Buffer
+	if err := runEditRename(&renameBuf, renameCLIFlags{
+		pairs: []string{"Callum=Colin", "Tasha=Katy"},
+	}); err != nil {
+		t.Fatalf("runEditRename: %v", err)
+	}
+	var renameRep edittools.RenameReport
+	if err := json.Unmarshal(renameBuf.Bytes(), &renameRep); err != nil {
+		t.Fatalf("unmarshal rename JSON: %v", err)
+	}
+	if renameRep.TotalMatches != 4 || renameRep.ChaptersChanged != 2 {
+		t.Fatalf("unexpected rename report: %+v", renameRep)
+	}
+
+	// 3. replace exact punctuation defect.
+	var replaceBuf bytes.Buffer
+	if err := runEditReplace(&replaceBuf, replaceCLIFlags{
+		rules:         []string{"pier,waiting=pier, waiting"},
+		expectMatches: 1,
+	}); err != nil {
+		t.Fatalf("runEditReplace: %v", err)
+	}
+
+	// 4. export-dir -> edit -> sync-dir round-trip.
+	exportDir := filepath.Join(t.TempDir(), "exported")
+	var expBuf bytes.Buffer
+	if err := runEditExportDir(&expBuf, exportDir, exportDirCLIFlags{}); err != nil {
+		t.Fatalf("runEditExportDir: %v", err)
+	}
+	ch2File := filepath.Join(exportDir, "ch02.md")
+	if err := os.WriteFile(ch2File, []byte("Katy stepped off the ferry to meet Colin.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var syncBuf bytes.Buffer
+	if err := runEditSyncDir(&syncBuf, exportDir, syncDirCLIFlags{onlyChanged: true}); err != nil {
+		t.Fatalf("runEditSyncDir: %v", err)
+	}
+	var syncRep edittools.SyncDirReport
+	if err := json.Unmarshal(syncBuf.Bytes(), &syncRep); err != nil {
+		t.Fatalf("unmarshal sync JSON: %v", err)
+	}
+	if syncRep.Updated != 1 || syncRep.Unchanged != 1 {
+		t.Fatalf("unexpected sync report: %+v", syncRep)
+	}
+
+	// 5. patch-sheets via CLI flags.
+	var sheetBuf bytes.Buffer
+	if err := runEditPatchSheets(nil, &sheetBuf, patchSheetsCLIFlags{
+		scene:   "1",
+		pov:     "Colin",
+		addCast: []string{"colin", "katy"},
+	}); err != nil {
+		t.Fatalf("runEditPatchSheets: %v", err)
+	}
+
+	// 6. triage --view all text output.
+	flagJSON = false
+	var triageBuf bytes.Buffer
+	if err := runEditTriage(&triageBuf, triageCLIFlags{
+		view:   "all",
+		failOn: "none",
+	}); err != nil {
+		t.Fatalf("runEditTriage: %v", err)
+	}
+	if !strings.Contains(triageBuf.String(), "## Forensic:") ||
+		!strings.Contains(triageBuf.String(), "## Audit:") ||
+		!strings.Contains(triageBuf.String(), "## Stats (chapter):") {
+		t.Fatalf("unexpected triage text output:\n%s", triageBuf.String())
+	}
+}

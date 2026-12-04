@@ -4,7 +4,14 @@ Run this workflow **only during post-draft revision and review** (never while dr
 
 ## 1. Run the Deterministic Forensic Scanner
 
-- **CLI:**
+- **Compact Triage CLI (preferred to avoid parsing huge JSON blobs in scripts):**
+  ```bash
+  novel edit-tools triage --view forensic                            # Failing/warning cut budgets + top hotspots only
+  novel edit-tools triage --view forensic --rule participial_tails   # Per-chapter hit counts + examples for one rule
+  novel edit-tools triage --view forensic --section head-hops        # Single dossier: openings|weather|ngrams|motifs|head-hops|timeline
+  novel edit-tools scan --check-punctuation --fail-on-match          # Catch spacing typos, stray Markdown, and broken quotes
+  ```
+- **Full CLI:**
   ```bash
   novel lint forensic --json                         # Full scorecard, cut budgets, hotspots, and 6 dossiers
   novel lint forensic --rule participial_tails       # Drill into one or more failing rules with expanded hits
@@ -19,8 +26,8 @@ The scanner evaluates all **17 manuscript-wide quantitative ceilings** (trailing
 
 For each metric with `status: "fail"` or `"warn"`:
 1. Read its `why`, `guidance`, and cut budget (`hitsToCeiling`, `hitsToTarget`).
-2. Jump directly to the highest-density `sceneHotspots` and `paragraphHotspots` (or filter with `--rule <id>` / `ruleFilter`).
-3. Perform genuine **syntactic restructuring** (reorder clauses, convert participial tails to finite verbs, vary sentence length, replace stock modifiers with concrete scene action) rather than isolated synonym swaps.
+2. Jump directly to the highest-density `sceneHotspots` and `paragraphHotspots` (or filter with `novel edit-tools triage --view forensic --rule <id>` / `ruleFilter`).
+3. Perform genuine **syntactic restructuring** (reorder clauses, convert participial tails to finite verbs, vary sentence length, replace stock modifiers with concrete scene action) rather than isolated synonym swaps. If applying targeted exact-clause replacements across multiple chapters, use `novel edit-tools replace --spec fixes.yaml --dry-run` (with `expect_matches` guards) instead of ad-hoc scripts—and **never run blind global regex swaps** on prose, which corrupt surrounding syntax.
 4. When a scene has an explicit artistic, sporting, or forensic justification for exceeding a ceiling, record an exemption in `<project>/.novel/forensic.yaml`:
    ```yaml
    extends: en

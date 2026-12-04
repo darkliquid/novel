@@ -22,17 +22,23 @@ Always separate narrator voice from character dialogue before flagging filter wo
   - Reorder clauses, vary sentence lengths (mix sharp beats with longer complex sentences), convert trailing participial clauses (`", sending..."`) into finite verbs, trim excessive em-dashes, and replace abstract clichés with scene-specific sensory detail.
 
 ## 3. Run the Deterministic Post-Draft Forensic Audit Gate
-After per-scene `novel lint` and `novel stats --granularity scene --format json` (`get_granular_stats`), run the offline manuscript-wide forensic scanner instead of counting tells manually:
-- **CLI:** `novel lint forensic --json` (add `--rule <id>` to drill into one metric, `--fail-on fail` for gate enforcement, or `--dump-rules` / `--rules <path>` for custom or non-English YAML rule packs)
+After per-scene `novel lint` and `novel stats --granularity scene --format json` (`get_granular_stats`), run the offline manuscript-wide forensic scanner instead of counting tells manually or writing custom JSON parsers:
+- **Compact triage CLI (preferred for agents):**
+  - `novel edit-tools triage --view forensic` (failing/warning cut budgets + top hotspots only)
+  - `novel edit-tools triage --view forensic --rule participial_tails --limit 25` (per-chapter breakdown + examples for one rule)
+  - `novel edit-tools triage --view forensic --section openings` (single dossier slice: `openings | weather | ngrams | motifs | head-hops | timeline`)
+- **Full CLI:** `novel lint forensic --json` (add `--rule <id>` to drill into one metric, `--fail-on fail` for gate enforcement, or `--dump-rules` / `--rules <path>` for custom or non-English YAML rule packs)
+- **Punctuation & banned-term scan:** `novel edit-tools scan --check-punctuation --term <stale-or-banned-name> --fail-on-match`
 - **MCP:** `forensic_lint`
 - **Workflow reference:** `novel-prose-hygiene`'s [`references/forensic-audit-gate.md`](../novel-prose-hygiene/references/forensic-audit-gate.md)
 
 Use the returned `metrics` cut budgets (`hitsToCeiling`, `hitsToTarget`), `why`/`guidance`, ranked `sceneHotspots`/`paragraphHotspots`, and `dossiers` (`openingsClosings`, `weather`, `ngrams`, `motifs`, `povHeadHops`, `timeline`) to target syntactic rewrites—then verify the remaining `semanticChecklist` items by judgment.
-- Also check per-scene `SentenceLength.Burstiness`, `MATTR100` lexical variety, `EmDashesPer1k`, and `DialogueRatioPct`.
+- Also check per-scene `SentenceLength.Burstiness`, `MATTR100` lexical variety, `EmDashesPer1k`, and `DialogueRatioPct` (`novel edit-tools triage --view stats --granularity scene`).
 
 ## 4. Propose or Apply Line Edits
 - Under `comment-only` policy or review passes:
   - Attach exact quote + replacement via `add_comment` (`kind: line_edit`, `quote`, `suggestedReplacement`).
 - When approved / in `autonomous` policy:
-  - Apply via `apply_comment_suggestion` or `replace_passage` (both snapshot pre-edit versions and archive cut prose in `darlings.json`).
-- Re-run `lint_prose` after applying edits to verify clean prose without introducing new tells.
+  - Single-scene edits: apply via `apply_comment_suggestion` or `replace_passage` (both snapshot pre-edit versions and archive cut prose in `darlings.json`).
+  - Batch surgical literal fixes across chapters: use `novel edit-tools replace --spec fixes.yaml --dry-run` (with `expect_matches` guards, HTML-safe text-node rewriting, and automatic `pre-edit-replace` snapshot + attribution) before re-running without `--dry-run`. **Never run blind global `--regex` prose-swaps without reviewing every `--dry-run` excerpt**, as mechanical phrase substitution breaks surrounding grammar.
+- Re-run `lint_prose` or `novel edit-tools triage --view forensic --fail-on fail` after applying edits to verify clean prose without introducing new tells.
