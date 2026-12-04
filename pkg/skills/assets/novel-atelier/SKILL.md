@@ -31,3 +31,19 @@ Assemble character/location physical anchors, project tone constraints, and refe
 - Multi-author sync (always creates a `pre-sync` snapshot first, then stamps external edits + 3-way merges):
   - Shared hub: `novel sync clone <hub-dir> <local-dir>` and `novel sync --hub <hub-dir>`
   - Git remote: `novel sync --git` or MCP `sync_project`.
+
+## 5. Batch Editing, Renaming, Directory Sync & Diagnostics (`novel edit-tools`)
+Avoid writing one-off Python or shell scripts for bulk manuscript housekeeping—use `novel edit-tools` instead (HTML-safe, snapshot-backed, attribution-aware, `--dry-run` + `--json`):
+- **Manuscript-wide entity/term rename (longest-first across chapters, notes, sheets, manifest):**
+  - `novel edit-tools rename --pair "Elena Vance=Elena Cross" --pair "Vance=Cross" --dry-run`
+  - Or load from YAML/JSON: `novel edit-tools rename --map renames.yaml --ai --author "<Name>"`
+- **Export/sync per-chapter or per-scene Markdown directories:**
+  - `novel edit-tools export-dir ./drafts` (or `--by-scene`)
+  - `novel edit-tools sync-dir ./drafts --dry-run` -> `novel edit-tools sync-dir ./drafts --ai --author "<Name>"`
+- **Transactional batch exact-literal replacements (with `expect_matches`/`max_matches` guards):**
+  - `novel edit-tools replace --spec fixes.yaml --dry-run` -> `novel edit-tools replace --spec fixes.yaml --ai`
+- **Batch scene-sheet updates (`scenes/*.json`):**
+  - `novel edit-tools patch-sheets --spec sheets.yaml --dry-run` (supports `synopsis_append`, `add_cast`, `remove_cast`)
+- **Exhaustive scan & compact triage:**
+  - `novel edit-tools scan --scope all --term <banned-or-stale> --check-punctuation --word-counts --openings --fail-on-match`
+  - `novel edit-tools triage --view all` (or `--view forensic|audit|stats`, `--rule <id>`, `--section openings|weather|ngrams|motifs|head-hops|timeline`)

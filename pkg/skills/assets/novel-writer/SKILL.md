@@ -33,12 +33,13 @@ Enforce `writePolicy` before mutating anything:
    - MCP: `acquire_lock` / pass `leaseOwner` to `write_scene` and `replace_passage`.
 2. Pass `expectedHash` from `read_chapter` when calling `write_scene` or `replace_passage` so optimistic 3-way paragraph merge catches concurrent edits cleanly.
 3. Rely on automatic pre-edit chapter versions (`.novel/versions/`), mandatory `pre-sync` snapshots (`snapshots/`), and cut-prose darling preservation (`darlings.json`), and take named milestones with `novel snapshot create` / `create_snapshot`.
+4. **Use built-in `novel edit-tools` instead of ad-hoc Python/shell scripts:** For bulk operations and compact diagnostics, use `novel edit-tools` (`triage`, `scan`, `rename`, `replace`, `export-dir`, `sync-dir`, `patch-sheets`). Every mutating `edit-tools` command is HTML-safe (preserves `<span data-entity="...">` and formatting tags), supports `--dry-run` + `--json`, creates a single pre-edit snapshot, and records attribution diffs automatically.
 
 ## 5. Workflow Routing
 - **Outlining & Story Bible design:** load `novel-architect`.
-- **Drafting or expanding scenes:** load `novel-drafter` (and `novel-prose-hygiene` for positive drafting defaults).
-- **Structural, pacing, or continuity audits:** load `novel-dev-editor`.
-- **Prose polish, dialogue tightening, & de-AI forensic checks:** load `novel-line-editor` and run `forensic_lint` / `novel lint forensic` (see `novel-prose-hygiene` `references/forensic-audit-gate.md`).
+- **Drafting or expanding scenes:** load `novel-drafter` (and `novel-prose-hygiene` for positive drafting defaults); use `novel edit-tools export-dir` / `sync-dir` for multi-chapter Markdown batches.
+- **Structural, pacing, or continuity audits:** load `novel-dev-editor` and use `novel edit-tools triage --view all` / `scan` / `patch-sheets`.
+- **Prose polish, dialogue tightening, & de-AI forensic checks:** load `novel-line-editor` and run `novel edit-tools triage --view forensic` / `novel lint forensic` / `forensic_lint` (see `novel-prose-hygiene` `references/forensic-audit-gate.md`).
 - **Standalone prose hygiene & anti-tell reference:** load `novel-prose-hygiene`.
 - **Style profiling & voice capture:** load `novel-voice-study`.
-- **Importing EPUB/Markdown/MondoWrite, snapshots, multi-author sync, comments triage, & visual prompts:** load `novel-atelier`.
+- **Importing EPUB/Markdown/MondoWrite, manuscript-wide renames, batch replacements, snapshots, multi-author sync, comments triage, & visual prompts:** load `novel-atelier`.

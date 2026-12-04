@@ -30,7 +30,8 @@ Follow the positive drafting defaults in `novel-prose-hygiene` (Part I only — 
 ## 3. Persist Safely & Sync Canon
 - Capture `contentHash` from `read_chapter` and pass it as `expectedHash`:
   - **MCP:** `write_scene` (mode `replace` or `append`) or `replace_passage`
-  - **CLI:** `novel scene write <ref> <markdown-file>`
-- Update new discoveries back into the Bible (`upsert_note`, `link_entities`, `set_scene_sheet`). In linked series, `upsert_note` writes to the shared World Bible unless `fields: {"scope": "book"}` is set.
+  - **CLI (single scene):** `novel scene write <ref> --file <markdown-file> --ai --author "<Name>"`
+  - **CLI (multi-chapter Markdown batch):** export chapters for parallel editing with `novel edit-tools export-dir ./drafts`, then sync modified files back in one snapshot-backed pass with `novel edit-tools sync-dir ./drafts --dry-run` followed by `novel edit-tools sync-dir ./drafts --ai --author "<Name>"` (replaces manual `scene write` loops).
+- Update new discoveries back into the Bible (`upsert_note`, `link_entities`, `set_scene_sheet`, or `novel edit-tools patch-sheets` for batch `scenes/*.json` updates). In linked series, `upsert_note` writes to the shared World Bible unless `fields: {"scope": "book"}` is set.
 - If canon facts changed earlier chapters, file follow-ups with `add_comment` rather than rewriting unguarded text.
 - If `sync` is active, call `sync_project` after finishing your scene/Bible updates so co-authors stay in sync cleanly.

@@ -24,7 +24,8 @@ func TestListGetAndExportSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get(writer): %v", err)
 	}
-	if byShort.Name != "novel-writer" || !strings.Contains(byShort.Content, "project_overview") {
+	if byShort.Name != "novel-writer" || !strings.Contains(byShort.Content, "project_overview") ||
+		!strings.Contains(byShort.Content, "novel edit-tools") {
 		t.Fatalf("unexpected writer skill: %+v", byShort)
 	}
 
@@ -34,6 +35,17 @@ func TestListGetAndExportSkills(t *testing.T) {
 	}
 	if !strings.Contains(byFull.Description, "Drafting") && !strings.Contains(byFull.Content, "get_drafting_context") {
 		t.Fatalf("unexpected drafter skill: %+v", byFull)
+	}
+	if !strings.Contains(byFull.Content, "novel edit-tools sync-dir") {
+		t.Fatalf("expected novel-drafter to reference edit-tools sync-dir: %+v", byFull)
+	}
+
+	atelier, err := skills.Get("atelier")
+	if err != nil {
+		t.Fatalf("Get(atelier): %v", err)
+	}
+	if !strings.Contains(atelier.Content, "novel edit-tools rename") {
+		t.Fatalf("expected novel-atelier to reference edit-tools rename: %+v", atelier)
 	}
 
 	hygiene, err := skills.Get("prose-hygiene")
