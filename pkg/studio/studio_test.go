@@ -16,6 +16,7 @@ import (
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/lint"
 	"github.com/darkliquid/novel/pkg/lock"
 	"github.com/darkliquid/novel/pkg/outline"
 	"github.com/darkliquid/novel/pkg/snapshot"
@@ -3558,5 +3559,52 @@ func TestSnapshotLoadsAssetsAndDiskStampTracksAssetsDir(t *testing.T) {
 	}
 	if snapAfter.ModSignature == sigBefore {
 		t.Fatalf("expected ModSignature to change after linking asset")
+	}
+}
+
+func TestStudioLintSidecarLayerRendering(t *testing.T) {
+	t.Parallel()
+	proj := setupStudioProject(t)
+	chs, err := proj.LoadAllChapters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := chs[0].Scenes[0]
+	if err := lint.SaveSidecar(proj.Root, &lint.Sidecar{
+		Issues: []lint.Issue{
+			{
+				ID:           "lnt-test01",
+				TargetID:     sc.ID,
+				SceneNum:     sc.GlobalNum,
+				ParagraphIdx: 0,
+				Source:       "vale",
+				Check:        "Modelese.Delve",
+				Severity:     "warning",
+				Message:      "Avoid AI tell in opening beat.",
+			},
+		},
+	}); err != nil {
+		t.Fatalf("SaveSidecar: %v", err)
+	}
+
+	snap, err := studio.BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := studio.ViewState{
+		View:   studio.ViewManuscript,
+		Layers: []studio.DisplayLayer{studio.LayerEntities, studio.LayerComments},
+		Width:  140,
+		Height: 40,
+	}
+	frameOff := ansi.Strip(studio.RenderFrame(snap, st))
+	if strings.Contains(frameOff, "Modelese.Delve") {
+		t.Fatalf("expected lint sidecar hidden when LayerLint is off:\n%s", frameOff)
+	}
+
+	st.Layers = append(st.Layers, studio.LayerLint)
+	frameOn := ansi.Strip(studio.RenderFrame(snap, st))
+	if !strings.Contains(frameOn, "Modelese.Delve") || !strings.Contains(frameOn, "Avoid AI tell") {
+		t.Fatalf("expected lint sidecar rendered when LayerLint is on:\n%s", frameOn)
 	}
 }

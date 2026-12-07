@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/index"
 	"github.com/darkliquid/novel/pkg/lint"
 	"github.com/darkliquid/novel/pkg/lint/forensic"
@@ -319,6 +320,7 @@ var (
 	lintScene           string
 	lintIncludeDialogue bool
 	lintNoVale          bool
+	lintNoSave          bool
 	lintValeConfig      string
 
 	forensicLang        string
@@ -338,31 +340,21 @@ var lintCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		var plain string
-		srcLabel := proj.Manifest.Title
-		if lintScene != "" {
-			_, sc, sErr := proj.ResolveScene(lintScene)
-			if sErr != nil {
-				return sErr
-			}
-			plain = sc.PlainText
-			srcLabel = fmt.Sprintf("scene:%d", sc.GlobalNum)
-		} else {
-			chs, cErr := proj.LoadAllChapters()
-			if cErr != nil {
-				return cErr
-			}
-			var parts []string
-			for _, ch := range chs {
-				for _, sc := range ch.Scenes {
-					parts = append(parts, sc.PlainText)
-				}
-			}
-			plain = strings.Join(parts, "\n\n")
+		scenes, srcLabel, err := loadLintScenes(proj, lintScene)
+		if err != nil {
+			return err
 		}
+		plain, _ := lint.JoinScenesForLint(scenes)
 		var valeRep lint.ValeReport
 		if !lintNoVale {
 			valeRep = lint.RunVale(cmd.Context(), proj.Root, plain, lintValeConfig, lintIncludeDialogue)
+		}
+		savedCount := 0
+		if !lintNoSave {
+			savedCount, err = lint.UpdateSidecarForScenes(proj.Root, scenes, valeRep, lintIncludeDialogue)
+			if err != nil {
+				return err
+			}
 		}
 		mode := "skip"
 		if lintIncludeDialogue {
@@ -398,8 +390,30 @@ var lintCmd = &cobra.Command{
 		for _, f := range rep.Vale.Findings {
 			fmt.Printf("- L%d [%s] %s (%q): %s\n", f.Line, f.Severity, f.Check, f.Match, f.Message)
 		}
+		if !lintNoSave {
+			fmt.Printf("Saved %d lint issues to %s\n", savedCount, lint.SidecarRelPath)
+		}
 		return nil
 	},
+}
+
+func loadLintScenes(proj *storage.Project, sceneSpec string) ([]core.Scene, string, error) {
+	if sceneSpec != "" {
+		_, sc, err := proj.ResolveScene(sceneSpec)
+		if err != nil {
+			return nil, "", err
+		}
+		return []core.Scene{sc}, fmt.Sprintf("scene:%d", sc.GlobalNum), nil
+	}
+	chs, err := proj.LoadAllChapters()
+	if err != nil {
+		return nil, "", err
+	}
+	var scenes []core.Scene
+	for _, ch := range chs {
+		scenes = append(scenes, ch.Scenes...)
+	}
+	return scenes, proj.Manifest.Title, nil
 }
 
 var lintForensicCmd = &cobra.Command{
@@ -495,6 +509,7 @@ func init() {
 	lintCmd.Flags().StringVar(&lintScene, "scene", "", "Optional scene selector")
 	lintCmd.Flags().BoolVar(&lintIncludeDialogue, "include-dialogue", false, "Include quoted dialogue in lint rules")
 	lintCmd.Flags().BoolVar(&lintNoVale, "no-vale", false, "Skip Vale execution and run native diagnostics only")
+	lintCmd.Flags().BoolVar(&lintNoSave, "no-save", false, "Do not persist anchored findings to .novel/lint.json")
 	lintCmd.Flags().StringVar(&lintValeConfig, "vale-config", "", "Custom .vale.ini path")
 
 	lintForensicCmd.Flags().

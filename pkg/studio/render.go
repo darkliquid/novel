@@ -1982,6 +1982,9 @@ func collectSideMarginLines(
 	if showCommentsInState(st) {
 		sideLines = append(sideLines, renderSideCommentLines(pal, sv.Comments, p.Index, p.PlainText, marginAvail)...)
 	}
+	if !st.ZenMode && HasLayer(st.Layers, LayerLint) {
+		sideLines = append(sideLines, renderSideCommentLines(pal, sv.LintIssues, p.Index, p.PlainText, marginAvail)...)
+	}
 	return sideLines
 }
 
@@ -2116,6 +2119,11 @@ func renderManuscriptPara(
 	if HasLayer(st.Layers, LayerAttribution) {
 		if badgeLine := renderParaAttributionLine(pal, p.PlainText, sv.AttrSentences); badgeLine != "" {
 			sb.WriteString("  " + badgeLine + "\n")
+		}
+	}
+	if HasLayer(st.Layers, LayerLint) {
+		for _, c := range commentsForPara(sv.LintIssues, p.Index, p.PlainText) {
+			sb.WriteString("  " + renderCommentLine(pal, c) + "\n")
 		}
 	}
 	return sb.String()
@@ -2447,6 +2455,9 @@ func commentLineTextAndStyle(pal studioPalette, c core.Comment) (string, lipglos
 	if c.Kind == kindSyncConflict {
 		return "⚠ " + label, pal.conflict
 	}
+	if c.Kind == "lint" {
+		return "⚑ " + label, pal.lintWarn
+	}
 	return "✎ " + label, pal.comment
 }
 
@@ -2482,8 +2493,8 @@ func renderLintDrawer(pal studioPalette, sv SceneViewData, colWidth int) string 
 	rep := sv.LintReport
 	var lines []string
 	lines = append(lines, pal.lintWarn.Render(fmt.Sprintf(
-		"Craft Lint (dialogue masked): %.1f filter/1k  |  %.1f -ly adverbs/1k  |  quotes=%s",
-		rep.FilterWordsPer1K, rep.LyAdverbsPer1K, rep.QuoteStyle,
+		"Craft Lint (dialogue masked): %.1f filter/1k  |  %.1f -ly adverbs/1k  |  quotes=%s  |  saved issues=%d",
+		rep.FilterWordsPer1K, rep.LyAdverbsPer1K, rep.QuoteStyle, len(sv.LintIssues),
 	)))
 	for _, h := range rep.AIHits {
 		lines = append(lines, pal.lintWarn.Render(fmt.Sprintf("• AI pattern %s (%dx): %s",

@@ -1194,25 +1194,23 @@ func compareVersionStats(
 	return nil, out, nil
 }
 
-func loadPlainForLint(proj *storage.Project, sceneSpec string) (string, string, error) {
+func loadScenesForLint(proj *storage.Project, sceneSpec string) ([]core.Scene, string, error) {
 	if sceneSpec != "" {
 		_, sc, sErr := proj.ResolveScene(sceneSpec)
 		if sErr != nil {
-			return "", "", sErr
+			return nil, "", sErr
 		}
-		return sc.PlainText, fmt.Sprintf("scene:%d", sc.GlobalNum), nil
+		return []core.Scene{sc}, fmt.Sprintf("scene:%d", sc.GlobalNum), nil
 	}
 	chs, cErr := proj.LoadAllChapters()
 	if cErr != nil {
-		return "", "", cErr
+		return nil, "", cErr
 	}
-	var parts []string
+	var scenes []core.Scene
 	for _, ch := range chs {
-		for _, sc := range ch.Scenes {
-			parts = append(parts, sc.PlainText)
-		}
+		scenes = append(scenes, ch.Scenes...)
 	}
-	return strings.Join(parts, "\n\n"), proj.Manifest.Title, nil
+	return scenes, proj.Manifest.Title, nil
 }
 
 func (s *Server) handleLintProse(
@@ -1224,14 +1222,16 @@ func (s *Server) handleLintProse(
 	if err != nil {
 		return nil, lint.CombinedReport{}, err
 	}
-	plain, srcLabel, err := loadPlainForLint(proj, in.Scene)
+	scenes, srcLabel, err := loadScenesForLint(proj, in.Scene)
 	if err != nil {
 		return nil, lint.CombinedReport{}, err
 	}
+	plain, _ := lint.JoinScenesForLint(scenes)
 	var valeRep lint.ValeReport
 	if in.RunVale {
 		valeRep = lint.RunVale(ctx, proj.Root, plain, "", in.IncludeDialogue)
 	}
+	_, _ = lint.UpdateSidecarForScenes(proj.Root, scenes, valeRep, in.IncludeDialogue)
 	mode := "skip"
 	if in.IncludeDialogue {
 		mode = "include"

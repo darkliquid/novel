@@ -16,10 +16,21 @@ import (
 )
 
 const (
-	valeTimeout  = 30 * time.Second
-	valeDirPerm  = 0o750
-	valeFilePerm = 0o600
+	valeTimeout     = 30 * time.Second
+	valeSyncTimeout = 10 * time.Second
+	valeDirPerm     = 0o750
+	valeFilePerm    = 0o600
 )
+
+// embeddedValeStyles lists the built-in styles always available offline, followed by
+// optional external Vale packages auto-synced when network is available.
+func defaultValeStyles() []string {
+	return []string{"NovelCraft", "AITells", "ai-tells", "Modelese"}
+}
+
+func externalValeStyles() []string {
+	return []string{"ai-tells", "Modelese"}
+}
 
 //go:embed all:assets/vale
 var embeddedValeFS embed.FS
@@ -61,7 +72,7 @@ func RunVale(ctx context.Context, projectRoot, plainText, customConfig string, i
 		}
 	}
 
-	cfgPath, err := resolveValeConfig(projectRoot, customConfig)
+	cfgPath, err := resolveValeConfig(ctx, valeBin, projectRoot, customConfig)
 	if err != nil {
 		return ValeReport{Available: true, Command: valeBin, Error: err.Error()}
 	}
@@ -73,7 +84,7 @@ func RunVale(ctx context.Context, projectRoot, plainText, customConfig string, i
 	return execVale(ctx, valeBin, cfgPath, inputText)
 }
 
-func resolveValeConfig(projectRoot, customConfig string) (string, error) {
+func resolveValeConfig(ctx context.Context, valeBin, projectRoot, customConfig string) (string, error) {
 	if customConfig != "" {
 		return customConfig, nil
 	}
@@ -85,7 +96,62 @@ func resolveValeConfig(projectRoot, customConfig string) (string, error) {
 	if err := materializeValeAssets(cacheDir); err != nil {
 		return "", fmt.Errorf("materialize vale assets: %w", err)
 	}
-	return filepath.Join(cacheDir, ".vale.ini"), nil
+	syncCfgPath := filepath.Join(cacheDir, ".vale.ini")
+	ensureExternalValeStyles(ctx, valeBin, cacheDir, syncCfgPath)
+	return writeEffectiveValeConfig(cacheDir)
+}
+
+func ensureExternalValeStyles(ctx context.Context, valeBin, cacheDir, syncCfgPath string) {
+	stylesDir := filepath.Join(cacheDir, "styles")
+	missing := false
+	for _, name := range externalValeStyles() {
+		if !styleDirHasRules(filepath.Join(stylesDir, name)) {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, valeSyncTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(syncCtx, valeBin, "--config", syncCfgPath, "sync")
+	// Silently skip on sync failure (e.g. offline, rate-limited, or unreachable)
+	// so embedded NovelCraft + AITells rules continue to run seamlessly.
+	_ = cmd.Run()
+}
+
+func writeEffectiveValeConfig(cacheDir string) (string, error) {
+	stylesDir := filepath.Join(cacheDir, "styles")
+	var active []string
+	for _, name := range defaultValeStyles() {
+		if styleDirHasRules(filepath.Join(stylesDir, name)) {
+			active = append(active, name)
+		}
+	}
+	if len(active) == 0 {
+		active = []string{"NovelCraft", "AITells"}
+	}
+	content := fmt.Sprintf("StylesPath = styles\nMinAlertLevel = suggestion\n\n[*.{md,txt}]\nBasedOnStyles = %s\n",
+		strings.Join(active, ", "))
+	runCfgPath := filepath.Join(cacheDir, ".vale.run.ini")
+	if err := os.WriteFile(runCfgPath, []byte(content), valeFilePerm); err != nil {
+		return "", fmt.Errorf("write effective vale config: %w", err)
+	}
+	return runCfgPath, nil
+}
+
+func styleDirHasRules(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".yml") {
+			return true
+		}
+	}
+	return false
 }
 
 func execVale(ctx context.Context, valeBin, cfgPath, inputText string) ValeReport {
