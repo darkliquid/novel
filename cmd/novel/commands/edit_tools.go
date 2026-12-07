@@ -15,13 +15,16 @@ import (
 )
 
 const (
-	defaultEditContextRunes  = 50
-	defaultEditMaxPreviews   = 40
-	defaultEditMaxScanHits   = 100
-	defaultEditTriageLimit   = 10
-	defaultEditTriageHotspot = 8
-	defaultEditAuditCap      = 20
-	defaultEditAuditMin      = 3
+	defaultEditContextRunes         = 50
+	defaultEditMaxPreviews          = 40
+	defaultEditMaxScanHits          = 100
+	defaultEditTriageLimit          = 10
+	defaultEditTriageHotspot        = 8
+	defaultEditAuditCap             = 20
+	defaultEditAuditMin             = 3
+	defaultEditDewatermarkNGramLen  = 5
+	defaultEditDewatermarkIntensity = 0.35
+	defaultEditDewatermarkCoverage  = 0.85
 )
 
 var editToolsCmd = &cobra.Command{
@@ -537,6 +540,7 @@ func init() {
 	registerReplaceFlags()
 	registerDirSyncFlags()
 	registerPatchSheetsFlags()
+	registerDewatermarkFlags()
 
 	editToolsCmd.AddCommand(
 		editTriageCmd,
@@ -546,6 +550,7 @@ func init() {
 		editExportDirCmd,
 		editSyncDirCmd,
 		editPatchSheetsCmd,
+		editDewatermarkCmd,
 	)
 	rootCmd.AddCommand(editToolsCmd)
 }
@@ -746,4 +751,110 @@ func registerPatchSheetsFlags() {
 	f.StringSliceVar(&editPatchSheetsFlags.addCast, "add-cast", nil, "Append entity IDs to castIds")
 	f.StringSliceVar(&editPatchSheetsFlags.removeCast, "remove-cast", nil, "Remove entity IDs from castIds")
 	f.BoolVar(&editPatchSheetsFlags.dryRun, "dry-run", false, "Preview sheet changes without writing")
+}
+
+type dewatermarkCLIFlags struct {
+	chapters             []string
+	scenes               []string
+	ops                  []string
+	seed                 uint64
+	ngramLen             int
+	intensity            float64
+	targetCoverage       float64
+	preserveDialogue     bool
+	allowSentenceReorder bool
+	dryRun               bool
+	maxPreviews          int
+	author               string
+	isAI                 bool
+	noSnapshot           bool
+}
+
+var editDewatermarkFlags dewatermarkCLIFlags
+
+var editDewatermarkCmd = &cobra.Command{
+	Use:   "dewatermark",
+	Short: "Deterministic, non-AI n-gram disruption to break statistical text watermarks (e.g. SynthID)",
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return runEditDewatermark(cmd.OutOrStdout(), editDewatermarkFlags)
+	},
+}
+
+func runEditDewatermark(out io.Writer, f dewatermarkCLIFlags) error {
+	ops, err := edittools.ParseDewatermarkOps(f.ops)
+	if err != nil {
+		return err
+	}
+	proj, err := openProj()
+	if err != nil {
+		return err
+	}
+	rep, err := edittools.Dewatermark(proj, edittools.DewatermarkOptions{
+		Chapters:             f.chapters,
+		Scenes:               f.scenes,
+		Ops:                  ops,
+		Seed:                 f.seed,
+		NGramLen:             f.ngramLen,
+		Intensity:            f.intensity,
+		TargetCoverage:       f.targetCoverage,
+		PreserveDialogue:     f.preserveDialogue,
+		AllowSentenceReorder: f.allowSentenceReorder,
+		DryRun:               f.dryRun,
+		MaxPreviews:          f.maxPreviews,
+		Author:               f.author,
+		IsAI:                 f.isAI,
+		NoSnapshot:           f.noSnapshot,
+	})
+	if err != nil {
+		return err
+	}
+	return writeCLIOutput(out, rep, edittools.FormatDewatermarkText(rep))
+}
+
+func registerDewatermarkFlags() {
+	f := editDewatermarkCmd.Flags()
+	f.StringSliceVar(&editDewatermarkFlags.chapters, "chapters", nil, "Filter chapters (e.g. 1-5,8)")
+	f.StringSliceVar(&editDewatermarkFlags.scenes, "scenes", nil, "Filter scenes (e.g. 1-3,5 or 2.1)")
+	f.StringSliceVar(
+		&editDewatermarkFlags.ops,
+		"ops",
+		nil,
+		"Transform passes: restructure,reorder,substitute,delete,insert (default: all)",
+	)
+	f.Uint64Var(&editDewatermarkFlags.seed, "seed", 1, "Deterministic PRNG seed")
+	f.IntVar(
+		&editDewatermarkFlags.ngramLen,
+		"ngram-len",
+		defaultEditDewatermarkNGramLen,
+		"Target n-gram window length (SynthID default: 5)",
+	)
+	f.Float64Var(
+		&editDewatermarkFlags.intensity,
+		"intensity",
+		defaultEditDewatermarkIntensity,
+		"Base per-pass edit intensity (0.0-1.0)",
+	)
+	f.Float64Var(
+		&editDewatermarkFlags.targetCoverage,
+		"target-coverage",
+		defaultEditDewatermarkCoverage,
+		"Target fraction of n-gram windows disrupted (0.0-1.0)",
+	)
+	f.BoolVar(&editDewatermarkFlags.preserveDialogue, "preserve-dialogue", true, "Keep quoted dialogue untouched")
+	f.BoolVar(
+		&editDewatermarkFlags.allowSentenceReorder,
+		"allow-sentence-reorder",
+		false,
+		"Allow shuffling interior sentences within paragraphs",
+	)
+	f.BoolVar(&editDewatermarkFlags.dryRun, "dry-run", false, "Preview changes and metrics without writing files")
+	f.IntVar(
+		&editDewatermarkFlags.maxPreviews,
+		"max-previews",
+		defaultEditMaxPreviews,
+		"Max preview excerpts (-1 for all)",
+	)
+	f.StringVar(&editDewatermarkFlags.author, "author", "", "Author name for attribution tracking")
+	f.BoolVar(&editDewatermarkFlags.isAI, "ai", false, "Mark modified sentences as AI-contributed")
+	f.BoolVar(&editDewatermarkFlags.noSnapshot, "no-snapshot", false, "Skip creating a pre-edit-dewatermark snapshot")
 }
