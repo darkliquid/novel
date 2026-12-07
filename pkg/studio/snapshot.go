@@ -54,6 +54,7 @@ type SceneViewData struct {
 	AttrSummary      attribution.UnitSummary
 	AttrSentences    []attribution.SentenceResult
 	Comments         []core.Comment
+	LintIssues       []core.Comment
 	LintReport       *lint.NativeReport
 }
 
@@ -107,6 +108,7 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 		g = &bible.Graph{Notes: map[string]core.Note{}}
 	}
 	allComments, _ := comments.LoadComments(proj)
+	allLintComments := loadLintSidecarComments(proj.Root)
 	allAssets, _ := assets.ListAssets(proj, "")
 	attrIdx, _ := attribution.LoadIndex(proj)
 	defAuthor := attribution.ResolveAuthor(proj, "")
@@ -144,7 +146,7 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 		}
 	}
 
-	populateScenes(snap, chapters, gz, attrIdx, defAuthor, allComments, beatByScene, includeLint)
+	populateScenes(snap, chapters, gz, attrIdx, defAuthor, allComments, allLintComments, beatByScene, includeLint)
 	return snap, nil
 }
 
@@ -220,6 +222,9 @@ func ComputeDiskStamp(projectRoot string) string {
 	}
 	if info, err := os.Stat(filepath.Join(projectRoot, "darlings.json")); err == nil {
 		fmt.Fprintf(&sb, "d:%d:%d;", info.Size(), info.ModTime().UnixNano())
+	}
+	if info, err := os.Stat(filepath.Join(projectRoot, lint.SidecarRelPath)); err == nil {
+		fmt.Fprintf(&sb, "l:%d:%d;", info.Size(), info.ModTime().UnixNano())
 	}
 	dirs := []struct {
 		rel     string
@@ -383,6 +388,7 @@ func populateScenes(
 	attrIdx *attribution.Index,
 	defAuthor string,
 	allComments []core.Comment,
+	allLintComments []core.Comment,
 	beatByScene map[string]string,
 	includeLint bool,
 ) {
@@ -402,6 +408,7 @@ func populateScenes(
 				attrSum, attrSents = attrIdx.AnalyzePlain(sc.ID, sc.Title, sc.PlainText, defAuthor)
 			}
 			scComments := filterSceneComments(allComments, ch.ID, sc)
+			scLint := filterSceneComments(allLintComments, ch.ID, sc)
 			var lintRep *lint.NativeReport
 			if includeLint {
 				rep := lint.AnalyzeNative(sc.PlainText, false)
@@ -418,6 +425,7 @@ func populateScenes(
 				AttrSummary:    attrSum,
 				AttrSentences:  attrSents,
 				Comments:       scComments,
+				LintIssues:     scLint,
 				LintReport:     lintRep,
 			})
 		}
@@ -1202,5 +1210,18 @@ func IsProjectRelevantPath(relPath string) bool {
 		strings.HasPrefix(clean, "attribution/") ||
 		strings.HasPrefix(clean, "scenes/") ||
 		strings.HasPrefix(clean, "outlines/") ||
-		clean == "book.json"
+		clean == "book.json" ||
+		clean == lint.SidecarRelPath
+}
+
+func loadLintSidecarComments(projectRoot string) []core.Comment {
+	sc, err := lint.LoadSidecar(projectRoot)
+	if err != nil || sc == nil || len(sc.Issues) == 0 {
+		return nil
+	}
+	out := make([]core.Comment, 0, len(sc.Issues))
+	for _, iss := range sc.Issues {
+		out = append(out, iss.ToComment())
+	}
+	return out
 }
