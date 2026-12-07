@@ -130,7 +130,28 @@ func TestEditToolsCLIScanRenameReplaceSyncAndTriage(t *testing.T) {
 		t.Fatalf("runEditPatchSheets: %v", err)
 	}
 
-	// 6. triage --view all text output.
+	// 6. dewatermark --dry-run JSON output.
+	flagJSON = true
+	var dwBuf bytes.Buffer
+	if err := runEditDewatermark(&dwBuf, dewatermarkCLIFlags{
+		seed:             12,
+		ngramLen:         5,
+		intensity:        0.5,
+		targetCoverage:   0.85,
+		preserveDialogue: true,
+		dryRun:           true,
+	}); err != nil {
+		t.Fatalf("runEditDewatermark: %v", err)
+	}
+	var dwRep edittools.DewatermarkReport
+	if err := json.Unmarshal(dwBuf.Bytes(), &dwRep); err != nil {
+		t.Fatalf("unmarshal dewatermark JSON: %v", err)
+	}
+	if !dwRep.DryRun || dwRep.NGramLen != 5 {
+		t.Fatalf("unexpected dewatermark report: %+v", dwRep)
+	}
+
+	// 7. triage --view all text output.
 	flagJSON = false
 	var triageBuf bytes.Buffer
 	if err := runEditTriage(&triageBuf, triageCLIFlags{
