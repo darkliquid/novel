@@ -517,28 +517,6 @@ func renderEntityPresenceBar(pal studioPalette, snap *DataSnapshot, noteID strin
 		pal.muted.Render(fmt.Sprintf(" Ch %d (%d/%d scenes)", max(1, snap.ChapterCount), len(backlinks), total))
 }
 
-// EntitiesInScene collects all distinct Story Bible entities detected within the indexed scene.
-func (s *DataSnapshot) EntitiesInScene(sceneIdx int) []core.Note {
-	if s == nil || sceneIdx < 0 || sceneIdx >= len(s.Scenes) || s.Graph == nil {
-		return nil
-	}
-	sv := s.Scenes[sceneIdx]
-	seen := make(map[string]bool)
-	var out []core.Note
-	for _, mentions := range sv.MentionsByPara {
-		for _, m := range mentions {
-			if seen[m.EntityID] {
-				continue
-			}
-			if n, ok := s.Graph.Notes[m.EntityID]; ok {
-				seen[m.EntityID] = true
-				out = append(out, n)
-			}
-		}
-	}
-	return out
-}
-
 func buildBibleRelTreeLines(pal studioPalette, snap *DataSnapshot, st ViewState, n core.Note, width int) []string {
 	links := snap.LinkedEntitiesForNote(n.ID)
 	if len(links) == 0 {

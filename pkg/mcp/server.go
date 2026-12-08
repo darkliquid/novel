@@ -27,7 +27,7 @@ import (
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/stats"
 	"github.com/darkliquid/novel/pkg/storage"
-	"github.com/darkliquid/novel/pkg/studio"
+	"github.com/darkliquid/novel/pkg/studiocore"
 	novelsync "github.com/darkliquid/novel/pkg/sync"
 	"github.com/darkliquid/novel/pkg/viz"
 )
@@ -197,26 +197,26 @@ type (
 		WordCount int    `json:"wordCount"`
 	}
 	overviewOut struct {
-		Title             string             `json:"title"`
-		Author            string             `json:"author"`
-		ActiveAuthor      string             `json:"activeAuthor"`
-		Series            string             `json:"series,omitempty"`
-		BookNumber        int                `json:"bookNumber,omitempty"`
-		SharedBibleRoot   string             `json:"sharedBibleRoot,omitempty"`
-		Sync              *core.SyncConfig   `json:"sync,omitempty"`
-		ConfigSources     []string           `json:"configSources,omitempty"`
-		ProseFormat       string             `json:"proseFormat"`
-		WritePolicy       string             `json:"writePolicy"`
-		TotalWords        int                `json:"totalWords"`
-		ChapterCount      int                `json:"chapterCount"`
-		Scenes            []sceneBrief       `json:"scenes"`
-		NotesCount        int                `json:"notesCount"`
-		EdgesCount        int                `json:"edgesCount"`
-		OpenComments      int                `json:"openComments"`
-		OpenSyncConflicts int                `json:"openSyncConflicts,omitempty"`
-		OpenReviewTags    map[string]int     `json:"openReviewTags,omitempty"`
-		WorkflowHints     []string           `json:"workflowHints,omitempty"`
-		StudioFocus       *studio.FocusState `json:"studioFocus,omitempty"`
+		Title             string                 `json:"title"`
+		Author            string                 `json:"author"`
+		ActiveAuthor      string                 `json:"activeAuthor"`
+		Series            string                 `json:"series,omitempty"`
+		BookNumber        int                    `json:"bookNumber,omitempty"`
+		SharedBibleRoot   string                 `json:"sharedBibleRoot,omitempty"`
+		Sync              *core.SyncConfig       `json:"sync,omitempty"`
+		ConfigSources     []string               `json:"configSources,omitempty"`
+		ProseFormat       string                 `json:"proseFormat"`
+		WritePolicy       string                 `json:"writePolicy"`
+		TotalWords        int                    `json:"totalWords"`
+		ChapterCount      int                    `json:"chapterCount"`
+		Scenes            []sceneBrief           `json:"scenes"`
+		NotesCount        int                    `json:"notesCount"`
+		EdgesCount        int                    `json:"edgesCount"`
+		OpenComments      int                    `json:"openComments"`
+		OpenSyncConflicts int                    `json:"openSyncConflicts,omitempty"`
+		OpenReviewTags    map[string]int         `json:"openReviewTags,omitempty"`
+		WorkflowHints     []string               `json:"workflowHints,omitempty"`
+		StudioFocus       *studiocore.FocusState `json:"studioFocus,omitempty"`
 	}
 	seriesSearchIn struct {
 		Query string `json:"query"           jsonschema:"Search query across series books and shared World Bible"`
@@ -307,14 +307,14 @@ type (
 		HighlightText string   `json:"highlightText,omitempty"  jsonschema:"Optional passage snippet to highlight"`
 	}
 	studioStatusOut struct {
-		Active          bool               `json:"active"`
-		Focus           *studio.FocusState `json:"focus,omitempty"`
-		ChapterTitle    string             `json:"chapterTitle,omitempty"`
-		SceneTitle      string             `json:"sceneTitle,omitempty"`
-		ParagraphText   string             `json:"paragraphText,omitempty"`
-		ParagraphTags   []core.ReviewTag   `json:"paragraphTags,omitempty"`
-		NoteTitle       string             `json:"noteTitle,omitempty"`
-		HoveredNoteName string             `json:"hoveredNoteName,omitempty"`
+		Active          bool                   `json:"active"`
+		Focus           *studiocore.FocusState `json:"focus,omitempty"`
+		ChapterTitle    string                 `json:"chapterTitle,omitempty"`
+		SceneTitle      string                 `json:"sceneTitle,omitempty"`
+		ParagraphText   string                 `json:"paragraphText,omitempty"`
+		ParagraphTags   []core.ReviewTag       `json:"paragraphTags,omitempty"`
+		NoteTitle       string                 `json:"noteTitle,omitempty"`
+		HoveredNoteName string                 `json:"hoveredNoteName,omitempty"`
 	}
 	syncProjectIn struct {
 		Author  string `json:"author,omitempty"  jsonschema:"Author identity for stamping external human edits"`
@@ -1238,7 +1238,7 @@ func (s *Server) handleLintProse(
 	}
 	if in.Scene != "" {
 		if ch, sc, sErr := proj.ResolveScene(in.Scene); sErr == nil {
-			s.recordStudioSceneFocus(proj, ch.ID, sc.ID, sc.GlobalNum, 0, "mcp:lint_prose", studio.LayerLint)
+			s.recordStudioSceneFocus(proj, ch.ID, sc.ID, sc.GlobalNum, 0, "mcp:lint_prose", studiocore.LayerLint)
 		}
 	}
 	return nil, lint.CombinedReport{
@@ -1322,7 +1322,15 @@ func (s *Server) handleGetAttribution(
 	}
 	defAuthor := attribution.ResolveAuthor(proj, "")
 	if ch, sc, sErr := proj.ResolveScene(in.Target); sErr == nil {
-		s.recordStudioSceneFocus(proj, ch.ID, sc.ID, sc.GlobalNum, 0, "mcp:get_attribution", studio.LayerAttribution)
+		s.recordStudioSceneFocus(
+			proj,
+			ch.ID,
+			sc.ID,
+			sc.GlobalNum,
+			0,
+			"mcp:get_attribution",
+			studiocore.LayerAttribution,
+		)
 		sum, res := idx.AnalyzePlain(sc.ID, sc.Title, sc.PlainText, defAuthor)
 		return nil, attributionOut{Summary: &sum, Sentences: res}, nil
 	}
@@ -1334,7 +1342,7 @@ func (s *Server) handleGetAttribution(
 	if !ok {
 		return nil, attributionOut{}, fmt.Errorf("target %q not found", in.Target)
 	}
-	s.recordStudioNoteFocus(proj, n.ID, "mcp:get_attribution", studio.LayerAttribution)
+	s.recordStudioNoteFocus(proj, n.ID, "mcp:get_attribution", studiocore.LayerAttribution)
 	sum, res := idx.AnalyzePlain(attribution.NoteTargetID(n.ID), n.Title, attribution.NotePlainText(n), defAuthor)
 	return nil, attributionOut{Summary: &sum, Sentences: res}, nil
 }
@@ -1561,7 +1569,7 @@ func (s *Server) handleSetReviewTag(
 			sc.GlobalNum,
 			in.ParagraphIdx,
 			"mcp:set_review_tag",
-			studio.LayerTags,
+			studiocore.LayerTags,
 		)
 		return AppendJournal(proj, core.JournalEntry{
 			Actor:   s.actor,

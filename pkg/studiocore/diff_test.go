@@ -1,14 +1,14 @@
-package studio_test
+package studiocore_test
 
 import (
 	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/darkliquid/novel/pkg/studio"
+	"github.com/darkliquid/novel/pkg/studiocore"
 )
 
-func reconstructTokens(tokens []studio.DiffToken) string {
+func reconstructTokens(tokens []studiocore.DiffToken) string {
 	var sb strings.Builder
 	for _, tok := range tokens {
 		sb.WriteString(tok.Text)
@@ -23,7 +23,7 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 		t.Parallel()
 		baseline := "The quick, brown fox—jumped over the lazy dog."
 		live := "The fox—jumped over the sleeping dog."
-		res := studio.DiffWords(baseline, live)
+		res := studiocore.DiffWords(baseline, live)
 
 		if got := reconstructTokens(res.Tokens); got != baseline {
 			t.Fatalf("reconstructed baseline = %q, want %q", got, baseline)
@@ -44,11 +44,11 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 
 		// Verify removed words ("quick", "brown", "lazy") and interior separator between "quick" and "brown".
 		removedWords := make(map[string]bool)
-		var sepBetweenQuickBrown *studio.DiffToken
-		var sepBeforeQuick *studio.DiffToken
+		var sepBetweenQuickBrown *studiocore.DiffToken
+		var sepBeforeQuick *studiocore.DiffToken
 		for i := range res.Tokens {
 			tok := &res.Tokens[i]
-			if tok.IsWord && tok.Kind == studio.DiffRemoved {
+			if tok.IsWord && tok.Kind == studiocore.DiffRemoved {
 				removedWords[tok.Text] = true
 			}
 			if !tok.IsWord && tok.Text == ", " {
@@ -66,10 +66,10 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 		if len(removedWords) != 3 {
 			t.Fatalf("removedWords = %v, want exactly 3 removed words", removedWords)
 		}
-		if sepBetweenQuickBrown == nil || sepBetweenQuickBrown.Kind != studio.DiffRemoved {
+		if sepBetweenQuickBrown == nil || sepBetweenQuickBrown.Kind != studiocore.DiffRemoved {
 			t.Fatalf("expected separator ', ' between removed words to be DiffRemoved, got %+v", sepBetweenQuickBrown)
 		}
-		if sepBeforeQuick == nil || sepBeforeQuick.Kind != studio.DiffKept {
+		if sepBeforeQuick == nil || sepBeforeQuick.Kind != studiocore.DiffKept {
 			t.Fatalf("expected separator between kept and removed word to be DiffKept, got %+v", sepBeforeQuick)
 		}
 	})
@@ -77,7 +77,7 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 	t.Run("identical strings yield zero percent changed", func(t *testing.T) {
 		t.Parallel()
 		prose := "Clockwork gears ticked softly in the dark cellar."
-		res := studio.DiffWords(prose, prose)
+		res := studiocore.DiffWords(prose, prose)
 		if got := reconstructTokens(res.Tokens); got != prose {
 			t.Fatalf("reconstructed = %q, want %q", got, prose)
 		}
@@ -85,7 +85,7 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 			t.Fatalf("unexpected identical result: %+v", res)
 		}
 		for _, tok := range res.Tokens {
-			if tok.Kind != studio.DiffKept {
+			if tok.Kind != studiocore.DiffKept {
 				t.Fatalf("expected all tokens DiffKept for identical prose, got %+v", tok)
 			}
 		}
@@ -94,7 +94,7 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 	t.Run("empty live yields 100 percent changed", func(t *testing.T) {
 		t.Parallel()
 		baseline := "Every word vanished."
-		res := studio.DiffWords(baseline, "")
+		res := studiocore.DiffWords(baseline, "")
 		if got := reconstructTokens(res.Tokens); got != baseline {
 			t.Fatalf("reconstructed = %q, want %q", got, baseline)
 		}
@@ -102,7 +102,7 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 			t.Fatalf("unexpected empty-live result: %+v", res)
 		}
 		for _, tok := range res.Tokens {
-			if tok.IsWord && tok.Kind != studio.DiffRemoved {
+			if tok.IsWord && tok.Kind != studiocore.DiffRemoved {
 				t.Fatalf("expected word %q to be DiffRemoved", tok.Text)
 			}
 		}
@@ -110,7 +110,7 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 
 	t.Run("empty both yields zero percent changed", func(t *testing.T) {
 		t.Parallel()
-		res := studio.DiffWords("", "")
+		res := studiocore.DiffWords("", "")
 		if len(res.Tokens) != 0 || res.BaselineWords != 0 || res.LiveWords != 0 ||
 			res.WordDelta != 0 || res.ChangedPct != 0 {
 			t.Fatalf("unexpected empty-both result: %+v", res)
@@ -121,7 +121,7 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 		t.Parallel()
 		baseline := "Don\u2019t touch the café\u2019s well-lit naïve lantern."
 		live := "don't touch the CAFÉ's well-lit Naïve lantern."
-		res := studio.DiffWords(baseline, live)
+		res := studiocore.DiffWords(baseline, live)
 		if got := reconstructTokens(res.Tokens); got != baseline {
 			t.Fatalf("reconstructed = %q, want %q", got, baseline)
 		}
@@ -149,7 +149,7 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 
 		baseline := strings.Join(baseWords, " ")
 		live := strings.Join(liveWords, " ")
-		res := studio.DiffWords(baseline, live)
+		res := studiocore.DiffWords(baseline, live)
 		if got := reconstructTokens(res.Tokens); got != baseline {
 			t.Fatalf("large fallback failed verbatim reconstruction")
 		}
@@ -179,7 +179,7 @@ func TestAlignParagraphSemanticAndFallback(t *testing.T) {
 		t.Parallel()
 		// Paragraph originally at index 4, now appearing at live index 2 (offset by 2 within +-4 window).
 		livePara := "Captain Vance spread the stained sea chart over the battered oak tavern table."
-		got := studio.AlignParagraph(baseline, livePara, 2, 6)
+		got := studiocore.AlignParagraph(baseline, livePara, 2, 6)
 		if got != 4 {
 			t.Fatalf("AlignParagraph semantic match = %d, want 4", got)
 		}
@@ -189,12 +189,12 @@ func TestAlignParagraphSemanticAndFallback(t *testing.T) {
 		t.Parallel()
 		livePara := "Quantum satellites orbited Jupiter silently beneath cobalt nebulae."
 		// liveIdx=3 of liveTotal=6 -> proportional index 3 in len=6 baseline.
-		got := studio.AlignParagraph(baseline, livePara, 3, 6)
+		got := studiocore.AlignParagraph(baseline, livePara, 3, 6)
 		if got != 3 {
 			t.Fatalf("AlignParagraph zero-overlap fallback = %d, want 3", got)
 		}
 		// Proportional scaling when lengths differ: liveIdx=2 of liveTotal=3 -> last index 5.
-		gotScaled := studio.AlignParagraph(baseline, livePara, 2, 3)
+		gotScaled := studiocore.AlignParagraph(baseline, livePara, 2, 3)
 		if gotScaled != 5 {
 			t.Fatalf("AlignParagraph scaled fallback = %d, want 5", gotScaled)
 		}
@@ -202,11 +202,11 @@ func TestAlignParagraphSemanticAndFallback(t *testing.T) {
 
 	t.Run("empty baseline returns zero", func(t *testing.T) {
 		t.Parallel()
-		got := studio.AlignParagraph(nil, "Any live paragraph text.", 3, 5)
+		got := studiocore.AlignParagraph(nil, "Any live paragraph text.", 3, 5)
 		if got != 0 {
 			t.Fatalf("AlignParagraph(nil, ...) = %d, want 0", got)
 		}
-		gotEmpty := studio.AlignParagraph([]string{}, "Any live paragraph text.", 0, 1)
+		gotEmpty := studiocore.AlignParagraph([]string{}, "Any live paragraph text.", 0, 1)
 		if gotEmpty != 0 {
 			t.Fatalf("AlignParagraph([], ...) = %d, want 0", gotEmpty)
 		}
@@ -215,13 +215,13 @@ func TestAlignParagraphSemanticAndFallback(t *testing.T) {
 	t.Run("single paragraph edge cases", func(t *testing.T) {
 		t.Parallel()
 		single := []string{"Only baseline paragraph in this short scene."}
-		if got := studio.AlignParagraph(single, "Unrelated rewrite.", 0, 1); got != 0 {
+		if got := studiocore.AlignParagraph(single, "Unrelated rewrite.", 0, 1); got != 0 {
 			t.Fatalf("AlignParagraph single (0/1) = %d, want 0", got)
 		}
-		if got := studio.AlignParagraph(single, "Unrelated rewrite.", 5, 10); got != 0 {
+		if got := studiocore.AlignParagraph(single, "Unrelated rewrite.", 5, 10); got != 0 {
 			t.Fatalf("AlignParagraph single (5/10) = %d, want 0", got)
 		}
-		if got := studio.AlignParagraph(baseline, "", 0, 1); got != 0 {
+		if got := studiocore.AlignParagraph(baseline, "", 0, 1); got != 0 {
 			t.Fatalf("AlignParagraph single live (0/1) = %d, want 0", got)
 		}
 	})

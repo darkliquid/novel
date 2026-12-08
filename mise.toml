@@ -8,11 +8,21 @@ golangci-lint = "2.15.0"
 vale = "3.24.0"
 "go:github.com/kolkov/racedetector/cmd/racedetector" = "0.8.5"
 
-[tasks.build]
-description = "Build the static pure-Go novel binary"
+[tasks.build-cli]
+description = "Build the static pure-Go novel CLI/MCP binary (zero TUI/GUI deps)"
 run = "mkdir -p .tmp && go build -trimpath -o novel ./cmd/novel"
 sources = ["**/*.go", "pkg/lint/assets/**/*", "pkg/lint/forensic/rules/**/*", "pkg/skills/assets/**/*"]
 outputs = ["novel"]
+
+[tasks.build-tui]
+description = "Build the static pure-Go novel-tui Bubble Tea v2 studio binary"
+run = "mkdir -p .tmp && go build -trimpath -o novel-tui ./cmd/novel-tui"
+sources = ["**/*.go"]
+outputs = ["novel-tui"]
+
+[tasks.build]
+description = "Build both novel (CLI/MCP) and novel-tui (TUI studio) static pure-Go binaries"
+depends = ["build-cli", "build-tui"]
 
 [tasks.test]
 description = "Run unit and integration tests"
@@ -35,8 +45,8 @@ run = "mkdir -p .tmp docs/demo && go build -trimpath -o novel ./cmd/novel && ./n
 sources = ["**/*.go", "pkg/lint/assets/**/*", "pkg/lint/forensic/rules/**/*", "pkg/skills/assets/**/*"]
 
 [tasks.studio-demo]
-description = "Record the interactive novel studio TUI demo to docs/demo"
-run = "mkdir -p .tmp docs/demo && go build -trimpath -o novel ./cmd/novel && ./novel demo --studio --out-dir docs/demo"
+description = "Record the interactive novel-tui studio demo to docs/demo"
+run = "mkdir -p .tmp docs/demo && go build -trimpath -o novel-tui ./cmd/novel-tui && ./novel-tui demo --out-dir docs/demo"
 sources = ["**/*.go", "pkg/lint/assets/**/*", "pkg/lint/forensic/rules/**/*", "pkg/skills/assets/**/*"]
 
 [tasks.fuzz]
@@ -81,4 +91,4 @@ depends = ["fmt", "lint", "vuln", "test", "race", "fuzz", "build"]
 
 [tasks.clean]
 description = "Clean build artifacts and temporary directories"
-run = "rm -rf novel dist .tmp coverage.out test-results"
+run = "rm -rf novel novel-tui novel-gui dist .tmp coverage.out test-results"

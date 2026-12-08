@@ -215,6 +215,7 @@ type EPUBConfig struct {
 
 // StudioConfig stores terminal UI defaults and customizable action-to-key bindings.
 type StudioConfig struct {
+	Frontend     string              `json:"frontend,omitempty"`
 	ColumnWidth  string              `json:"columnWidth,omitempty"`
 	KeymapPreset string              `json:"keymapPreset,omitempty"`
 	ImagePreview string              `json:"imagePreview,omitempty"`

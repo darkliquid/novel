@@ -1,4 +1,6 @@
 /novel
+/novel-tui
+/novel-gui
 /dist/
 /.tmp/
 /.novel/

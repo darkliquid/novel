@@ -1,4 +1,5 @@
-package e2e
+// Package studiodemo runs and records the interactive novel-tui studio showcase.
+package studiodemo
 
 import (
 	"context"
@@ -14,6 +15,7 @@ import (
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/e2e"
 	"github.com/darkliquid/novel/pkg/outline"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
@@ -21,8 +23,11 @@ import (
 )
 
 const (
+	dirPerm                = 0o750
+	filePerm               = 0o640
+	asciicastVersion       = 2
 	studioDemoChapters     = 12
-	studioDemoHeight       = termRows - 2
+	studioDemoHeight       = e2e.TermRows - 2
 	studioCaptionPause     = 1.6
 	studioStepPause        = 0.85
 	studioFastPause        = 0.15
@@ -34,18 +39,18 @@ const (
 	studioWheelTreeY       = 28
 )
 
-// StudioDemoReport summarizes the recorded interactive TUI showcase.
-type StudioDemoReport struct {
-	WorkRoot   string     `json:"workRoot"`
-	FrameCount int        `json:"frameCount"`
-	Steps      []string   `json:"steps"`
-	Artifacts  *Artifacts `json:"artifacts,omitempty"`
+// Report summarizes the recorded interactive TUI showcase.
+type Report struct {
+	WorkRoot   string         `json:"workRoot"`
+	FrameCount int            `json:"frameCount"`
+	Steps      []string       `json:"steps"`
+	Artifacts  *e2e.Artifacts `json:"artifacts,omitempty"`
 }
 
 // RunStudioDemoScenario seeds a sample multi-chapter project with snapshots, attribution,
 // Story Bible graph links, comments, and outline sheets, then drives studio.Model across all
 // major views and modes and optionally records .cast/.tape/.mp4/.gif into opts.RecordDir.
-func RunStudioDemoScenario(ctx context.Context, opts Options) (*StudioDemoReport, error) {
+func RunStudioDemoScenario(ctx context.Context, opts e2e.Options) (*Report, error) {
 	workRoot := opts.WorkRoot
 	if workRoot == "" {
 		tmp, err := os.MkdirTemp("", "novel-studio-demo-*")
@@ -69,7 +74,7 @@ func RunStudioDemoScenario(ctx context.Context, opts Options) (*StudioDemoReport
 		View:        studio.ViewManuscript,
 		Layers:      studio.DefaultLayers(),
 		ColumnWidth: studio.ColWidth80,
-		Width:       termCols,
+		Width:       e2e.TermCols,
 		Height:      studioDemoHeight,
 	})
 
@@ -87,7 +92,7 @@ func RunStudioDemoScenario(ctx context.Context, opts Options) (*StudioDemoReport
 	rec.runBibleAndOutlineDemo()
 	rec.runStatsSearchAndThemesDemo()
 
-	report := &StudioDemoReport{
+	report := &Report{
 		WorkRoot:   workRoot,
 		FrameCount: len(rec.frames),
 		Steps:      rec.steps,
@@ -110,7 +115,7 @@ type studioDemoRecorder struct {
 	snap   *studio.DataSnapshot
 	proj   *storage.Project
 	fast   bool
-	frames []recordedFrame
+	frames []e2e.RecordedFrame
 	steps  []string
 }
 
@@ -125,18 +130,18 @@ func (r *studioDemoRecorder) recordFrame(title, subtitle string, dur float64) {
 	hdr := "\x1b[48;2;19;27;43m\x1b[1;36m  ✦ STUDIO DEMO: \x1b[1;37m" + title + "\x1b[0m"
 	sub := "\x1b[48;2;15;23;42m\x1b[38;5;110m  " + subtitle + "\x1b[0m"
 	body := studio.RenderFrame(r.snap, r.model.State())
-	lines := make([]string, 0, termRows)
-	lines = append(lines, padClipANSI(hdr, termCols), padClipANSI(sub, termCols))
+	lines := make([]string, 0, e2e.TermRows)
+	lines = append(lines, e2e.PadClipANSI(hdr, e2e.TermCols), e2e.PadClipANSI(sub, e2e.TermCols))
 	for line := range strings.SplitSeq(body, "\n") {
-		if len(lines) >= termRows {
+		if len(lines) >= e2e.TermRows {
 			break
 		}
 		lines = append(lines, line)
 	}
-	for len(lines) < termRows {
-		lines = append(lines, strings.Repeat(" ", termCols))
+	for len(lines) < e2e.TermRows {
+		lines = append(lines, strings.Repeat(" ", e2e.TermCols))
 	}
-	r.frames = append(r.frames, recordedFrame{lines: lines, duration: r.hold(dur)})
+	r.frames = append(r.frames, e2e.RecordedFrame{Lines: lines, Duration: r.hold(dur)})
 }
 
 func (r *studioDemoRecorder) captureTitleCard(title, subtitle string) {
@@ -354,13 +359,13 @@ func (r *studioDemoRecorder) runStatsSearchAndThemesDemo() {
 	}
 }
 
-func (r *studioDemoRecorder) writeArtifacts(ctx context.Context, outDir string) (Artifacts, error) {
+func (r *studioDemoRecorder) writeArtifacts(ctx context.Context, outDir string) (e2e.Artifacts, error) {
 	castPath := filepath.Join(outDir, "studio-demo.cast")
 	var buf strings.Builder
 	header, _ := json.Marshal(map[string]any{
 		"version": asciicastVersion,
-		"width":   termCols,
-		"height":  termRows,
+		"width":   e2e.TermCols,
+		"height":  e2e.TermRows,
 		"title":   "novel studio Interactive TUI Demo",
 		"env":     map[string]string{"SHELL": "/bin/bash", "TERM": "xterm-256color"},
 	})
@@ -368,18 +373,18 @@ func (r *studioDemoRecorder) writeArtifacts(ctx context.Context, outDir string) 
 	buf.WriteByte('\n')
 	t := 0.0
 	for _, fr := range r.frames {
-		payload := "\x1b[H\x1b[2J" + strings.Join(fr.lines, "\r\n")
+		payload := "\x1b[H\x1b[2J" + strings.Join(fr.Lines, "\r\n")
 		ev, _ := json.Marshal([]any{t, "o", payload})
 		buf.Write(ev)
 		buf.WriteByte('\n')
-		t += fr.duration
+		t += fr.Duration
 	}
 	if err := os.WriteFile(castPath, []byte(buf.String()), filePerm); err != nil {
-		return Artifacts{}, err
+		return e2e.Artifacts{}, err
 	}
 
 	tapePath := filepath.Join(outDir, "studio-demo.tape")
-	tape := `# VHS reference tape matching pkg/e2e RunStudioDemoScenario
+	tape := `# VHS reference tape matching pkg/e2e/studiodemo RunStudioDemoScenario
 Output studio-demo.gif
 Output studio-demo.mp4
 Set FontSize 14
@@ -392,13 +397,13 @@ Enter
 Sleep 2s
 `
 	if err := os.WriteFile(tapePath, []byte(tape), filePerm); err != nil {
-		return Artifacts{}, err
+		return e2e.Artifacts{}, err
 	}
-	mp4Path, gifPath, err := encodeNamedMP4AndGIF(ctx, r.frames, outDir, "studio-demo")
+	mp4Path, gifPath, err := e2e.EncodeNamedMP4AndGIF(ctx, r.frames, outDir, "studio-demo")
 	if err != nil {
-		return Artifacts{}, err
+		return e2e.Artifacts{}, err
 	}
-	return Artifacts{
+	return e2e.Artifacts{
 		CastPath: castPath,
 		GIFPath:  gifPath,
 		MP4Path:  mp4Path,

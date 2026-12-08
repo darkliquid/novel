@@ -389,6 +389,9 @@ func mergeReaderRuleMap(high, base map[string]core.ReaderRule) map[string]core.R
 // MergeStudioConfig overlays high-precedence StudioConfig fields and keybindings onto base defaults.
 func MergeStudioConfig(high, base core.StudioConfig) core.StudioConfig {
 	out := base
+	if v := strings.TrimSpace(high.Frontend); v != "" {
+		out.Frontend = v
+	}
 	if v := strings.TrimSpace(high.ColumnWidth); v != "" {
 		out.ColumnWidth = v
 	}
