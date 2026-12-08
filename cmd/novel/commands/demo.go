@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/darkliquid/novel/pkg/e2e"
+	"github.com/darkliquid/novel/pkg/studiocore"
 )
 
 var (
@@ -25,20 +26,21 @@ var demoCmd = &cobra.Command{
 			recordDir = ""
 		}
 		if demoStudioOnly {
-			sRep, sErr := e2e.RunStudioDemoScenario(cmd.Context(), e2e.Options{
-				RecordDir:  recordDir,
-				FastRecord: demoFast,
-			})
-			if sErr != nil {
-				return sErr
+			binPath, bErr := studiocore.ResolveStudioBinary(studiocore.FrontendTUI)
+			if bErr != nil {
+				return bErr
+			}
+			args := []string{"demo", "--out-dir", demoOutDir}
+			if demoVerifyOnly {
+				args = append(args, "--verify-only")
+			}
+			if demoFast {
+				args = append(args, "--fast")
 			}
 			if flagJSON {
-				return printJSON(sRep)
+				args = append(args, "--json")
 			}
-			fmt.Printf("Recorded Studio TUI demo (%d frames across %d steps, work=%s)\n",
-				sRep.FrameCount, len(sRep.Steps), sRep.WorkRoot)
-			printDemoArtifacts(sRep.Artifacts)
-			return nil
+			return execFrontendBinary(cmd.Context(), binPath, args)
 		}
 		exe, _ := os.Executable()
 		rep, err := e2e.RunMultiAuthorScenario(cmd.Context(), e2e.Options{

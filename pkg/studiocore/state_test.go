@@ -1,10 +1,10 @@
-package studio_test
+package studiocore_test
 
 import (
 	"strings"
 	"testing"
 
-	"github.com/darkliquid/novel/pkg/studio"
+	"github.com/darkliquid/novel/pkg/studiocore"
 )
 
 func TestParseViewModeReference(t *testing.T) {
@@ -12,16 +12,16 @@ func TestParseViewModeReference(t *testing.T) {
 
 	validCases := []string{"reference", "ref", "compare", "REFERENCE", "  Ref  "}
 	for _, in := range validCases {
-		got, err := studio.ParseViewMode(in)
+		got, err := studiocore.ParseViewMode(in)
 		if err != nil {
 			t.Fatalf("ParseViewMode(%q) returned unexpected error: %v", in, err)
 		}
-		if got != studio.ViewReference {
-			t.Fatalf("ParseViewMode(%q) = %q, want %q", in, got, studio.ViewReference)
+		if got != studiocore.ViewReference {
+			t.Fatalf("ParseViewMode(%q) = %q, want %q", in, got, studiocore.ViewReference)
 		}
 	}
 
-	_, err := studio.ParseViewMode("bogus-view")
+	_, err := studiocore.ParseViewMode("bogus-view")
 	if err == nil {
 		t.Fatal("ParseViewMode(\"bogus-view\") expected error, got nil")
 	}

@@ -1,4 +1,4 @@
-package studio
+package studiocore
 
 import (
 	"math"
@@ -15,6 +15,16 @@ const (
 	diffAlignMinWordLen = 3
 	diffAlignMinJaccard = 0.18
 )
+
+func clampRange(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
 
 // DiffKind marks whether a baseline token survived in the live prose or was removed.
 type DiffKind int

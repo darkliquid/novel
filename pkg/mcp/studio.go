@@ -12,11 +12,11 @@ import (
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/storage"
-	"github.com/darkliquid/novel/pkg/studio"
+	"github.com/darkliquid/novel/pkg/studiocore"
 )
 
-func (s *Server) studioFocusForOverview(proj *storage.Project) *studio.FocusState {
-	st, ok, err := studio.LoadState(proj.Root)
+func (s *Server) studioFocusForOverview(proj *storage.Project) *studiocore.FocusState {
+	st, ok, err := studiocore.LoadState(proj.Root)
 	if err != nil || !ok {
 		return nil
 	}
@@ -32,7 +32,7 @@ func (s *Server) handleStudioStatus(
 	if err != nil {
 		return nil, studioStatusOut{}, err
 	}
-	st, ok, err := studio.LoadState(proj.Root)
+	st, ok, err := studiocore.LoadState(proj.Root)
 	if err != nil {
 		return nil, studioStatusOut{}, err
 	}
@@ -48,7 +48,7 @@ func (s *Server) handleStudioStatus(
 	return nil, out, nil
 }
 
-func populateStudioStatusScene(proj *storage.Project, st studio.FocusState, out *studioStatusOut) {
+func populateStudioStatusScene(proj *storage.Project, st studiocore.FocusState, out *studioStatusOut) {
 	if st.SceneID == "" && st.ChapterID == "" {
 		return
 	}
@@ -67,7 +67,7 @@ func populateStudioStatusScene(proj *storage.Project, st studio.FocusState, out 
 	}
 }
 
-func populateStudioStatusNotes(proj *storage.Project, st studio.FocusState, out *studioStatusOut) {
+func populateStudioStatusNotes(proj *storage.Project, st studiocore.FocusState, out *studioStatusOut) {
 	if st.NoteID == "" && st.HoveredEntity == "" {
 		return
 	}
@@ -91,34 +91,34 @@ func (s *Server) handleStudioFocus(
 	_ context.Context,
 	_ *sdkmcp.CallToolRequest,
 	in studioFocusIn,
-) (*sdkmcp.CallToolResult, studio.FocusState, error) {
+) (*sdkmcp.CallToolResult, studiocore.FocusState, error) {
 	proj, err := s.openProject()
 	if err != nil {
-		return nil, studio.FocusState{}, err
+		return nil, studiocore.FocusState{}, err
 	}
-	var viewMode studio.ViewMode
+	var viewMode studiocore.ViewMode
 	if strings.TrimSpace(in.View) != "" {
-		viewMode, err = studio.ParseViewMode(in.View)
+		viewMode, err = studiocore.ParseViewMode(in.View)
 		if err != nil {
-			return nil, studio.FocusState{}, err
+			return nil, studiocore.FocusState{}, err
 		}
 	}
 	chID, scID, scNum, err := resolveStudioSceneInput(proj, in.Chapter, in.Scene)
 	if err != nil {
-		return nil, studio.FocusState{}, err
+		return nil, studiocore.FocusState{}, err
 	}
 	noteID, err := resolveStudioNoteInput(proj, in.Note)
 	if err != nil {
-		return nil, studio.FocusState{}, err
+		return nil, studiocore.FocusState{}, err
 	}
-	var parsedLayers []studio.DisplayLayer
+	var parsedLayers []studiocore.DisplayLayer
 	if len(in.Layers) > 0 {
-		parsedLayers, err = studio.ParseLayers(strings.Join(in.Layers, ","))
+		parsedLayers, err = studiocore.ParseLayers(strings.Join(in.Layers, ","))
 		if err != nil {
-			return nil, studio.FocusState{}, err
+			return nil, studiocore.FocusState{}, err
 		}
 	}
-	st, err := studio.UpdateState(proj.Root, func(f *studio.FocusState) {
+	st, err := studiocore.UpdateState(proj.Root, func(f *studiocore.FocusState) {
 		f.Source = "mcp:studio_focus"
 		if viewMode != "" {
 			f.View = viewMode
@@ -185,12 +185,12 @@ func (s *Server) recordStudioSceneFocus(
 	chID, scID string,
 	scNum, paraIdx int,
 	source string,
-	layer studio.DisplayLayer,
+	layer studiocore.DisplayLayer,
 ) {
 	if proj == nil {
 		return
 	}
-	_, _ = studio.UpdateState(proj.Root, func(f *studio.FocusState) {
+	_, _ = studiocore.UpdateState(proj.Root, func(f *studiocore.FocusState) {
 		f.Source = source
 		if chID != "" {
 			f.ChapterID = chID
@@ -202,9 +202,9 @@ func (s *Server) recordStudioSceneFocus(
 		}
 		if layer != "" {
 			if len(f.Layers) == 0 {
-				f.Layers = studio.DefaultLayers()
+				f.Layers = studiocore.DefaultLayers()
 			}
-			f.Layers = studio.EnsureLayer(f.Layers, layer)
+			f.Layers = studiocore.EnsureLayer(f.Layers, layer)
 		}
 	})
 }
@@ -212,19 +212,19 @@ func (s *Server) recordStudioSceneFocus(
 func (s *Server) recordStudioNoteFocus(
 	proj *storage.Project,
 	noteID, source string,
-	layer studio.DisplayLayer,
+	layer studiocore.DisplayLayer,
 ) {
 	if proj == nil || noteID == "" {
 		return
 	}
-	_, _ = studio.UpdateState(proj.Root, func(f *studio.FocusState) {
+	_, _ = studiocore.UpdateState(proj.Root, func(f *studiocore.FocusState) {
 		f.Source = source
 		f.NoteID = noteID
 		if layer != "" {
 			if len(f.Layers) == 0 {
-				f.Layers = studio.DefaultLayers()
+				f.Layers = studiocore.DefaultLayers()
 			}
-			f.Layers = studio.EnsureLayer(f.Layers, layer)
+			f.Layers = studiocore.EnsureLayer(f.Layers, layer)
 		}
 	})
 }
@@ -246,5 +246,5 @@ func (s *Server) recordStudioCommentFocus(proj *storage.Project, c core.Comment,
 			chID = id
 		}
 	}
-	s.recordStudioSceneFocus(proj, chID, scID, scNum, c.ParagraphIdx, source, studio.LayerComments)
+	s.recordStudioSceneFocus(proj, chID, scID, scNum, c.ParagraphIdx, source, studiocore.LayerComments)
 }

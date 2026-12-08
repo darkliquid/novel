@@ -1,4 +1,4 @@
-package studio
+package studiocore
 
 import (
 	"encoding/json"

@@ -419,7 +419,7 @@ func TestStudioKeysMigrateCobraFlagsNoProjectShadowing(t *testing.T) {
 	})
 
 	// 1. novel -p <dir> studio keys migrate --local --dry-run parses -p without shadowing.
-	rootCmd.SetArgs([]string{"-p", proj.Root, "studio", "keys", "migrate", "--local", "--dry-run"})
+	rootCmd.SetArgs([]string{"-p", proj.Root, "keys", "migrate", "--local", "--dry-run"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("rootCmd execute (-p <dir> studio keys migrate --local --dry-run) failed: %v\nstderr=%s",
 			err, errBuf.String())
@@ -438,7 +438,7 @@ func TestStudioKeysMigrateCobraFlagsNoProjectShadowing(t *testing.T) {
 	flagProject = "."
 	out.Reset()
 	errBuf.Reset()
-	rootCmd.SetArgs([]string{"studio", "keys", "migrate", "--global", "--dry-run"})
+	rootCmd.SetArgs([]string{"keys", "migrate", "--global", "--dry-run"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("rootCmd execute (studio keys migrate --global --dry-run) failed: %v\nstderr=%s",
 			err, errBuf.String())
@@ -458,9 +458,9 @@ func TestStudioKeymapFlagValidationAndOnceRender(t *testing.T) {
 	studioKeymap = "invalid-preset"
 	studioOnce = true
 	var out bytes.Buffer
-	studioCmd.SetOut(&out)
-	t.Cleanup(func() { studioCmd.SetOut(nil) })
-	err := studioCmd.RunE(studioCmd, []string{"manuscript"})
+	rootCmd.SetOut(&out)
+	t.Cleanup(func() { rootCmd.SetOut(nil) })
+	err := rootCmd.RunE(rootCmd, []string{"manuscript"})
 	if err == nil || !strings.Contains(err.Error(), "invalid keymap preset") {
 		t.Fatalf("expected invalid keymap preset error, got %v", err)
 	}
@@ -477,7 +477,7 @@ func TestStudioKeymapFlagValidationAndOnceRender(t *testing.T) {
 	studioWidth = 130
 	studioHeight = 30
 	out.Reset()
-	if err := studioCmd.RunE(studioCmd, []string{"manuscript"}); err != nil {
+	if err := rootCmd.RunE(rootCmd, []string{"manuscript"}); err != nil {
 		t.Fatalf("studio --keymap classic --once failed: %v", err)
 	}
 	if !strings.Contains(out.String(), "Keymap Once") {
@@ -514,7 +514,7 @@ func TestStudioKeysMigratePreservesClassicPresetWhenOmittedAndRejectsFileConflic
 	})
 
 	// Omitting --preset preserves existing "classic" preset while renaming legacy action IDs.
-	rootCmd.SetArgs([]string{"studio", "keys", "migrate", "--file", cfgPath})
+	rootCmd.SetArgs([]string{"keys", "migrate", "--file", cfgPath})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("studio keys migrate --file failed: %v\nstderr=%s", err, errBuf.String())
 	}
@@ -595,7 +595,7 @@ func TestStudioReferenceCompareDiffAndRewriteLayoutCLI(t *testing.T) {
 
 	// 1. Dual-pane split view via --compare auto --diff.
 	rootCmd.SetArgs([]string{
-		"studio", "manuscript", "--compare", "auto", "--diff",
+		"manuscript", "--compare", "auto", "--diff",
 		"--once", "--width", "130", "--height", "36", "-p", proj.Root,
 	})
 	if err := rootCmd.Execute(); err != nil {
@@ -613,7 +613,7 @@ func TestStudioReferenceCompareDiffAndRewriteLayoutCLI(t *testing.T) {
 	out.Reset()
 	errBuf.Reset()
 	rootCmd.SetArgs([]string{
-		"studio", "reference", "--compare", "auto", "--diff",
+		"reference", "--compare", "auto", "--diff",
 		"--once", "--width", "100", "--height", "32", "-p", proj.Root,
 	})
 	if err := rootCmd.Execute(); err != nil {
@@ -630,7 +630,7 @@ func TestStudioReferenceCompareDiffAndRewriteLayoutCLI(t *testing.T) {
 	resetStudioCLIFlags(t)
 	out.Reset()
 	errBuf.Reset()
-	rootCmd.SetArgs([]string{"studio", "layout", "tmux", "--preset", "rewrite", "-p", proj.Root})
+	rootCmd.SetArgs([]string{"layout", "tmux", "--preset", "rewrite", "-p", proj.Root})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("studio layout tmux --preset rewrite failed: %v\nstderr=%s", err, errBuf.String())
 	}
@@ -659,19 +659,19 @@ func TestStudioImagePreviewFlagValidation(t *testing.T) {
 	flagProject = proj.Root
 	studioOnce = true
 	var out bytes.Buffer
-	studioCmd.SetOut(&out)
-	t.Cleanup(func() { studioCmd.SetOut(nil) })
+	rootCmd.SetOut(&out)
+	t.Cleanup(func() { rootCmd.SetOut(nil) })
 
 	for _, valid := range []string{"auto", "kitty", "halfblock", "off"} {
 		studioImagePreview = valid
 		out.Reset()
-		if err := studioCmd.RunE(studioCmd, []string{"manuscript"}); err != nil {
+		if err := rootCmd.RunE(rootCmd, []string{"manuscript"}); err != nil {
 			t.Fatalf("studio --image-preview %s --once failed: %v", valid, err)
 		}
 	}
 
 	studioImagePreview = "sixel-bogus"
-	err = studioCmd.RunE(studioCmd, []string{"manuscript"})
+	err = rootCmd.RunE(rootCmd, []string{"manuscript"})
 	if err == nil || !strings.Contains(err.Error(), "invalid image preview mode") {
 		t.Fatalf("expected invalid image preview mode error, got %v", err)
 	}

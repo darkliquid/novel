@@ -1,4 +1,4 @@
-package studio
+package studiocore
 
 import (
 	"errors"
@@ -22,8 +22,12 @@ import (
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
+// KindSyncConflict is the comment kind used for multi-author sync conflicts.
+const KindSyncConflict = "sync_conflict"
+
 const (
-	kindSyncConflict = "sync_conflict"
+	kindSyncConflict = KindSyncConflict
+	searchKindNote   = "note"
 	maxSnippetRunes  = 96
 	actTwoNum        = 2
 	actCountDefault  = 3
@@ -711,6 +715,28 @@ type LinkedEntity struct {
 	Label     string
 }
 
+// EntitiesInScene collects all distinct Story Bible entities detected within the indexed scene.
+func (s *DataSnapshot) EntitiesInScene(sceneIdx int) []core.Note {
+	if s == nil || sceneIdx < 0 || sceneIdx >= len(s.Scenes) || s.Graph == nil {
+		return nil
+	}
+	sv := s.Scenes[sceneIdx]
+	seen := make(map[string]bool)
+	var out []core.Note
+	for _, mentions := range sv.MentionsByPara {
+		for _, m := range mentions {
+			if seen[m.EntityID] {
+				continue
+			}
+			if n, ok := s.Graph.Notes[m.EntityID]; ok {
+				seen[m.EntityID] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
 // EntitiesInParagraph returns unique Story Bible notes mentioned in a given scene & paragraph.
 func (s *DataSnapshot) EntitiesInParagraph(sceneIdx, paraIdx int) []core.Note {
 	if s == nil || sceneIdx < 0 || sceneIdx >= len(s.Scenes) || s.Graph == nil {
@@ -1187,6 +1213,11 @@ func joinReviewTags(tags []core.ReviewTag) string {
 		parts[i] = string(t)
 	}
 	return strings.Join(parts, " ")
+}
+
+// TruncateRunes truncates s to at most maxLen runes, appending an ellipsis when clipped.
+func TruncateRunes(s string, maxLen int) string {
+	return truncateRunes(s, maxLen)
 }
 
 func truncateRunes(s string, maxLen int) string {

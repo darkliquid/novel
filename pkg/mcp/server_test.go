@@ -14,7 +14,7 @@ import (
 	novel_mcp "github.com/darkliquid/novel/pkg/mcp"
 	"github.com/darkliquid/novel/pkg/series"
 	"github.com/darkliquid/novel/pkg/storage"
-	"github.com/darkliquid/novel/pkg/studio"
+	"github.com/darkliquid/novel/pkg/studiocore"
 )
 
 func TestMCPWritePoliciesAndMutations(t *testing.T) {
@@ -466,11 +466,11 @@ func TestMCPStudioFocusAndAutoTracking(t *testing.T) {
 		t.Fatalf("lint_prose failed: err=%v res=%+v", err, resLint)
 	}
 
-	st, ok, err := studio.LoadState(dir)
+	st, ok, err := studiocore.LoadState(dir)
 	if err != nil || !ok {
 		t.Fatalf("expected studio state file written: ok=%v err=%v", ok, err)
 	}
-	if st.Source != "mcp:lint_prose" || st.SceneNum != 1 || !studio.HasLayer(st.Layers, studio.LayerLint) {
+	if st.Source != "mcp:lint_prose" || st.SceneNum != 1 || !studiocore.HasLayer(st.Layers, studiocore.LayerLint) {
 		t.Fatalf("expected lint_prose auto focus state, got %+v", st)
 	}
 
@@ -494,9 +494,9 @@ func TestMCPStudioFocusAndAutoTracking(t *testing.T) {
 		t.Fatalf("studio_status failed: err=%v res=%+v", err, resStatus)
 	}
 	var stOut struct {
-		Active        bool               `json:"active"`
-		Focus         *studio.FocusState `json:"focus"`
-		ParagraphText string             `json:"paragraphText"`
+		Active        bool                   `json:"active"`
+		Focus         *studiocore.FocusState `json:"focus"`
+		ParagraphText string                 `json:"paragraphText"`
 	}
 	_ = json.Unmarshal([]byte(resStatus.Content[0].(*sdkmcp.TextContent).Text), &stOut)
 	if !stOut.Active || stOut.Focus == nil || stOut.Focus.HighlightText != "quiet courtyard" ||
@@ -509,7 +509,7 @@ func TestMCPStudioFocusAndAutoTracking(t *testing.T) {
 		t.Fatalf("project_overview failed: err=%v res=%+v", err, resOv)
 	}
 	var ov struct {
-		StudioFocus *studio.FocusState `json:"studioFocus"`
+		StudioFocus *studiocore.FocusState `json:"studioFocus"`
 	}
 	_ = json.Unmarshal([]byte(resOv.Content[0].(*sdkmcp.TextContent).Text), &ov)
 	if ov.StudioFocus == nil || ov.StudioFocus.HighlightText != "quiet courtyard" {
