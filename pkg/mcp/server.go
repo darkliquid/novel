@@ -81,6 +81,7 @@ func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*S
 	}
 	s.registerReadTools()
 	s.registerSeriesAndStudioTools()
+	s.registerSettingAndNameTools()
 	s.registerAnnotationTools()
 	s.registerProseTools()
 	s.registerBibleAndOutlineTools()
