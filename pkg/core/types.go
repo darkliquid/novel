@@ -226,17 +226,18 @@ type StudioConfig struct {
 // LocalConfig represents layered configuration loaded with precedence:
 // <project>/.novel.json -> <series>/.novel.json -> ~/.config/novel/config.json -> /etc/novel/config.json.
 type LocalConfig struct {
-	Project     string           `json:"project,omitempty"`
-	Author      string           `json:"author,omitempty"`
-	AuthorInfo  AuthorConfig     `json:"authorInfo,omitzero"`
-	WritePolicy WritePolicy      `json:"writePolicy,omitempty"`
-	Actor       string           `json:"actor,omitempty"`
-	ProseFormat ProseFormat      `json:"proseFormat,omitempty"`
-	Sync        SyncConfig       `json:"sync,omitzero"`
-	Embed       EmbedConfig      `json:"embed,omitzero"`
-	Studio      StudioConfig     `json:"studio,omitzero"`
-	ReviewSync  ReviewSyncConfig `json:"reviewSync,omitzero"`
-	EPUB        EPUBConfig       `json:"epub,omitzero"`
+	Project     string            `json:"project,omitempty"`
+	Author      string            `json:"author,omitempty"`
+	AuthorInfo  AuthorConfig      `json:"authorInfo,omitzero"`
+	WritePolicy WritePolicy       `json:"writePolicy,omitempty"`
+	Actor       string            `json:"actor,omitempty"`
+	ProseFormat ProseFormat       `json:"proseFormat,omitempty"`
+	Sync        SyncConfig        `json:"sync,omitzero"`
+	Embed       EmbedConfig       `json:"embed,omitzero"`
+	Studio      StudioConfig      `json:"studio,omitzero"`
+	ReviewSync  ReviewSyncConfig  `json:"reviewSync,omitzero"`
+	EPUB        EPUBConfig        `json:"epub,omitzero"`
+	Settings    map[string]string `json:"settings,omitempty"`
 }
 
 // EffectiveAuthor returns Author if set, falling back to AuthorInfo.Name.
@@ -253,6 +254,7 @@ type NovelMeta struct {
 	WritePolicy   WritePolicy      `json:"writePolicy,omitempty"`
 	ActiveOutline string           `json:"activeOutline,omitempty"`
 	SeriesRoot    string           `json:"seriesRoot,omitempty"` // Relative or absolute path to shared series/world root
+	Settings      []string         `json:"settings,omitempty"`   // Paths or @alias refs to shared settings
 	BookNumber    int              `json:"bookNumber,omitempty"` // 1-based book number within the series
 	Pitch         PitchInfo        `json:"pitch,omitzero"`
 	Goals         GoalsConfig      `json:"goals,omitzero"`
@@ -283,6 +285,33 @@ type SeriesManifest struct {
 	WritePolicy WritePolicy       `json:"writePolicy,omitempty"`
 	Embed       EmbedConfig       `json:"embed,omitzero"`
 	EPUB        EPUBConfig        `json:"epub,omitzero"`
+}
+
+// SettingBookEntry records one novel linked into a shared setting.
+type SettingBookEntry struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Path  string `json:"path"`
+}
+
+// SettingSeriesEntry records one series linked into a shared setting.
+type SettingSeriesEntry struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Path  string `json:"path"`
+}
+
+// SettingManifest represents setting.json at the root of a shared setting.
+type SettingManifest struct {
+	ID          string               `json:"id"`
+	Title       string               `json:"title"`
+	Description string               `json:"description,omitempty"`
+	Tags        []string             `json:"tags,omitempty"`
+	Created     string               `json:"created"`
+	Modified    string               `json:"modified"`
+	Books       []SettingBookEntry   `json:"books"`
+	Series      []SettingSeriesEntry `json:"series,omitempty"`
+	WritePolicy WritePolicy          `json:"writePolicy,omitempty"`
 }
 
 // BookManifest represents book.json in full NEO Editor compatibility.
@@ -384,9 +413,13 @@ type Note struct {
 	Fields            map[string]string `yaml:"fields,omitempty"            json:"fields,omitempty"`
 	Assets            []string          `yaml:"assets,omitempty"            json:"assets,omitempty"`
 	InjectInContext   bool              `yaml:"injectInContext,omitempty"   json:"injectInContext,omitempty"`
+	SettingScope      string            `yaml:"settingScope,omitempty"      json:"settingScope,omitempty"`
+	CanonLock         []string          `yaml:"canonLock,omitempty"         json:"canonLock,omitempty"`
 	Body              string            `yaml:"-"                           json:"body"`
 	ContentHash       string            `yaml:"-"                           json:"contentHash,omitempty"`
 	FilePath          string            `yaml:"-"                           json:"filePath,omitempty"`
+	SourceRoot        string            `yaml:"-"                           json:"sourceRoot,omitempty"`
+	SourceScope       string            `yaml:"-"                           json:"sourceScope,omitempty"`
 }
 
 // Edge represents a typed link between any two entities or scenes.

@@ -3,6 +3,7 @@ package storage_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -243,6 +244,113 @@ func TestCrossPlatformAndNestedConfigDiscovery(t *testing.T) {
 		proj.Config.WritePolicy != core.WritePolicyAutonomous ||
 		proj.EffectiveSyncConfig().Transport != "git" {
 		t.Fatalf("expected nested parent workspace inheritance + book override, got %+v", proj.Config)
+	}
+}
+
+func TestProjectSettingRootsAndBibleRoots(t *testing.T) {
+	ws := t.TempDir()
+	userCfg := filepath.Join(ws, "user", "config.json")
+	t.Setenv("NOVEL_USER_CONFIG", userCfg)
+	t.Setenv("NOVEL_SYSTEM_CONFIG", filepath.Join(ws, "none-sys.json"))
+
+	settingA := filepath.Join(ws, "settings", "earth-2100")
+	settingB := filepath.Join(ws, "settings", "orbital-lore")
+	seriesDir := filepath.Join(ws, "series")
+	bookDir := filepath.Join(seriesDir, "book-one")
+
+	if err := storage.RegisterSettingAlias("orbital", settingB); err != nil {
+		t.Fatalf("RegisterSettingAlias failed: %v", err)
+	}
+
+	proj, err := storage.InitProject(bookDir, "Orbital Tales", "Author", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatalf("InitProject failed: %v", err)
+	}
+	proj.Manifest.Novel.SeriesRoot = ".."
+	proj.Manifest.Novel.Settings = []string{
+		filepath.Join("..", "..", "settings", "earth-2100"),
+		"@orbital",
+		settingA, // duplicate of first relative entry
+		".",      // self root should be skipped
+		"@missing-alias",
+	}
+	if err := proj.SaveManifest(); err != nil {
+		t.Fatalf("SaveManifest failed: %v", err)
+	}
+
+	reopened, err := storage.OpenProject(bookDir)
+	if err != nil {
+		t.Fatalf("OpenProject failed: %v", err)
+	}
+
+	roots, warnings := reopened.ResolveSettingRoots()
+	wantSettings := []string{settingA, settingB}
+	if !slices.Equal(roots, wantSettings) {
+		t.Fatalf("ResolveSettingRoots() = %v, want %v", roots, wantSettings)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "@missing-alias") {
+		t.Fatalf("expected 1 warning mentioning @missing-alias, got %v", warnings)
+	}
+	if !slices.Equal(reopened.SettingRoots(), wantSettings) {
+		t.Fatalf("SettingRoots() = %v, want %v", reopened.SettingRoots(), wantSettings)
+	}
+
+	wantBible := []string{settingA, settingB, seriesDir, bookDir}
+	if got := reopened.BibleRoots(); !slices.Equal(got, wantBible) {
+		t.Fatalf("BibleRoots() = %v, want %v", got, wantBible)
+	}
+}
+
+func TestGlobalDenylistAndSettingAliases(t *testing.T) {
+	cfgDir := t.TempDir()
+	cfgPath := filepath.Join(cfgDir, "config.json")
+	t.Setenv("NOVEL_USER_CONFIG", cfgPath)
+
+	wantDenylist := filepath.Join(cfgDir, "denylist.yaml")
+	if got := storage.GlobalDenylistPath(); got != wantDenylist {
+		t.Fatalf("GlobalDenylistPath() = %q, want %q", got, wantDenylist)
+	}
+
+	settingDir := filepath.Join(cfgDir, "worlds", "sol")
+	if err := storage.RegisterSettingAlias("@sol", settingDir); err != nil {
+		t.Fatalf("RegisterSettingAlias failed: %v", err)
+	}
+	cfg, ok, err := storage.LoadConfigFile(cfgPath)
+	if err != nil || !ok {
+		t.Fatalf("LoadConfigFile failed: ok=%v err=%v", ok, err)
+	}
+	if cfg.Settings["sol"] != settingDir {
+		t.Fatalf("expected alias sol=%q, got %+v", settingDir, cfg.Settings)
+	}
+
+	if err := storage.UnregisterSettingAlias("sol"); err != nil {
+		t.Fatalf("UnregisterSettingAlias failed: %v", err)
+	}
+	cfg, ok, err = storage.LoadConfigFile(cfgPath)
+	if err != nil || !ok {
+		t.Fatalf("LoadConfigFile after unregister failed: ok=%v err=%v", ok, err)
+	}
+	if len(cfg.Settings) != 0 {
+		t.Fatalf("expected empty settings after unregister, got %+v", cfg.Settings)
+	}
+
+	// Unregistering a missing alias is a no-op.
+	if err := storage.UnregisterSettingAlias("nonexistent"); err != nil {
+		t.Fatalf("UnregisterSettingAlias(nonexistent) failed: %v", err)
+	}
+
+	// Verify MergeLocalConfig merges settings with trimming and high-over-low precedence.
+	paddedKey := " shared "
+	blankKey := "   "
+	merged := storage.MergeLocalConfig(
+		core.LocalConfig{Settings: map[string]string{paddedKey: " /high/shared ", "onlyHigh": "/h", "emptyVal": "   "}},
+		core.LocalConfig{Settings: map[string]string{"shared": "/low/shared", "onlyLow": "/l", blankKey: "/ignored"}},
+	)
+	if merged.Settings["shared"] != "/high/shared" ||
+		merged.Settings["onlyHigh"] != "/h" ||
+		merged.Settings["onlyLow"] != "/l" ||
+		len(merged.Settings) != 3 {
+		t.Fatalf("unexpected merged settings: %+v", merged.Settings)
 	}
 }
 

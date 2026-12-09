@@ -23,6 +23,7 @@ const (
 	defaultChapterGoal = 3500
 	defaultSceneGoal   = 1200
 	defaultEmbedDim    = 384
+	bibleBaseRootSlots = 2 // series root + book root
 )
 
 // Project manages on-disk files for a novel project in NEO-compatible or
@@ -233,13 +234,89 @@ func (p *Project) BibleRoot() string {
 	return p.Root
 }
 
-// BibleRoots returns all Bible directories in precedence order: shared World Bible
-// first (when linked), followed by book-local overlay.
-func (p *Project) BibleRoots() []string {
-	if p.HasSharedBible() {
-		return []string{p.SeriesRoot(), p.Root}
+// ResolveSettingRoots resolves p.Manifest.Novel.Settings entries into deduplicated
+// absolute paths (supporting relative paths, absolute paths, and @alias lookups in
+// p.Config.Settings), skipping p.Root and returning non-fatal warnings for unresolved aliases.
+func (p *Project) ResolveSettingRoots() ([]string, []string) {
+	if p == nil || p.Manifest.Novel == nil || len(p.Manifest.Novel.Settings) == 0 {
+		return nil, nil
 	}
-	return []string{p.Root}
+	cleanRoot := filepath.Clean(p.Root)
+	roots := make([]string, 0, len(p.Manifest.Novel.Settings))
+	seen := make(map[string]bool, len(p.Manifest.Novel.Settings))
+	var warnings []string
+
+	for _, raw := range p.Manifest.Novel.Settings {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		resolved, warn := p.resolveSettingEntry(entry)
+		if warn != "" {
+			warnings = append(warnings, warn)
+			continue
+		}
+		if resolved == "" || resolved == cleanRoot || seen[resolved] {
+			continue
+		}
+		seen[resolved] = true
+		roots = append(roots, resolved)
+	}
+	return roots, warnings
+}
+
+func (p *Project) resolveSettingEntry(entry string) (string, string) {
+	target := entry
+	if rawAlias, ok := strings.CutPrefix(entry, "@"); ok {
+		alias := strings.TrimSpace(rawAlias)
+		mapped, found := p.Config.Settings[alias]
+		mapped = strings.TrimSpace(mapped)
+		if !found || mapped == "" {
+			return "", fmt.Sprintf("unresolved setting alias %q", entry)
+		}
+		target = mapped
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(p.Root, target)
+	}
+	return filepath.Clean(target), ""
+}
+
+// SettingRoots returns the deduplicated paths to all resolved shared settings linked
+// to this project.
+func (p *Project) SettingRoots() []string {
+	roots, _ := p.ResolveSettingRoots()
+	return roots
+}
+
+// BibleRoots returns all Bible directories in precedence order: linked shared settings
+// first, then shared series World Bible (when linked), followed by book-local overlay.
+func (p *Project) BibleRoots() []string {
+	if p == nil {
+		return nil
+	}
+	settings := p.SettingRoots()
+	roots := make([]string, 0, len(settings)+bibleBaseRootSlots)
+	seen := make(map[string]bool, len(settings)+bibleBaseRootSlots)
+	add := func(dir string) {
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		if seen[clean] {
+			return
+		}
+		seen[clean] = true
+		roots = append(roots, clean)
+	}
+	for _, sr := range settings {
+		add(sr)
+	}
+	if p.HasSharedBible() {
+		add(p.SeriesRoot())
+	}
+	add(p.Root)
+	return roots
 }
 
 func (p *Project) inheritSeriesMetadata() {
