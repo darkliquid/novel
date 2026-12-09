@@ -125,12 +125,14 @@ func (s *Series) ResolveBookPath(bookDir string) string {
 }
 
 // CreateBook initializes a new novel project linked into the series, inheriting
-// the series author, series title, and shared World Bible.
+// the series author, series title, shared World Bible, and any shared settings
+// common to all existing books in the series.
 func (s *Series) CreateBook(
 	bookDir, title string,
 	bookNum int,
 	format core.ProseFormat,
 ) (*storage.Project, error) {
+	inherited := s.commonSettings()
 	absBook := s.ResolveBookPath(bookDir)
 	if strings.TrimSpace(title) == "" {
 		title = filepath.Base(absBook)
@@ -139,7 +141,28 @@ func (s *Series) CreateBook(
 		return nil, err
 	}
 	proj, _, _, err := s.AttachBook(absBook, bookNum, false)
-	return proj, err
+	if err != nil {
+		return nil, err
+	}
+	if len(inherited) > 0 {
+		if proj.Manifest.Novel == nil {
+			proj.Manifest.Novel = &core.NovelMeta{}
+		}
+		settings := make([]string, 0, len(inherited))
+		for _, settingRoot := range inherited {
+			rel, relErr := filepath.Rel(absBook, settingRoot)
+			if relErr != nil {
+				settings = append(settings, settingRoot)
+			} else {
+				settings = append(settings, filepath.ToSlash(rel))
+			}
+		}
+		proj.Manifest.Novel.Settings = settings
+		if saveErr := proj.SaveManifest(); saveErr != nil {
+			return nil, saveErr
+		}
+	}
+	return proj, nil
 }
 
 // AttachBook links an existing novel directory into the series, optionally migrating
@@ -229,6 +252,57 @@ func (s *Series) OpenBooks() ([]*storage.Project, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// EffectiveSettings returns the deduplicated union of resolved shared setting
+// roots across all member books in the series.
+func (s *Series) EffectiveSettings() ([]string, error) {
+	books, err := s.OpenBooks()
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, b := range books {
+		for _, root := range b.SettingRoots() {
+			clean := filepath.Clean(root)
+			if seen[clean] {
+				continue
+			}
+			seen[clean] = true
+			out = append(out, clean)
+		}
+	}
+	return out, nil
+}
+
+func (s *Series) commonSettings() []string {
+	books, err := s.OpenBooks()
+	if err != nil || len(books) == 0 {
+		return nil
+	}
+	common := books[0].SettingRoots()
+	if len(common) == 0 {
+		return nil
+	}
+	for _, b := range books[1:] {
+		bSet := make(map[string]bool)
+		for _, root := range b.SettingRoots() {
+			bSet[filepath.Clean(root)] = true
+		}
+		filtered := make([]string, 0, len(common))
+		for _, root := range common {
+			clean := filepath.Clean(root)
+			if bSet[clean] {
+				filtered = append(filtered, clean)
+			}
+		}
+		common = filtered
+		if len(common) == 0 {
+			return nil
+		}
+	}
+	return common
 }
 
 func (s *Series) nextBookNumber() int {
