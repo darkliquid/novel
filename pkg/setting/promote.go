@@ -22,6 +22,7 @@ import (
 const (
 	promoteLockResource = "setting:promote"
 	promoteSnapshotKind = "pre-setting-promote"
+	minDivergentSources = 2
 )
 
 // PromoteOptions configures selective promotion of analyzed candidates into a shared setting.
@@ -29,6 +30,7 @@ type PromoteOptions struct {
 	Candidates   []PromoteCandidate
 	KeepOverlays bool
 	DryRun       bool
+	ForceMerge   bool
 }
 
 // PromoteResult summarizes the effects (or planned effects for DryRun) of Promote.
@@ -102,6 +104,11 @@ func (s *Setting) preparePromotion(opts PromoteOptions) (*preparedPromotion, err
 		loaded, err := loadCandidateSources(cand)
 		if err != nil {
 			return nil, err
+		}
+		if !opts.ForceMerge {
+			if err := checkDivergentCandidateTitles(cand.CanonicalID, loaded); err != nil {
+				return nil, err
+			}
 		}
 		unified, err := buildUnifiedNote(cand, loaded)
 		if err != nil {
@@ -280,6 +287,53 @@ func buildUnifiedNote(cand PromoteCandidate, loaded []loadedCandidateSource) (co
 	}
 	merged.Body = resolveUnifiedBody(primary.Body, loaded)
 	return merged, nil
+}
+
+func checkDivergentCandidateTitles(canonicalID string, loaded []loadedCandidateSource) error {
+	if len(loaded) < minDivergentSources {
+		return nil
+	}
+	base := loaded[0].note
+	for _, other := range loaded[1:] {
+		if notesShareTitleOrAlias(base, other.note) {
+			continue
+		}
+		idLabel := canonicalID
+		if idLabel == "" {
+			idLabel = base.ID
+		}
+		return fmt.Errorf(
+			"setting: promote candidate %q merges divergent note titles (%q vs %q); pass --force-merge to override",
+			idLabel, base.Title, other.note.Title,
+		)
+	}
+	return nil
+}
+
+func notesShareTitleOrAlias(a, b core.Note) bool {
+	if strings.EqualFold(strings.TrimSpace(a.Title), strings.TrimSpace(b.Title)) {
+		return true
+	}
+	aNames := collectNoteLowerNames(a)
+	for bn := range collectNoteLowerNames(b) {
+		if aNames[bn] {
+			return true
+		}
+	}
+	return false
+}
+
+func collectNoteLowerNames(n core.Note) map[string]bool {
+	out := make(map[string]bool)
+	if t := strings.ToLower(strings.TrimSpace(n.Title)); t != "" {
+		out[t] = true
+	}
+	for _, al := range n.Aliases {
+		if t := strings.ToLower(strings.TrimSpace(al)); t != "" {
+			out[t] = true
+		}
+	}
+	return out
 }
 
 func selectPrimarySourceIndex(primaryBook string, loaded []loadedCandidateSource) int {

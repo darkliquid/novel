@@ -87,3 +87,12 @@ Under `comment-only` or `autonomous` policy (when requested), file continuity an
   - `novel comment add --scope scene --target <scene-id> --kind continuity --body "[CONT-<NNN>][SEVERITY] ..."`
   - `novel setting fix --suggest-comments` (files anchored `setting_drift` comments for deterministic `setting check` findings)
 - **MCP:** `add_comment` (use `kind: "setting_drift"` for prose-vs-setting divergences) or `setting_fix(mode="comments")`.
+
+## 8. Shared Setting Name Audit & Scope Hygiene Playbook
+
+When auditing a multi-book shared setting, follow this deterministic workflow instead of writing ad-hoc scripts:
+1. **Scan signal-first:** Run `novel names collisions <setting-dir> --scan-prose --cross-series --filter-common --summary` to separate genuine cross-book/cross-series collisions from single-book prose repetitions and common-word noise.
+2. **Audit setting scope before renaming:** Keep only shared world/borough set-pieces (towns, roads, institutions, landmarks, local businesses) in `<setting>/notes/`. Use `novel setting demote <setting-dir> --id <id> --from-plan promote-plan.yaml` (or `--to <book|series>`) to move over-promoted character/plot notes back safely, and `novel note alias remove <note-id> <alias...>` to strip noisy generic aliases (`Dad`, `Mum`, `Eyes`, `Ref`).
+3. **Verify replacement names across ALL prose first:** Before proposing replacements, run `novel names available <cand1> <cand2> ... --target <setting-dir> --scan-prose` so even single-chapter uncarded mentions in other books are never collided with.
+4. **Snapshot & dry-run before applying:** Run `novel setting snapshot <setting-dir>` once across all member books, then `novel edit-tools rename --dry-run` per book (`edit-tools rename` edits book-local notes only by default unless `--include-shared-notes` is passed).
+5. **Scope exceptions tightly:** Put book-only family/object reuses in `<book>/names/exceptions.yaml` (`--scope book`), series-only reuses in `<series>/names/exceptions.yaml` (`--scope series`), and intentional multi-book cameos in `<setting>/names/exceptions.yaml` with explicit `--book`, `--series`, and/or `--entity` bounds so unrelated books still flag collisions.

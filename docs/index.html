@@ -1784,8 +1784,8 @@ $ novel skills show prose-hygiene --ref references/forensic-audit-gate.md</code>
             <tr>
               <th><code>names/exceptions.yaml</code></th>
               <td data-label="Format">YAML</td>
-              <td data-label="Scope">Committed per setting, series, or book</td>
-              <td data-label="Controls">Intentional name and distinctive-token reuse allowlists suppressing false-positive cross-book collision alerts</td>
+              <td data-label="Scope">Scope-bounded per setting, series, or book</td>
+              <td data-label="Controls">Intentional name and distinctive-token reuse allowlists with automatic owning-scope enforcement (<code>book</code> / <code>series</code> / <code>setting</code>) plus explicit <code>books</code>, <code>series</code>, <code>settings</code>, and <code>entityIds</code> bounds for cross-book cameos</td>
               <td data-label="CLI"><code>novel names exceptions add</code> · <code>list</code></td>
             </tr>
           </tbody>
@@ -2377,17 +2377,26 @@ $ novel setting build ./worlds/greyhaven --title "Greyhaven" \
   --from ./book-1 --from ./book-2
 $ novel setting add ./worlds/greyhaven ./book-3
 
-# Promote shared Story Bible entities and run deterministic checks + prose scan
+# Promote shared Story Bible entities (with divergent-title guard), demote, or snapshot all books
 $ novel setting promote ./worlds/greyhaven --shared-only
-$ novel setting check ./worlds/greyhaven --scan-prose
+$ novel setting demote ./worlds/greyhaven --id char-local --from-plan ./promote-plan.yaml
+$ novel setting snapshot ./worlds/greyhaven
 
-# Add a setting-scoped token denylist rule with replacement suggestions
+# Signal-first cross-series prose collision audit &amp; candidate name availability check
+$ novel names collisions ./worlds/greyhaven --scan-prose --cross-series --filter-common --summary
+$ novel names available "Farid" "Whitaker" "Harrow" --target ./worlds/greyhaven --scan-prose
+
+# Scope-bounded exceptions (series-only or explicit two-book cameo) &amp; denylist rules
+$ novel names exceptions add --scope series --target ./series-1 --token "Mags" --reason "series family"
+$ novel names exceptions add --scope setting --target ./worlds/greyhaven \
+  --token "Sandra" --series series-1 --book book-3 --reason "shared care-home cameo"
 $ novel names denylist add --scope setting --target ./worlds/greyhaven \
   --pattern "Mercer" --match token --reason "overused surname" --suggest "Harrow"
 
-# Plan and apply snapshot-backed renames &amp; canon syncs
+# Plan and apply snapshot-backed renames (book-local notes by default) &amp; alias cleanup
 $ novel setting fix ./worlds/greyhaven --use-suggestions --out-plan ./fix-plan.yaml
-$ novel setting fix --plan ./fix-plan.yaml --apply</code></pre>
+$ novel setting fix --plan ./fix-plan.yaml --apply
+$ novel note alias remove char-hero "Dad" "Eyes"</code></pre>
         </div>
       </div>
 
@@ -2397,12 +2406,12 @@ $ novel setting fix --plan ./fix-plan.yaml --apply</code></pre>
           <p>Link standalone books and series into one or more <code>setting.json</code> workspaces addressable by path or global <code>@alias</code>. Multi-setting <code>BibleRoots()</code> layers shared canon beneath series and book-local overlays, derives series settings automatically, and respects <code>settingScope: external</code> for off-setting excursions.</p>
         </article>
         <article class="dossier-card">
-          <h4>02 · Name Registry &amp; Composable Denylists</h4>
-          <p>Indexes Story Bible titles, aliases, and optional prose proper nouns to flag exact duplicates and shared distinctive-token/surname collisions (<em>David Mercer</em> / <em>Mercer Avenue</em> / <em>Mercer's Diner</em>). Family-edge links and <code>names/exceptions.yaml</code> suppress intentional reuse, while layered <code>global &cup; setting &cup; series &cup; book</code> denylists support <code>token</code>/<code>exact</code>/<code>regex</code>, type/book/series/setting filters, and <code>allow</code> overrides.</p>
+          <h4>02 · Name Registry, Scoped Exceptions &amp; Denylists</h4>
+          <p>Indexes Story Bible titles, aliases, and optional prose proper nouns to flag exact duplicates and shared distinctive-token/surname collisions (<em>David Mercer</em> / <em>Mercer Avenue</em> / <em>Mercer's Diner</em>), with signal-first filters (<code>--cross-book</code>, <code>--cross-series</code>, <code>--filter-common</code>, <code>--summary</code>) and batch <code>names available</code> checks across all prose. Scope-bounded <code>names/exceptions.yaml</code> enforces <code>book</code>, <code>series</code>, and multi-scope cameo boundaries so out-of-scope reuse still flags, alongside layered <code>global &cup; setting &cup; series &cup; book</code> denylists.</p>
         </article>
         <article class="dossier-card">
-          <h4>03 · Compatibility, Dossiers &amp; Remediation</h4>
-          <p>Deterministic <code>setting check</code> audits geography, spatial edges, canon-locked frontmatter, and naming rules in milliseconds. Pair it with <code>setting audit-dossier</code> for token-budgeted canonical facts + ranked prose excerpts, then resolve drift safely via snapshot-backed <code>setting fix</code> (YAML plans, <code>setting_drift</code> comments, or atomic renames &amp; canon syncs).</p>
+          <h4>03 · Compatibility, Lifecycle Safety &amp; Remediation</h4>
+          <p>Deterministic <code>setting check</code> audits geography, spatial edges, canon-locked frontmatter, and naming rules in milliseconds, paired with <code>setting audit-dossier</code> for token-budgeted prose excerpts. Guarded lifecycle tools—<code>setting promote</code> (divergent-title protection), <code>setting demote</code>, <code>setting snapshot</code>, <code>note alias</code>, and book-local-by-default <code>edit-tools rename</code>—keep cross-book cleanup and <code>setting fix</code> safe and reversible.</p>
         </article>
       </div>
     </section>

@@ -169,21 +169,22 @@ func runEditScan(out io.Writer, f scanCLIFlags) error {
 }
 
 type renameCLIFlags struct {
-	pairs          []string
-	from           string
-	to             string
-	mapFile        string
-	scopes         []string
-	chapters       []string
-	noWordBoundary bool
-	ignoreCase     bool
-	preserveCase   bool
-	dryRun         bool
-	contextRunes   int
-	maxPreviews    int
-	author         string
-	isAI           bool
-	noSnapshot     bool
+	pairs              []string
+	from               string
+	to                 string
+	mapFile            string
+	scopes             []string
+	chapters           []string
+	noWordBoundary     bool
+	ignoreCase         bool
+	preserveCase       bool
+	dryRun             bool
+	contextRunes       int
+	maxPreviews        int
+	author             string
+	isAI               bool
+	noSnapshot         bool
+	includeSharedNotes bool
 }
 
 var editRenameFlags renameCLIFlags
@@ -229,18 +230,19 @@ func runEditRename(out io.Writer, f renameCLIFlags) error {
 		return err
 	}
 	rep, err := edittools.Rename(proj, edittools.RenameOptions{
-		Pairs:        pairs,
-		Scopes:       scopes,
-		Chapters:     f.chapters,
-		WordBoundary: !f.noWordBoundary,
-		IgnoreCase:   f.ignoreCase,
-		PreserveCase: f.preserveCase,
-		DryRun:       f.dryRun,
-		ContextRunes: f.contextRunes,
-		MaxPreviews:  f.maxPreviews,
-		Author:       f.author,
-		IsAI:         f.isAI,
-		NoSnapshot:   f.noSnapshot,
+		Pairs:              pairs,
+		Scopes:             scopes,
+		Chapters:           f.chapters,
+		WordBoundary:       !f.noWordBoundary,
+		IgnoreCase:         f.ignoreCase,
+		PreserveCase:       f.preserveCase,
+		DryRun:             f.dryRun,
+		ContextRunes:       f.contextRunes,
+		MaxPreviews:        f.maxPreviews,
+		Author:             f.author,
+		IsAI:               f.isAI,
+		NoSnapshot:         f.noSnapshot,
+		IncludeSharedNotes: f.includeSharedNotes,
 	})
 	if err != nil {
 		return err
@@ -662,6 +664,12 @@ func registerRenameFlags() {
 	f.StringVar(&editRenameFlags.author, "author", "", "Author name for attribution tracking")
 	f.BoolVar(&editRenameFlags.isAI, "ai", false, "Mark modified sentences as AI-contributed")
 	f.BoolVar(&editRenameFlags.noSnapshot, "no-snapshot", false, "Skip creating a pre-edit-rename snapshot")
+	f.BoolVar(
+		&editRenameFlags.includeSharedNotes,
+		"include-shared-notes",
+		false,
+		"Also apply renames to inherited series/setting Bible notes (default: book-local notes only)",
+	)
 }
 
 func registerReplaceFlags() {

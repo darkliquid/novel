@@ -30,8 +30,15 @@ var (
 	namesListScanProse bool
 	namesListFormat    string
 
-	namesLookupScanProse     bool
-	namesCollisionsScanProse bool
+	namesLookupScanProse        bool
+	namesCollisionsScanProse    bool
+	namesCollisionsCrossBook    bool
+	namesCollisionsCrossSeries  bool
+	namesCollisionsType         string
+	namesCollisionsFilterCommon bool
+	namesCollisionsSummary      bool
+	namesAvailableTarget        string
+	namesAvailableScanProse     bool
 
 	namesDenylistListScope string
 
@@ -57,6 +64,9 @@ var (
 	namesExceptionsAddToken    string
 	namesExceptionsAddName     string
 	namesExceptionsAddEntities []string
+	namesExceptionsAddBooks    []string
+	namesExceptionsAddSeries   []string
+	namesExceptionsAddSettings []string
 	namesExceptionsAddReason   string
 
 	namesExceptionsRemoveScope  string
@@ -96,6 +106,19 @@ var namesCollisionsCmd = &cobra.Command{
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runNamesCollisions(cmd.OutOrStdout(), resolveOptionalTarget(args))
+	},
+}
+
+var namesAvailableCmd = &cobra.Command{
+	Use:   "available <name> [name...]",
+	Short: "Check whether candidate names are unused across Bible notes and prose",
+	Args:  cobra.MinimumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		target := strings.TrimSpace(namesAvailableTarget)
+		if target == "" {
+			target = flagProject
+		}
+		return runNamesAvailable(cmd.OutOrStdout(), args, target)
 	},
 }
 
@@ -456,11 +479,46 @@ func runNamesCollisions(w io.Writer, target string) error {
 		return err
 	}
 	collisions := names.DetectCollisions(reg, names.CollisionOptions{
-		Projects:   bundle.projects,
-		Exceptions: excs,
+		Projects:     bundle.projects,
+		Exceptions:   excs,
+		CrossBook:    namesCollisionsCrossBook,
+		CrossSeries:  namesCollisionsCrossSeries,
+		NoteType:     core.NoteType(strings.TrimSpace(namesCollisionsType)),
+		FilterCommon: namesCollisionsFilterCommon,
 	})
 	if collisions == nil {
 		collisions = []names.Collision{}
+	}
+	if namesCollisionsSummary {
+		summaries := make([]names.CollisionSummary, 0, len(collisions))
+		for _, col := range collisions {
+			summaries = append(summaries, names.SummarizeCollision(col))
+		}
+		if flagJSON {
+			return writeJSON(w, summaries)
+		}
+		if len(summaries) == 0 {
+			_, err = fmt.Fprintln(w, "No name collisions found.")
+			return err
+		}
+		for _, s := range summaries {
+			_, _ = fmt.Fprintf(w, "[%s/%s] %q books=[%s]\n",
+				strings.ToUpper(s.Severity), s.Kind, s.Key, strings.Join(s.Books, ", "))
+			for _, b := range s.BibleEntities {
+				_, _ = fmt.Fprintf(w, "  BIBLE: %s (%s, %s) names=%v\n", b.EntityID, b.NoteType, b.SourceScope, b.Names)
+			}
+			for _, p := range s.ProseByBook {
+				_, _ = fmt.Fprintf(
+					w,
+					"  PROSE [%s] (%d ch, forms=%v): %s\n",
+					p.BookTitle,
+					p.ChapterHits,
+					p.Forms,
+					p.Sample,
+				)
+			}
+		}
+		return nil
 	}
 	if flagJSON {
 		return writeJSON(w, collisions)
@@ -473,6 +531,30 @@ func runNamesCollisions(w io.Writer, target string) error {
 		_, _ = fmt.Fprintf(w, "[%s] %s collision on %q: entities=%s books=%s\n",
 			strings.ToUpper(col.Severity), col.Kind, col.Key,
 			strings.Join(col.EntityIDs, ", "), strings.Join(col.Books, ", "))
+	}
+	return nil
+}
+
+func runNamesAvailable(w io.Writer, queries []string, target string) error {
+	bundle, err := loadNamesScopeBundle(target)
+	if err != nil {
+		return err
+	}
+	reg, err := names.BuildRegistry(bundle.projects, names.RegistryOptions{ScanProse: namesAvailableScanProse})
+	if err != nil {
+		return err
+	}
+	results := names.CheckAvailability(reg, queries)
+	if flagJSON {
+		return writeJSON(w, results)
+	}
+	for _, r := range results {
+		if r.Available {
+			_, _ = fmt.Fprintf(w, "[CLEAN] %s\n", r.Query)
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "[USED]  %s (bible=%d prose=%d books=[%s])\n",
+			r.Query, r.BibleHits, r.ProseHits, strings.Join(r.Books, ", "))
 	}
 	return nil
 }
@@ -679,8 +761,25 @@ func runNamesExceptionsList(w io.Writer, target string) error {
 		if key == "" {
 			key = e.Token
 		}
-		_, _ = fmt.Fprintf(w, "- %q entities=[%s] reason=%q (%s)\n",
-			key, strings.Join(e.EntityIDs, ", "), e.Reason, e.SourcePath)
+		var scopeParts []string
+		if e.SourceScope != "" {
+			scopeParts = append(scopeParts, "scope="+e.SourceScope)
+		}
+		if len(e.Books) > 0 {
+			scopeParts = append(scopeParts, "books=["+strings.Join(e.Books, ", ")+"]")
+		}
+		if len(e.Series) > 0 {
+			scopeParts = append(scopeParts, "series=["+strings.Join(e.Series, ", ")+"]")
+		}
+		if len(e.Settings) > 0 {
+			scopeParts = append(scopeParts, "settings=["+strings.Join(e.Settings, ", ")+"]")
+		}
+		scopeSuffix := ""
+		if len(scopeParts) > 0 {
+			scopeSuffix = " " + strings.Join(scopeParts, " ")
+		}
+		_, _ = fmt.Fprintf(w, "- %q entities=[%s]%s reason=%q (%s)\n",
+			key, strings.Join(e.EntityIDs, ", "), scopeSuffix, e.Reason, e.SourcePath)
 	}
 	return nil
 }
@@ -709,6 +808,9 @@ func runNamesExceptionsAdd(w io.Writer) error {
 		Token:      token,
 		Name:       name,
 		EntityIDs:  entities,
+		Books:      trimNonEmpty(namesExceptionsAddBooks),
+		Series:     trimNonEmpty(namesExceptionsAddSeries),
+		Settings:   trimNonEmpty(namesExceptionsAddSettings),
 		Reason:     strings.TrimSpace(namesExceptionsAddReason),
 		SourcePath: path,
 	}
@@ -868,6 +970,21 @@ func init() {
 
 	namesLookupCmd.Flags().BoolVar(&namesLookupScanProse, "scan-prose", false, "Include prose proper nouns")
 	namesCollisionsCmd.Flags().BoolVar(&namesCollisionsScanProse, "scan-prose", false, "Include prose proper nouns")
+	namesCollisionsCmd.Flags().
+		BoolVar(&namesCollisionsCrossBook, "cross-book", false, "Only report collisions spanning 2+ books")
+	namesCollisionsCmd.Flags().
+		BoolVar(&namesCollisionsCrossSeries, "cross-series", false, "Only report collisions spanning 2+ independent books/series")
+	namesCollisionsCmd.Flags().
+		StringVar(&namesCollisionsType, "type", "", "Filter to collisions involving a Bible note type (e.g. character, location)")
+	namesCollisionsCmd.Flags().
+		BoolVar(&namesCollisionsFilterCommon, "filter-common", false, "Filter out common prose-only noise and sentence-initial words")
+	namesCollisionsCmd.Flags().
+		BoolVar(&namesCollisionsSummary, "summary", false, "Print compact grouped summaries instead of raw per-chapter hits")
+
+	namesAvailableCmd.Flags().
+		StringVar(&namesAvailableTarget, "target", "", "Target setting, series, or book directory")
+	namesAvailableCmd.Flags().
+		BoolVar(&namesAvailableScanProse, "scan-prose", true, "Include prose proper nouns (default true)")
 
 	namesDenylistListCmd.Flags().
 		StringVar(&namesDenylistListScope, "scope", "", "Filter to one scope: global | setting | series | book")
@@ -916,6 +1033,12 @@ func init() {
 	namesExceptionsAddCmd.Flags().StringVar(&namesExceptionsAddName, "name", "", "Exempted full name")
 	namesExceptionsAddCmd.Flags().
 		StringArrayVar(&namesExceptionsAddEntities, "entity", nil, "Exempted entity ID (repeatable)")
+	namesExceptionsAddCmd.Flags().
+		StringArrayVar(&namesExceptionsAddBooks, "book", nil, "Restrict exception to book ID (repeatable)")
+	namesExceptionsAddCmd.Flags().
+		StringArrayVar(&namesExceptionsAddSeries, "series", nil, "Restrict exception to series ID (repeatable)")
+	namesExceptionsAddCmd.Flags().
+		StringArrayVar(&namesExceptionsAddSettings, "setting", nil, "Restrict exception to setting ID (repeatable)")
 	namesExceptionsAddCmd.Flags().StringVar(&namesExceptionsAddReason, "reason", "", "Reason for intentional reuse")
 
 	namesExceptionsRemoveCmd.Flags().
@@ -933,6 +1056,7 @@ func init() {
 		namesListCmd,
 		namesLookupCmd,
 		namesCollisionsCmd,
+		namesAvailableCmd,
 		namesDenylistCmd,
 		namesExceptionsCmd,
 	)

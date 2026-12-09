@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,6 +50,14 @@ var (
 	settingPromoteSharedOnly   bool
 	settingPromoteKeepOverlays bool
 	settingPromoteDryRun       bool
+	settingPromoteForceMerge   bool
+
+	settingDemoteIDs      []string
+	settingDemoteTo       string
+	settingDemoteFromPlan string
+	settingDemoteDryRun   bool
+
+	settingSnapshotKind string
 
 	settingCheckScanProse bool
 	settingCheckFormat    string
@@ -514,6 +523,7 @@ func runSettingPromote(w io.Writer, settingRef string) error {
 		Candidates:   candidates,
 		KeepOverlays: settingPromoteKeepOverlays,
 		DryRun:       settingPromoteDryRun,
+		ForceMerge:   settingPromoteForceMerge,
 	})
 	if err != nil {
 		return err
@@ -837,6 +847,78 @@ func printFixPlanText(w io.Writer, plan *setting.FixPlan) {
 	}
 }
 
+var settingDemoteCmd = &cobra.Command{
+	Use:   "demote <setting-dir>",
+	Short: "Move over-promoted notes from a shared setting back to a book/series Bible",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runSettingDemote(cmd.OutOrStdout(), args[0])
+	},
+}
+
+var settingSnapshotCmd = &cobra.Command{
+	Use:   "snapshot [setting-dir]",
+	Short: "Create a coordinated snapshot across all member books in a shared setting",
+	Args:  cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runSettingSnapshot(cmd.OutOrStdout(), resolveOptionalTarget(args))
+	},
+}
+
+func runSettingDemote(w io.Writer, settingRef string) error {
+	s, err := setting.Open(settingRef)
+	if err != nil {
+		return err
+	}
+	res, err := s.Demote(setting.DemoteOptions{
+		NoteIDs:      settingDemoteIDs,
+		TargetRoot:   settingDemoteTo,
+		FromPlanPath: settingDemoteFromPlan,
+		DryRun:       settingDemoteDryRun,
+	})
+	if err != nil {
+		return err
+	}
+	if flagJSON {
+		return writeJSON(w, res)
+	}
+	prefix := "Demoted"
+	if res.DryRun {
+		prefix = "Dry-run: would demote"
+	}
+	_, _ = fmt.Fprintf(w, "%s %d note(s) from setting %q\n", prefix, len(res.Demoted), s.Manifest.Title)
+	for _, d := range res.Demoted {
+		action := "move"
+		if d.RemovedOnly {
+			action = "remove-duplicate"
+		}
+		_, _ = fmt.Fprintf(w, "  [%s] %s/%s -> %s\n", action, d.Type, d.ID, d.ToPath)
+	}
+	if len(res.Skipped) > 0 {
+		_, _ = fmt.Fprintf(w, "Skipped (not found in setting): %s\n", strings.Join(res.Skipped, ", "))
+	}
+	return nil
+}
+
+func runSettingSnapshot(w io.Writer, settingRef string) error {
+	s, err := setting.Open(settingRef)
+	if err != nil {
+		return err
+	}
+	snaps, err := s.SnapshotAll(settingSnapshotKind)
+	if err != nil {
+		return err
+	}
+	if flagJSON {
+		return writeJSON(w, snaps)
+	}
+	_, _ = fmt.Fprintf(w, "Created %d snapshot(s) across setting %q:\n", len(snaps), s.Manifest.Title)
+	for _, bookID := range slices.Sorted(maps.Keys(snaps)) {
+		_, _ = fmt.Fprintf(w, "  - %s: %s\n", bookID, snaps[bookID])
+	}
+	return nil
+}
+
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
@@ -867,6 +949,16 @@ func init() {
 		BoolVar(&settingPromoteKeepOverlays, "keep-overlays", false, "Keep book-local note files after promoting")
 	settingPromoteCmd.Flags().
 		BoolVar(&settingPromoteDryRun, "dry-run", false, "Preview promotion without modifying disk")
+	settingPromoteCmd.Flags().
+		BoolVar(&settingPromoteForceMerge, "force-merge", false, "Allow merging source notes with divergent titles")
+
+	settingDemoteCmd.Flags().StringArrayVar(&settingDemoteIDs, "id", nil, "Note ID to demote (repeatable)")
+	settingDemoteCmd.Flags().StringVar(&settingDemoteTo, "to", "", "Target book or series directory")
+	settingDemoteCmd.Flags().
+		StringVar(&settingDemoteFromPlan, "from-plan", "", "Restore notes to original paths from a promote-plan.yaml")
+	settingDemoteCmd.Flags().BoolVar(&settingDemoteDryRun, "dry-run", false, "Preview demotion without modifying disk")
+
+	settingSnapshotCmd.Flags().StringVar(&settingSnapshotKind, "kind", "m", "Snapshot kind tag (default \"m\")")
 
 	settingCheckCmd.Flags().BoolVar(&settingCheckScanProse, "scan-prose", false, "Scan prose for proper nouns")
 	settingCheckCmd.Flags().StringVar(&settingCheckFormat, "format", formatText, "Output format: text | json")
@@ -897,6 +989,8 @@ func init() {
 		settingAddCmd,
 		settingRemoveCmd,
 		settingPromoteCmd,
+		settingDemoteCmd,
+		settingSnapshotCmd,
 		settingCheckCmd,
 		settingAuditDossierCmd,
 		settingFixCmd,

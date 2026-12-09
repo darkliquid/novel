@@ -317,3 +317,95 @@ func TestExternalScopeBucketedAsBookLocalAndKeepOverlays(t *testing.T) {
 		t.Fatalf("expected local overlay preserved at %s: %v", localPath, err)
 	}
 }
+
+func TestPromoteDivergentTitleGuardDemoteAndSnapshotAll(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	book1, err := storage.InitProject(filepath.Join(root, "book-1"), "Book One", "Author", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatalf("InitProject book1: %v", err)
+	}
+	book2, err := storage.InitProject(filepath.Join(root, "book-2"), "Book Two", "Author", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatalf("InitProject book2: %v", err)
+	}
+	g1, _ := bible.LoadGraph(book1)
+	g2, _ := bible.LoadGraph(book2)
+	_, _ = bible.UpsertNote(book1, g1, core.Note{ID: "pete", Type: core.NoteTypeCharacter, Title: "Jace Doyle"})
+	_, _ = bible.UpsertNote(book2, g2, core.Note{ID: "pete", Type: core.NoteTypeCharacter, Title: "Pete"})
+
+	s, _, err := setting.Build(filepath.Join(root, "setting"), setting.BuildOptions{
+		Title: "Shared Setting",
+		From:  []string{book1.Root, book2.Root},
+	})
+	if err != nil {
+		t.Fatalf("Build setting: %v", err)
+	}
+
+	divergentCand := setting.PromoteCandidate{
+		CanonicalID: "pete",
+		Type:        core.NoteTypeCharacter,
+		Title:       "Jace Doyle",
+		Sources: []setting.CandidateSource{
+			{
+				BookID:   book1.Manifest.ID,
+				BookRoot: book1.Root,
+				NoteID:   "pete",
+				FilePath: filepath.Join(book1.Root, "notes", "character", "pete.md"),
+			},
+			{
+				BookID:   book2.Manifest.ID,
+				BookRoot: book2.Root,
+				NoteID:   "pete",
+				FilePath: filepath.Join(book2.Root, "notes", "character", "pete.md"),
+			},
+		},
+	}
+
+	// Divergent titles must fail without ForceMerge.
+	if _, err := s.Promote(setting.PromoteOptions{Candidates: []setting.PromoteCandidate{divergentCand}}); err == nil {
+		t.Fatalf("expected divergent-title error when ForceMerge=false, got nil")
+	}
+
+	// Promote single valid note, then Demote it back safely.
+	singleCand := setting.PromoteCandidate{
+		CanonicalID: "pete",
+		Type:        core.NoteTypeCharacter,
+		Title:       "Jace Doyle",
+		Sources:     divergentCand.Sources[:1],
+	}
+	if _, err := s.Promote(setting.PromoteOptions{Candidates: []setting.PromoteCandidate{singleCand}}); err != nil {
+		t.Fatalf("Promote singleCand: %v", err)
+	}
+	settingNotePath := filepath.Join(s.Root, "notes", "character", "pete.md")
+	if _, err := os.Stat(settingNotePath); err != nil {
+		t.Fatalf("expected promoted note at %s: %v", settingNotePath, err)
+	}
+
+	demRes, err := s.Demote(setting.DemoteOptions{
+		NoteIDs:    []string{"pete"},
+		TargetRoot: book1.Root,
+	})
+	if err != nil {
+		t.Fatalf("Demote: %v", err)
+	}
+	if len(demRes.Demoted) != 1 || demRes.Demoted[0].RemovedOnly {
+		t.Fatalf("expected 1 moved note from Demote, got %+v", demRes)
+	}
+	if _, err := os.Stat(settingNotePath); !os.IsNotExist(err) {
+		t.Fatalf("expected setting note removed after Demote, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(book1.Root, "notes", "character", "pete.md")); err != nil {
+		t.Fatalf("expected restored book1 note after Demote: %v", err)
+	}
+
+	// SnapshotAll creates snapshots for both member books.
+	snaps, err := s.SnapshotAll("pre-test")
+	if err != nil {
+		t.Fatalf("SnapshotAll: %v", err)
+	}
+	if len(snaps) != 2 {
+		t.Fatalf("expected 2 snapshots from SnapshotAll, got %+v", snaps)
+	}
+}
