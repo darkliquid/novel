@@ -183,7 +183,7 @@ novel mcp -p /path/to/my-novel --policy comment-only
 
 ### Exporting Embedded Agent Skills (`SKILL.md`)
 
-`novel` bundles 8 domain-specific agent skills (`novel-writer`, `novel-architect`, `novel-drafter`, `novel-dev-editor`, `novel-line-editor`, `novel-prose-hygiene`, `novel-voice-study`, `novel-atelier`) — including disclosed sibling `references/` files — so your coding/writing harness follows strict POV, prose hygiene, alias, dialogue-masking, and locking conventions out of the box:
+`novel` bundles 14 domain-specific agent skills (`novel-writer`, `novel-architect`, `novel-drafter`, `novel-dev-editor`, `novel-line-editor`, `novel-prose-hygiene`, `novel-voice-study`, `novel-atelier`, `novel-critique`, `novel-critique-hooks`, `novel-critique-perspectives`, `novel-qa-continuity`, `novel-qa-experience`, `novel-qa-prose`) — including disclosed sibling `references/` files — so your coding/writing harness follows strict POV, prose hygiene, critique, QA, alias, dialogue-masking, and locking conventions out of the box:
 
 ```bash
 novel skills list                                                                 # List all bundled skills

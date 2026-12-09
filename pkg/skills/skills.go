@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
@@ -211,6 +213,11 @@ func resolveSelectedSkills(names []string) ([]Skill, error) {
 	return selected, nil
 }
 
+type skillFrontmatter struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+}
+
 func parseSkillFrontmatter(fallbackName, content string) (string, string) {
 	text := strings.ReplaceAll(content, "\r\n", "\n")
 	if !strings.HasPrefix(text, "---\n") {
@@ -221,23 +228,14 @@ func parseSkillFrontmatter(fallbackName, content string) (string, string) {
 	if !ok {
 		return fallbackName, ""
 	}
-	name := fallbackName
-	desc := ""
-	for line := range strings.SplitSeq(fm, "\n") {
-		k, v, found := strings.Cut(line, ":")
-		if !found {
-			continue
-		}
-		key := strings.TrimSpace(k)
-		val := strings.Trim(strings.TrimSpace(v), `"'`)
-		switch key {
-		case "name":
-			if val != "" {
-				name = val
-			}
-		case "description":
-			desc = val
-		}
+	var parsed skillFrontmatter
+	if err := yaml.Unmarshal([]byte(fm), &parsed); err != nil {
+		return fallbackName, ""
 	}
+	name := strings.TrimSpace(parsed.Name)
+	if name == "" {
+		name = fallbackName
+	}
+	desc := strings.Join(strings.Fields(parsed.Description), " ")
 	return name, desc
 }
