@@ -16,8 +16,16 @@ func TestListGetAndExportSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(all) != 8 {
-		t.Fatalf("expected 8 embedded skills, got %d", len(all))
+	if len(all) != 14 {
+		t.Fatalf("expected 14 embedded skills, got %d", len(all))
+	}
+	for _, sk := range all {
+		if sk.Name == "" || sk.Description == "" {
+			t.Fatalf("expected non-empty name and description for %+v", sk)
+		}
+		if strings.HasPrefix(sk.Description, ">") || strings.HasPrefix(sk.Description, "|") {
+			t.Fatalf("expected parsed YAML description for %s, got %q", sk.Name, sk.Description)
+		}
 	}
 
 	byShort, err := skills.Get("writer")
@@ -86,5 +94,74 @@ func TestListGetAndExportSkills(t *testing.T) {
 		filepath.Join(dest, "novel-prose-hygiene", "references", "forensic-audit-gate.md"),
 	); statErr != nil {
 		t.Fatalf("expected novel-prose-hygiene/references/forensic-audit-gate.md: %v", statErr)
+	}
+}
+
+func TestCritiqueAndQASkills(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		query    string
+		wantName string
+		wantRefs []string
+	}{
+		{
+			query:    "critique",
+			wantName: "novel-critique",
+			wantRefs: []string{"references/critique-modes.md"},
+		},
+		{
+			query:    "critique-hooks",
+			wantName: "novel-critique-hooks",
+		},
+		{
+			query:    "critique-perspectives",
+			wantName: "novel-critique-perspectives",
+		},
+		{
+			query:    "qa-continuity",
+			wantName: "novel-qa-continuity",
+			wantRefs: []string{"references/structural-audits.md"},
+		},
+		{
+			query:    "qa-experience",
+			wantName: "novel-qa-experience",
+		},
+		{
+			query:    "qa-prose",
+			wantName: "novel-qa-prose",
+			wantRefs: []string{"references/ai-writing-patterns.md", "references/good-prose.md"},
+		},
+	}
+
+	for _, tc := range cases {
+		sk, err := skills.Get(tc.query)
+		if err != nil {
+			t.Fatalf("Get(%q): %v", tc.query, err)
+		}
+		if sk.Name != tc.wantName {
+			t.Fatalf("Get(%q): expected name %q, got %q", tc.query, tc.wantName, sk.Name)
+		}
+		if len(sk.References) != len(tc.wantRefs) {
+			t.Fatalf("Get(%q): expected %d references, got %d", tc.query, len(tc.wantRefs), len(sk.References))
+		}
+		for _, refPath := range tc.wantRefs {
+			ref, refErr := sk.GetReference(refPath)
+			if refErr != nil {
+				t.Fatalf("GetReference(%q, %q): %v", sk.Name, refPath, refErr)
+			}
+			if strings.TrimSpace(ref.Content) == "" {
+				t.Fatalf("expected non-empty reference %q for %s", refPath, sk.Name)
+			}
+		}
+	}
+
+	dest := t.TempDir()
+	written, err := skills.Export(dest, nil)
+	if err != nil {
+		t.Fatalf("Export(all): %v", err)
+	}
+	if len(written) != 19 {
+		t.Fatalf("expected 19 exported files (14 SKILL.md + 5 references), got %d: %v", len(written), written)
 	}
 }

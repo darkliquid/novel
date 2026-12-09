@@ -42,4 +42,10 @@ Enforce `writePolicy` before mutating anything:
 - **Prose polish, dialogue tightening, & de-AI forensic checks:** load `novel-line-editor` and run `novel edit-tools triage --view forensic` / `novel lint forensic` / `forensic_lint` (see `novel-prose-hygiene` `references/forensic-audit-gate.md`).
 - **Standalone prose hygiene & anti-tell reference:** load `novel-prose-hygiene`.
 - **Style profiling & voice capture:** load `novel-voice-study`.
+- **Multi-mode critique passes (developmental, reader, cold-read, adversarial, personas, comprehensive, or parallel swarm):** load `novel-critique` (and `references/critique-modes.md`).
+- **Chapter/scene opening hooks, closing kickers, & transitions:** load `novel-critique-hooks`.
+- **External-perspective critiques (cultural consultant & domain expert):** load `novel-critique-perspectives`.
+- **Deep semantic continuity, knowledge-state, forgotten-elements, cognitive-load, & reader-promise QA:** load `novel-qa-continuity` (and `references/structural-audits.md`).
+- **Sequential reader-experience read-through, immersion breaks, & reader-trust QA:** load `novel-qa-experience`.
+- **Qualitative line-editing, style-drift/pastiche checks, & tiered AI-writing QA:** load `novel-qa-prose` (and `references/ai-writing-patterns.md` / `references/good-prose.md`).
 - **Importing EPUB/Markdown/MondoWrite, manuscript-wide renames, batch replacements, snapshots, multi-author sync, comments triage, & visual prompts:** load `novel-atelier`.

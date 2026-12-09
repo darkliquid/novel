@@ -9,6 +9,8 @@ import (
 	"github.com/darkliquid/novel/pkg/skills"
 )
 
+const minSkillNameWidth = 20
+
 var (
 	skillsExportNames []string
 	skillsShowRef     string
@@ -30,8 +32,14 @@ var skillsListCmd = &cobra.Command{
 		if flagJSON {
 			return printJSON(all)
 		}
+		width := minSkillNameWidth
 		for _, sk := range all {
-			fmt.Printf("%-20s %s\n", sk.Name, sk.Description)
+			if len(sk.Name) > width {
+				width = len(sk.Name)
+			}
+		}
+		for _, sk := range all {
+			fmt.Printf("%-*s %s\n", width, sk.Name, sk.Description)
 		}
 		return nil
 	},
