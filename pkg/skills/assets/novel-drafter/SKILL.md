@@ -17,7 +17,7 @@ This returns:
 - Open editorial comments anchored to the scene
 - Hybrid FTS5 + vector RAG hits for continuity
 
-For targeted lore lookup, run `novel search "<query>"` / `search_hybrid`. In linked multi-book series, also run `series_search` for cross-book continuity; in multi-author projects (`sync` configured), run `sync_project` before drafting and resolve any open `sync_conflict` comments first.
+For targeted lore lookup, run `novel search "<query>"` / `search_hybrid`. In linked multi-book series, also run `series_search` for cross-book continuity; in linked settings, honor Setting canon cards (`canonLock`, geography, world rules) surfaced in drafting context; in multi-author projects (`sync` configured), run `sync_project` before drafting and resolve any open `sync_conflict` comments first.
 
 ## 2. Write With Prose Hygiene & Link Discipline
 Follow the positive drafting defaults in `novel-prose-hygiene` (Part I only — keep post-draft audit lists out of drafting context):
@@ -25,7 +25,7 @@ Follow the positive drafting defaults in `novel-prose-hygiene` (Part I only — 
 - **Natural dialogue:** run 3–6 clean lines with plain `said` or zero tags; reserve physical blocking for shifts in power or subtext, and let spoken lines carry tone without manner adverbs or clause-by-clause briefings.
 - **Clean sentence craft:** prefer finite clauses over trailing participials, direct assertion over symmetrical negation, workhorse full stops/commas over habitual em-dashes and colons, and one telling concrete detail per beat.
 - **Motif & POV discipline:** introduce personal motifs and kit specs once cleanly and trust reader memory thereafter; filter all lore strictly through the active POV; stop on the final image when a scene proves its theme.
-- **Entity linking:** refer to characters naturally using names, nicknames, titles, or contextual aliases declared on their Bible cards (`Gazetteer` resolves them automatically). Use `[[entity-id|surface text]]` in Markdown when disambiguation is needed; `novel` converts this cleanly into `<span data-entity="type:id">surface text</span>` in NEO HTML. Never leak `secret` or future plot meta-cards into scene narration (`novel audit` flags leaks).
+- **Entity linking & incidental names:** before inventing incidental street, shop, tavern, or minor-character names in prose, check `names_lookup` (`novel names lookup "<name>"`) and `denylist_check` (`novel names denylist check`) so background names do not collide with existing cross-book entities or violate active denylists. Refer to characters naturally using names, nicknames, titles, or contextual aliases declared on their Bible cards (`Gazetteer` resolves them automatically). Use `[[entity-id|surface text]]` in Markdown when disambiguation is needed; `novel` converts this cleanly into `<span data-entity="type:id">surface text</span>` in NEO HTML. Never leak `secret` or future plot meta-cards into scene narration (`novel audit` flags leaks).
 
 ## 3. Persist Safely & Sync Canon
 - Capture `contentHash` from `read_chapter` and pass it as `expectedHash`:

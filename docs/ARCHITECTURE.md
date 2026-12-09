@@ -38,6 +38,11 @@
 10. **Sharded 2D Attribution (`Author × Mode`) & Multi-Author Sync:**
    - Normalized sentence & 4-word shingle hashes recorded out-of-band in per-`(author, device)` shards (`attribution/<author>.<device>.jsonl`), keeping chapters free of inline tags while tracking `human`, `ai`, and `human_edited_ai` prose across MCP, CLI, and external editors.
    - Multi-author collaboration workflows (`novel sync` via Folder-Hub or Git remote) always create a `pre-sync` snapshot first, stamp untracked human edits, and perform domain-aware 3-way merges. See [MULTI_AUTHOR.md](MULTI_AUTHOR.md).
+11. **Shared Settings, Name Registry & Multi-Scope Denylists (`pkg/setting`, `pkg/names`):**
+   - An unordered **Setting** directory (`setting.json`, `notes/`, `links/edges.jsonl`, `names/denylist.yaml`, `names/exceptions.yaml`, `assets/`, `.novel/locks/`) groups arbitrary standalone books and series into one or more shared fictional universes without imposing reading order.
+   - Books link settings via `novel.settings` (relative/absolute paths or `@alias` shortcuts from global config), resolving `Project.BibleRoots()` in precedence order `[Setting_1..N, SeriesRoot, BookRoot]`. Series derive their settings automatically via `Series.EffectiveSettings()` as the deduplicated union of member books' settings.
+   - `pkg/names` builds cross-book Name Registries (Bible titles/aliases + optional `--scan-prose` proper-noun extraction), detects exact and distinctive-token/surname collisions (respecting family edges and `names/exceptions.yaml`), and evaluates composable `global ∪ setting_1..N ∪ series ∪ book` denylists (`names/denylist.yaml`).
+   - `pkg/setting` provides non-destructive candidate analysis (`setting build`), snapshot-backed promotion/merging (`setting promote`), deterministic compatibility checking (`setting check` for geography, `canonLock`, `settingScope: external`, cross-setting conflicts, collisions, and denylists), token-budgeted prose-vs-setting **Audit Dossiers** (`setting audit-dossier`), and write-policy-gated remediation (`setting fix`).
 
 ## On-Disk Layout
 

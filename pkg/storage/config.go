@@ -40,6 +40,68 @@ func UserConfigPath() string {
 	return paths[0]
 }
 
+// GlobalDenylistPath returns the per-user global name denylist path alongside the user config file.
+func GlobalDenylistPath() string {
+	cfgPath := UserConfigPath()
+	if cfgPath == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(cfgPath), "denylist.yaml")
+}
+
+// RegisterSettingAlias registers or updates a named setting alias in the user config file.
+func RegisterSettingAlias(alias, settingDir string) error {
+	key := strings.TrimPrefix(strings.TrimSpace(alias), "@")
+	if key == "" {
+		return errors.New("storage: setting alias cannot be empty")
+	}
+	dir := strings.TrimSpace(settingDir)
+	if dir == "" {
+		return errors.New("storage: setting directory cannot be empty")
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return fmt.Errorf("storage: resolve setting path %q: %w", dir, err)
+	}
+	cfgPath := UserConfigPath()
+	if cfgPath == "" {
+		return errors.New("storage: cannot determine user config path")
+	}
+	cfg, _, err := LoadConfigFile(cfgPath)
+	if err != nil {
+		return err
+	}
+	if cfg.Settings == nil {
+		cfg.Settings = make(map[string]string)
+	}
+	cfg.Settings[key] = filepath.Clean(absDir)
+	return SaveConfigFile(cfgPath, cfg)
+}
+
+// UnregisterSettingAlias removes a named setting alias from the user config file.
+func UnregisterSettingAlias(alias string) error {
+	key := strings.TrimPrefix(strings.TrimSpace(alias), "@")
+	if key == "" {
+		return errors.New("storage: setting alias cannot be empty")
+	}
+	cfgPath := UserConfigPath()
+	if cfgPath == "" {
+		return errors.New("storage: cannot determine user config path")
+	}
+	cfg, ok, err := LoadConfigFile(cfgPath)
+	if err != nil {
+		return err
+	}
+	if !ok || len(cfg.Settings) == 0 {
+		return nil
+	}
+	if _, exists := cfg.Settings[key]; !exists {
+		return nil
+	}
+	delete(cfg.Settings, key)
+	return SaveConfigFile(cfgPath, cfg)
+}
+
 // UserConfigPaths returns ordered per-user config paths (highest precedence first).
 func UserConfigPaths() []string {
 	cfgDir, _ := os.UserConfigDir()
@@ -318,7 +380,32 @@ func MergeLocalConfig(high, low core.LocalConfig) core.LocalConfig {
 	out.Studio = MergeStudioConfig(high.Studio, low.Studio)
 	out.ReviewSync = MergeReviewSyncConfig(high.ReviewSync, low.ReviewSync)
 	out.EPUB = MergeEPUBConfig(high.EPUB, low.EPUB)
+	out.Settings = mergeSettingsMap(high.Settings, low.Settings)
 	return out
+}
+
+func mergeSettingsMap(high, base map[string]string) map[string]string {
+	if len(base) == 0 && len(high) == 0 {
+		return nil
+	}
+	merged := make(map[string]string, len(base)+len(high))
+	applySettingsMap(merged, base)
+	applySettingsMap(merged, high)
+	if len(merged) == 0 {
+		return nil
+	}
+	return merged
+}
+
+func applySettingsMap(dst, src map[string]string) {
+	for k, v := range src {
+		key := strings.TrimSpace(k)
+		val := strings.TrimSpace(v)
+		if key == "" || val == "" {
+			continue
+		}
+		dst[key] = val
+	}
 }
 
 // MergeEPUBConfig overlays high-precedence EPUBConfig fields onto base defaults.

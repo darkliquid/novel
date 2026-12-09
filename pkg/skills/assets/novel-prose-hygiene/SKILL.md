@@ -23,6 +23,7 @@ Record these locks on a `rule` Story Bible card (or `question` resolution note) 
   - Trigger climactic actions through human agency or fixed public cues (a church bell, a rival's signal) rather than unattended automated machinery.
 - **Antagonist Integrity:** Keep institutional and corporate antagonists calm, polite, and right about at least one genuine constraint through the climax. Let the protagonist wrestle with moral compromise on its own merits before any external fraud makes walking away easy.
 - **Book-Distinct Prop Palette:** Pick a fresh set of everyday vehicles, workplace furniture, and background textures per book—even inside a shared series universe—so separate volumes never reuse the same signature kit.
+- **Shared-Setting Canon & Name Denylists:** In books linked to one or more shared settings, honor Setting `canonLock` fields (immutable shared-world attributes) and check `names_lookup` / `denylist_check` (`novel names denylist check`) before coining new character, location, or business names so cross-book collisions and banned names never enter the draft.
 
 ## 2. Macro-Rhythm & Structural Variety
 

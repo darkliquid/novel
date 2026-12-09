@@ -28,6 +28,15 @@ type Graph struct {
 	Edges []core.Edge          `json:"edges"`
 }
 
+// GraphLayer holds the Story Bible notes and edges loaded from a single root
+// (a shared setting, a shared series World Bible, or the book-local overlay).
+type GraphLayer struct {
+	Root  string               `json:"root"`
+	Scope string               `json:"scope"` // "setting:<id>" | "series" | "book"
+	Notes map[string]core.Note `json:"notes"`
+	Edges []core.Edge          `json:"edges"`
+}
+
 // SubgraphFilter constrains neighborhood traversal or visualization.
 type SubgraphFilter struct {
 	NodeTypes      []core.NoteType
@@ -37,24 +46,70 @@ type SubgraphFilter struct {
 	ChapterFilter  int // if > 0, keep edges valid at this scene/chapter index when set
 }
 
-// LoadGraph loads all notes from notes/<type>/<id>.md and edges from links/edges.jsonl
-// across the shared series World Bible (if linked) and book-local overlay.
-func LoadGraph(proj *storage.Project) (*Graph, error) {
-	notes := make(map[string]core.Note)
-	var edges []core.Edge
-	edgeIdxByID := make(map[string]int)
-
-	for _, root := range proj.BibleRoots() {
+// LoadGraphLayers loads notes and edges from each root in proj.BibleRoots() in
+// precedence order without collapsing overrides across layers.
+func LoadGraphLayers(proj *storage.Project) ([]GraphLayer, error) {
+	roots := proj.BibleRoots()
+	layers := make([]GraphLayer, 0, len(roots))
+	for _, root := range roots {
+		scope := classifyBibleRoot(proj, root)
 		loadedNotes, err := loadNotesDir(filepath.Join(root, "notes"))
 		if err != nil {
 			return nil, err
 		}
-		maps.Copy(notes, loadedNotes)
+		for id, note := range loadedNotes {
+			note.SourceRoot = root
+			note.SourceScope = scope
+			loadedNotes[id] = note
+		}
 		loadedEdges, err := loadEdgesFile(filepath.Join(root, "links", "edges.jsonl"))
 		if err != nil {
 			return nil, err
 		}
-		for _, e := range loadedEdges {
+		layers = append(layers, GraphLayer{
+			Root:  root,
+			Scope: scope,
+			Notes: loadedNotes,
+			Edges: loadedEdges,
+		})
+	}
+	return layers, nil
+}
+
+func classifyBibleRoot(proj *storage.Project, root string) string {
+	cleanRoot := filepath.Clean(root)
+	if proj != nil {
+		if cleanRoot == filepath.Clean(proj.Root) {
+			return "book"
+		}
+		if proj.HasSharedBible() && cleanRoot == filepath.Clean(proj.SeriesRoot()) {
+			return "series"
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(cleanRoot, "setting.json"))
+	if err == nil {
+		var manifest core.SettingManifest
+		if uErr := json.Unmarshal(raw, &manifest); uErr == nil && strings.TrimSpace(manifest.ID) != "" {
+			return "setting:" + strings.TrimSpace(manifest.ID)
+		}
+	}
+	return "setting:" + filepath.Base(cleanRoot)
+}
+
+// LoadGraph loads all notes from notes/<type>/<id>.md and edges from links/edges.jsonl
+// across linked shared settings, the shared series World Bible (if linked), and book-local overlay.
+func LoadGraph(proj *storage.Project) (*Graph, error) {
+	layers, err := LoadGraphLayers(proj)
+	if err != nil {
+		return nil, err
+	}
+	notes := make(map[string]core.Note)
+	var edges []core.Edge
+	edgeIdxByID := make(map[string]int)
+
+	for _, layer := range layers {
+		maps.Copy(notes, layer.Notes)
+		for _, e := range layer.Edges {
 			if idx, exists := edgeIdxByID[e.ID]; exists && e.ID != "" {
 				edges[idx] = e
 				continue
@@ -175,7 +230,9 @@ func UpsertNote(proj *storage.Project, g *Graph, note core.Note) (core.Note, err
 		baseRoot = proj.Root
 	}
 	target := filepath.Join(baseRoot, "notes", string(note.Type), note.ID+".md")
-	if prev, ok := g.Notes[note.ID]; ok && prev.FilePath != "" && prev.FilePath != target {
+	basePrefix := filepath.Clean(baseRoot) + string(filepath.Separator)
+	if prev, ok := g.Notes[note.ID]; ok && prev.FilePath != "" && prev.FilePath != target &&
+		strings.HasPrefix(filepath.Clean(prev.FilePath), basePrefix) {
 		_ = os.Remove(prev.FilePath)
 	}
 	if err := storage.WriteFileAtomic(target, raw, filePerm); err != nil {

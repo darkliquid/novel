@@ -2,6 +2,7 @@ package studiocore
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -9,6 +10,8 @@ import (
 
 const (
 	diffMaxLCSTokens    = 600
+	diffMaxLCSPairs     = 25000
+	lcsNoPrev           = -1
 	diffPercentScale    = 100
 	diffPercentMax      = 100
 	diffAlignWindow     = 4
@@ -235,35 +238,63 @@ func matchSurvivingWords(baseWords, liveWords []string) []bool {
 	return kept
 }
 
+type lcsNode struct {
+	baseIdx int
+	prev    int
+}
+
 func markLCSKept(baseMid, liveMid []string, keptOut []bool) {
-	m := len(baseMid)
-	n := len(liveMid)
-	cols := n + 1
-	dp := make([]int, (m+1)*cols)
-	for i := m - 1; i >= 0; i-- {
-		row := i * cols
-		nextRow := (i + 1) * cols
-		for j := n - 1; j >= 0; j-- {
-			if baseMid[i] == liveMid[j] {
-				dp[row+j] = dp[nextRow+j+1] + 1
-			} else {
-				dp[row+j] = max(dp[nextRow+j], dp[row+j+1])
-			}
+	livePos := make(map[string][]int, len(liveMid))
+	for j, w := range slices.Backward(liveMid) {
+		livePos[w] = append(livePos[w], j)
+	}
+
+	totalPairs := 0
+	for _, w := range baseMid {
+		totalPairs += len(livePos[w])
+		if totalPairs > diffMaxLCSPairs {
+			markBagOfWordsKept(baseMid, liveMid, keptOut)
+			return
 		}
 	}
 
-	i, j := 0, 0
-	for i < m && j < n {
-		switch {
-		case baseMid[i] == liveMid[j]:
-			keptOut[i] = true
-			i++
-			j++
-		case dp[(i+1)*cols+j] >= dp[i*cols+j+1]:
-			i++
-		default:
-			j++
+	var tails []int
+	var tailLinks []int
+	nodes := make([]lcsNode, 0, min(len(baseMid), len(liveMid)))
+
+	for i, w := range baseMid {
+		for _, j := range livePos[w] {
+			if len(tails) == 0 || j > tails[len(tails)-1] {
+				prev := lcsNoPrev
+				if len(tailLinks) > 0 {
+					prev = tailLinks[len(tailLinks)-1]
+				}
+				nodeIdx := len(nodes)
+				nodes = append(nodes, lcsNode{baseIdx: i, prev: prev})
+				tails = append(tails, j)
+				tailLinks = append(tailLinks, nodeIdx)
+				continue
+			}
+			k, found := slices.BinarySearch(tails, j)
+			if found {
+				continue
+			}
+			prev := lcsNoPrev
+			if k > 0 {
+				prev = tailLinks[k-1]
+			}
+			nodeIdx := len(nodes)
+			nodes = append(nodes, lcsNode{baseIdx: i, prev: prev})
+			tails[k] = j
+			tailLinks[k] = nodeIdx
 		}
+	}
+
+	if len(tailLinks) == 0 {
+		return
+	}
+	for cur := tailLinks[len(tailLinks)-1]; cur >= 0; cur = nodes[cur].prev {
+		keptOut[nodes[cur].baseIdx] = true
 	}
 }
 

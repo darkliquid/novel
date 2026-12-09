@@ -43,7 +43,7 @@ func TestMCPToolAnnotationsCompleteAndValid(t *testing.T) {
 
 	ro := expectedToolHints{readOnly: true, destructive: false, idempotent: true, openWorld: false}
 	expected := map[string]expectedToolHints{
-		// Read-only tools (23).
+		// Read-only tools (30).
 		"project_overview":      ro,
 		"read_chapter":          ro,
 		"read_scene":            ro,
@@ -67,10 +67,22 @@ func TestMCPToolAnnotationsCompleteAndValid(t *testing.T) {
 		"series_stats":          ro,
 		"get_attribution":       ro,
 		"studio_status":         ro,
+		"setting_info":          ro,
+		"setting_check":         ro,
+		"setting_audit_dossier": ro,
+		"names_list":            ro,
+		"names_lookup":          ro,
+		"names_collisions":      ro,
+		"denylist_check":        ro,
 
-		// Mutating / state-changing tools (18).
-		"studio_focus": {readOnly: false, destructive: false, idempotent: true, openWorld: false},
-		"add_comment":  {readOnly: false, destructive: false, idempotent: false, openWorld: false},
+		// Mutating / state-changing tools (23).
+		"studio_focus":    {readOnly: false, destructive: false, idempotent: true, openWorld: false},
+		"setting_build":   {readOnly: false, destructive: false, idempotent: true, openWorld: false},
+		"setting_add":     {readOnly: false, destructive: false, idempotent: true, openWorld: false},
+		"setting_promote": {readOnly: false, destructive: true, idempotent: false, openWorld: false},
+		"setting_fix":     {readOnly: false, destructive: true, idempotent: false, openWorld: false},
+		"denylist_manage": {readOnly: false, destructive: true, idempotent: false, openWorld: false},
+		"add_comment":     {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 		"resolve_comment": {
 			readOnly: false, destructive: false, idempotent: true, openWorld: false,
 		},

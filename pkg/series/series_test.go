@@ -2,7 +2,9 @@ package series_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -159,5 +161,75 @@ func TestSeriesSharedWorldBibleCrossBookSearchAndStats(t *testing.T) {
 	}
 	if st.CharacterArcs[0].EntityID != "mira-thorne" || st.CharacterArcs[0].BooksCount != 2 {
 		t.Fatalf("expected Mira Thorne across 2 books, got %+v", st.CharacterArcs[0])
+	}
+}
+
+func TestSeriesEffectiveSettingsDerivedFromBooks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	settingA := filepath.Join(root, "settings", "vermilion")
+	settingB := filepath.Join(root, "settings", "aether-navy")
+	for _, dir := range []string{settingA, settingB} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seriesDir := filepath.Join(root, "corsair-cycle")
+	sr, err := series.InitSeries(seriesDir, "Corsair Cycle", "Jane Series", "Skyship saga")
+	if err != nil {
+		t.Fatalf("InitSeries failed: %v", err)
+	}
+
+	b1, err := sr.CreateBook(filepath.Join(seriesDir, "book-1"), "Red Horizon", 1, core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatalf("CreateBook 1 failed: %v", err)
+	}
+	relA, err := filepath.Rel(b1.Root, settingA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1.Manifest.Novel.Settings = []string{filepath.ToSlash(relA)}
+	if err := b1.SaveManifest(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Book 2 should automatically inherit settingA since all existing books use it.
+	b2, err := sr.CreateBook(filepath.Join(seriesDir, "book-2"), "Iron Gale", 2, core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatalf("CreateBook 2 failed: %v", err)
+	}
+	b2Settings := b2.SettingRoots()
+	if !slices.Equal(b2Settings, []string{filepath.Clean(settingA)}) {
+		t.Fatalf("expected Book 2 to inherit settingA=%q, got %v", settingA, b2Settings)
+	}
+
+	// Add settingB to Book 2 only; EffectiveSettings should return the union.
+	relB, err := filepath.Rel(b2.Root, settingB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2.Manifest.Novel.Settings = append(b2.Manifest.Novel.Settings, filepath.ToSlash(relB))
+	if err := b2.SaveManifest(); err != nil {
+		t.Fatal(err)
+	}
+
+	effective, err := sr.EffectiveSettings()
+	if err != nil {
+		t.Fatalf("EffectiveSettings failed: %v", err)
+	}
+	wantUnion := []string{filepath.Clean(settingA), filepath.Clean(settingB)}
+	if !slices.Equal(effective, wantUnion) {
+		t.Fatalf("expected EffectiveSettings=%v, got %v", wantUnion, effective)
+	}
+
+	// Book 3 should inherit only settingA (common to Book 1 and Book 2), not settingB.
+	b3, err := sr.CreateBook(filepath.Join(seriesDir, "book-3"), "Ashen Wake", 3, core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatalf("CreateBook 3 failed: %v", err)
+	}
+	b3Settings := b3.SettingRoots()
+	if !slices.Equal(b3Settings, []string{filepath.Clean(settingA)}) {
+		t.Fatalf("expected Book 3 to inherit only common settingA=%q, got %v", settingA, b3Settings)
 	}
 }

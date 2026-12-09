@@ -3,6 +3,7 @@ package commands
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -11,11 +12,13 @@ import (
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/interop"
 	"github.com/darkliquid/novel/pkg/outline"
+	"github.com/darkliquid/novel/pkg/storage"
 )
 
 const (
 	linkArgsCount            = 2
 	defaultDeriveMinMentions = 2
+	noteAliasFilePerm        = 0o640
 )
 
 var noteCmd = &cobra.Command{
@@ -112,6 +115,99 @@ var noteUpsertCmd = &cobra.Command{
 		fmt.Printf("Saved %s note %q (%s)\n", saved.Type, saved.Title, saved.ID)
 		return nil
 	},
+}
+
+var noteAliasCmd = &cobra.Command{
+	Use:   "alias",
+	Short: "Add or remove aliases on a Story Bible note (YAML-safe)",
+}
+
+var noteAliasRemoveCmd = &cobra.Command{
+	Use:   "remove <note-id> <alias> [alias...]",
+	Short: "Remove one or more aliases from a Story Bible note",
+	Args:  cobra.MinimumNArgs(linkArgsCount),
+	RunE: func(_ *cobra.Command, args []string) error {
+		return runNoteAliasEdit(args[0], args[1:], true)
+	},
+}
+
+var noteAliasAddCmd = &cobra.Command{
+	Use:   "add <note-id> <alias> [alias...]",
+	Short: "Add one or more aliases to a Story Bible note",
+	Args:  cobra.MinimumNArgs(linkArgsCount),
+	RunE: func(_ *cobra.Command, args []string) error {
+		return runNoteAliasEdit(args[0], args[1:], false)
+	},
+}
+
+func runNoteAliasEdit(idOrTitle string, aliases []string, remove bool) error {
+	proj, err := openProj()
+	if err != nil {
+		return err
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		return err
+	}
+	note, ok := bible.ResolveNote(g, idOrTitle)
+	if !ok {
+		return fmt.Errorf("note %q not found", idOrTitle)
+	}
+	note.Aliases = applyNoteAliasUpdate(note.Aliases, aliases, remove)
+	if err := persistNoteAliases(proj, g, note); err != nil {
+		return err
+	}
+	if flagJSON {
+		return printJSON(note)
+	}
+	fmt.Printf("Updated aliases for %q (%s): %v\n", note.Title, note.ID, note.Aliases)
+	return nil
+}
+
+func applyNoteAliasUpdate(existing, aliases []string, remove bool) []string {
+	if remove {
+		targets := make(map[string]bool, len(aliases))
+		for _, a := range aliases {
+			if t := strings.ToLower(strings.TrimSpace(a)); t != "" {
+				targets[t] = true
+			}
+		}
+		kept := make([]string, 0, len(existing))
+		for _, cur := range existing {
+			if !targets[strings.ToLower(strings.TrimSpace(cur))] {
+				kept = append(kept, cur)
+			}
+		}
+		return kept
+	}
+	seen := make(map[string]bool, len(existing))
+	out := make([]string, 0, len(existing)+len(aliases))
+	for _, cur := range existing {
+		seen[strings.ToLower(strings.TrimSpace(cur))] = true
+		out = append(out, cur)
+	}
+	for _, a := range aliases {
+		trimmed := strings.TrimSpace(a)
+		low := strings.ToLower(trimmed)
+		if trimmed == "" || seen[low] {
+			continue
+		}
+		seen[low] = true
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func persistNoteAliases(proj *storage.Project, g *bible.Graph, note core.Note) error {
+	if note.FilePath != "" {
+		raw, err := storage.RenderNoteMarkdown(note)
+		if err != nil {
+			return err
+		}
+		return storage.WriteFileAtomic(note.FilePath, raw, noteAliasFilePerm)
+	}
+	_, err := bible.UpsertNote(proj, g, note)
+	return err
 }
 
 var (
@@ -278,7 +374,8 @@ func init() {
 		BoolVar(&deriveLinkProse, "link-prose", false, "Wrap first mention per scene with <span data-entity=...>")
 	noteDeriveCmd.Flags().
 		BoolVar(&derivePopulateSheets, "populate-sheets", true, "Populate derived cast, POV, and location on scene sheets")
-	noteCmd.AddCommand(noteListCmd, noteUpsertCmd, noteDeriveCmd)
+	noteAliasCmd.AddCommand(noteAliasAddCmd, noteAliasRemoveCmd)
+	noteCmd.AddCommand(noteListCmd, noteUpsertCmd, noteDeriveCmd, noteAliasCmd)
 
 	linkCmd.Flags().StringVar(&linkCat, "category", "relationship", "Edge category")
 	linkCmd.Flags().StringVar(&linkLabel, "label", "", "Edge label")

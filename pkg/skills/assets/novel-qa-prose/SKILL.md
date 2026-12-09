@@ -20,7 +20,8 @@ Always run `novel`'s deterministic scanners before doing qualitative line review
   - `novel lint --scene <ref> --json` (dialogue-masked native + Vale checks and statistical fingerprint hotspots)
   - `novel edit-tools triage --view stats --granularity chapter` (burstiness, MATTR, em-dashes/1k, voiceDriftZ)
   - `novel note list` (load the project's Voice Profile card from `novel-voice-study` and any `rule` cards defining style conventions)
-- **MCP:** `forensic_lint`, `lint_prose`, `get_granular_stats`, `list_notes`
+  - Optional banned-name check: `novel names denylist check --scan-prose` (MCP: `denylist_check` with `scan_prose: true`) to catch overused AI-favorite proper nouns (e.g., *Vance*, *Mercer*, *Kael*) configured in global, setting, series, or book denylists alongside AI-ism tiers.
+- **MCP:** `forensic_lint`, `lint_prose`, `get_granular_stats`, `list_notes`, `denylist_check`
 
 Use deterministic output to jump straight to hotspots rather than counting tells by eye.
 

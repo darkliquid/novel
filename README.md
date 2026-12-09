@@ -36,7 +36,8 @@ Built to work cleanly alongside local-first writing apps—and heavily inspired 
   - [11. Importing (`epub`, `markdown`, `mondowrite`, `note derive`) & Exporting](#11-importing--exporting)
   - [12. Multi-Agent Concurrency, Locks, Snapshots & Darlings](#12-multi-agent-concurrency-locks-snapshots--darlings)
   - [13. 2D Attribution (`Author × Human/AI`) & Multi-Author Sync](#13-2d-attribution-author--humanai--multi-author-sync)
-- [MCP Tool Reference (35 Tools)](#mcp-tool-reference-35-tools)
+  - [14. Shared Settings, Name Registry, Denylists & Compatibility Checking](#14-shared-settings-name-registry-denylists--compatibility-checking)
+- [MCP Tool Reference (53 Tools)](#mcp-tool-reference-53-tools)
 - [Development](#development)
 
 ---
@@ -504,9 +505,59 @@ novel sync --git --author Bob
 
 See **[docs/MULTI_AUTHOR.md](docs/MULTI_AUTHOR.md)** for risks, folder layout, Folder-Hub vs. Git sync workflows, and the recorded split-pane multi-author demo video (`mise run demo`).
 
+### 14. Shared Settings, Name Registry, Denylists & Compatibility Checking
+
+Share one or more living worlds across unrelated standalones, spin-offs, and multi-book series—and catch naming collisions, denylisted names, canon drift, and geographical contradictions before they harden into continuity bugs:
+
+- **Portable `setting.json` directories:** A setting is a self-contained folder containing `setting.json`, `notes/`, `links/edges.jsonl`, `names/denylist.yaml`, `names/exceptions.yaml`, and `assets/`. Books reference settings by relative/absolute path or optional global `@alias` shortcuts (`novel setting register`) stored in user config.
+- **Overlapping settings & generalized `BibleRoots()`:** Any book can link multiple overlapping settings via `novel.settings` in `book.json` (for example, a shared city setting plus a broader historical/sci-fi universe). Story Bible resolution walks `BibleRoots()` in deterministic precedence order (`[Setting_1..N, SeriesRoot, BookRoot]`), and multi-book series automatically expose the deduplicated union of their books' settings via `Series.EffectiveSettings()`.
+- **Deterministic compatibility checks:** `novel setting check` runs offline checks across a book or an entire setting:
+  - **Geography & spatial integrity:** missing parent locations, containment cycles, contradictory compass/direction edges, spatial drift between book overlays and setting canon, and unattached orphan locations (with `settingScope: external` exempting off-setting places).
+  - **Canon & cross-setting integrity:** `canonLock` overrides on protected setting fields, `entity_type_mismatch` across layers, and `cross_setting_conflict` when two linked settings define conflicting canon for the same entity.
+  - **Name Registry & collisions:** indexes Bible titles, aliases, and optional prose proper nouns (`--scan-prose`) to flag exact normalized collisions and shared distinctive-token collisions (respecting intentional reuse rules in `names/exceptions.yaml`).
+  - **Composable multi-scope denylists:** evaluates `global ∪ setting ∪ series ∪ book` YAML rules (`token`, `exact`, or `regex`, filterable by note type, book, series, or setting) with per-entity `allow` exemptions and optional replacement suggestions.
+- **Hybrid Setting Audit Dossiers & snapshot-backed remediation:** `novel setting audit-dossier` builds a token-budgeted Markdown/JSON packet pairing canonical setting facts and spatial edges with ranked manuscript excerpts for deeper semantic review by an editor or AI agent. `novel setting fix` turns findings into reviewable YAML plans (`--out-plan`), files non-destructive `setting_drift` margin comments (`--suggest-comments`), or applies explicit renames and canon syncs (`--apply`) backed by automatic pre-edit snapshots and attribution tracking.
+
+```bash
+# 1. Initialize a portable shared setting (and register an optional global @alias)
+novel setting init ./worlds/aethelgard --title "Aethelgard" --tag fantasy --alias aethelgard
+novel setting register aethelgard ./worlds/aethelgard
+
+# 2. Build a setting from existing books/series and export a YAML promotion plan
+novel setting build ./worlds/aethelgard \
+  --from ./lantern-cycle --from ./standalone-spinoff \
+  --out-plan ./promote-plan.yaml
+
+# 3. Link another book or series (runs preflight compatibility check) & promote shared notes
+novel setting add @aethelgard ./book-3
+novel setting promote @aethelgard --plan ./promote-plan.yaml --shared-only --dry-run
+novel setting promote @aethelgard --plan ./promote-plan.yaml --keep-overlays
+
+# 4. Run deterministic checks, generate a hybrid audit dossier, and remediate findings
+novel setting check @aethelgard --scan-prose
+novel setting audit-dossier -p ./book-3 --setting aethelgard --max-excerpts 25 --format md
+novel setting fix -p ./book-3 --use-suggestions --out-plan ./fix-plan.yaml --dry-run
+novel setting fix -p ./book-3 --suggest-comments
+novel setting fix -p ./book-3 --plan ./fix-plan.yaml --apply --author "Jane Writer"
+
+# 5. Inspect the Name Registry, collisions, layered denylists, and reuse exceptions
+novel names list @aethelgard --type character --scan-prose
+novel names lookup "Vance" @aethelgard
+novel names collisions @aethelgard --scan-prose
+novel names denylist add --scope setting --target @aethelgard \
+  --pattern "Vance" --match token --type character \
+  --reason "Overused surname in this world" --suggest "Alder" --suggest "Bram"
+novel names denylist list -p ./book-3
+novel names denylist check @aethelgard --scan-prose
+novel names exceptions add --scope setting --target @aethelgard \
+  --token "Blackwood" --entity blackwood-manor --entity lady-blackwood \
+  --reason "Intentional family estate surname"
+novel names exceptions list @aethelgard
+```
+
 ---
 
-## MCP Tool Reference (35 Tools)
+## MCP Tool Reference (53 Tools)
 
 | Tier | Tool Name | Description |
 | :--- | :--- | :--- |
@@ -524,6 +575,7 @@ See **[docs/MULTI_AUTHOR.md](docs/MULTI_AUTHOR.md)** for risks, folder layout, F
 | **Read** | `forensic_lint` | Offline deterministic forensic audit gate (17 ceilings, cut budgets, hotspots, 6 dossiers, YAML rule packs) |
 | **Read** | `audit_project` | Link hygiene, secret meta-card leaks, orphan cards, and uncarded recurring proper nouns |
 | **Read** | `list_comments` | List editorial todos/comments filtered by scope, target, status, or kind |
+| **Read** | `get_review_tags` | List quick-review paragraph tags (`SLOW`, `CONFUSING`, `CLUNKY`) across scenes or chapters |
 | **Read** | `visualize_graph` | Generate filterable Graphviz DOT or Mermaid diagrams |
 | **Read** | `assemble_asset_prompt` | Assemble physical anchors, tone constraints, and reference asset paths |
 | **Read** | `list_snapshots` | List NEO-compatible project snapshots |
@@ -531,8 +583,23 @@ See **[docs/MULTI_AUTHOR.md](docs/MULTI_AUTHOR.md)** for risks, folder layout, F
 | **Read** | `series_search` | Cross-book + shared World Bible hybrid RAG search |
 | **Read** | `series_stats` | Cross-book stats breakdown, book-to-book deltas, and multi-book character presence |
 | **Read** | `get_attribution` | Inspect 2D (`Author × human/ai`) attribution overall or per scene/note |
+| **Read** | `studio_status` | Inspect what scene, paragraph, Story Bible note, and display layers the user is viewing in `novel studio` |
+| **Read** | `setting_info` | Inspect linked shared settings or a specific setting path/`@alias` (members, tags, unresolved warnings) |
+| **Read** | `setting_check` | Run deterministic compatibility, geography, name-collision, and denylist checks on a book or setting |
+| **Read** | `setting_audit_dossier` | Build a token-budgeted prose-vs-setting dossier with canonical facts, spatial edges, and ranked excerpts |
+| **Read** | `names_list` | List Name Registry entries (Bible titles, aliases, and optional prose proper nouns) for a book or setting |
+| **Read** | `names_lookup` | Look up a name or distinctive token across the active book or a shared setting |
+| **Read** | `names_collisions` | Detect exact normalized name collisions and shared distinctive-token collisions |
+| **Read** | `denylist_check` | Evaluate layered name denylists (`global ∪ setting ∪ series ∪ book`) against a book or setting |
+| **Studio** | `studio_focus` | Direct an open `novel studio` TUI pane to a scene, paragraph, Bible note, view mode, or display layer |
 | **Annotate** | `add_comment` | Add non-destructive todo, question, continuity note, or suggested replacement |
 | **Annotate** | `resolve_comment` | Update editorial comment status (`resolved`, `open`, `wontfix`, `in_progress`) |
+| **Annotate** | `set_review_tag` | Assign or clear a quick-review paragraph tag (`SLOW`, `CONFUSING`, `CLUNKY`) on a manuscript paragraph |
+| **Read / Mutate** | `setting_promote` | Promote shared Story Bible candidates or explicit note IDs into a setting (`dry_run: true` is read-only) |
+| **Read / Annotate / Mutate** | `setting_fix` | Plan fixes (`mode=plan`), file `setting_drift` comments (`mode=comments`), or apply renames/canon syncs (`mode=apply`) |
+| **Read / Mutate** | `denylist_manage` | List (`action=list`), add, or remove rules and allow exemptions in global, setting, series, or book denylists |
+| **Mutate** | `setting_build` | Initialize or update a shared setting from one or more books/series and analyze promotion candidates |
+| **Mutate** | `setting_add` | Link a book or series into a shared setting and run preflight compatibility checks |
 | **Mutate** | `apply_comment_suggestion` | Version-snapshot chapter, apply `suggestedReplacement`, and resolve comment |
 | **Mutate** | `write_scene` | Write or append scene prose (with pre-edit version, 3-way merge, darling archive) |
 | **Mutate** | `replace_passage` | Replace an exact single- or multi-paragraph quote cleanly |
@@ -543,6 +610,7 @@ See **[docs/MULTI_AUTHOR.md](docs/MULTI_AUTHOR.md)** for risks, folder layout, F
 | **Mutate** | `link_entities` | Create or update a typed edge between Bible cards or scenes |
 | **Mutate** | `assign_outline_beat` | Place a scene into a beat of any narrative outline framework |
 | **Mutate** | `create_snapshot` | Create a NEO-compatible project snapshot |
+| **Mutate** | `stamp_attribution` | Record all existing sentences across manuscript scenes and Story Bible notes as `ai` or `human` |
 | **Mutate** | `sync_project` | Snapshot, stamp external human edits, and 3-way merge with hub or Git remote |
 | **Lease** | `acquire_lock` | Acquire a cooperative time-bounded resource lease |
 | **Lease** | `release_lock` | Release a cooperative resource lease |

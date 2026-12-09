@@ -420,6 +420,65 @@ func renderModePill(pal studioPalette, mode StudioMode) string {
 	}
 }
 
+const (
+	topBarLineCount        = 2
+	canvasDividerLineCount = 1
+	wideProgressLines      = 1
+	narrowProgressLines    = 2
+	footerSingleLineCount  = 1
+	footerWithTipLineCount = 2
+)
+
+func measureTopChromeLines(snap *DataSnapshot, width int) int {
+	lines := topBarLineCount + canvasDividerLineCount
+	if snap != nil && len(snap.Scenes) > 0 {
+		if width >= wideProgressThreshold {
+			lines += wideProgressLines
+		} else {
+			lines += narrowProgressLines
+		}
+	}
+	return lines
+}
+
+func measureFooterLines(pal studioPalette, snap *DataSnapshot, st ViewState, width int) int {
+	if !isInteractivePromptFooter(st) && (len(st.LeaderPrefix) > 0 || st.ShowFullHelp) {
+		return countLines(renderFooterBar(pal, snap, st, width))
+	}
+	if shouldShowOnboardingTip(st) {
+		return footerWithTipLineCount
+	}
+	return footerSingleLineCount
+}
+
+func measureInnerHeight(snap *DataSnapshot, st ViewState) (studioPalette, int, int, int) {
+	width := st.Width
+	if width <= 0 {
+		width = defaultWidth
+	}
+	height := st.Height
+	if height <= 0 {
+		height = defaultHeight
+	}
+	pal := newPalette(width, st.Theme)
+	colWidth := resolveColumnWidth(width, st.ColumnWidth)
+
+	if st.ZenMode {
+		chromeLines := 0
+		if hasActiveModalFooter(st) {
+			chromeLines = measureFooterLines(pal, snap, st, width)
+		}
+		return pal, width, colWidth, max(minInnerHeight, height-chromeLines)
+	}
+
+	chromeLines := measureTopChromeLines(snap, width) + outerBottomLines + measureFooterLines(pal, snap, st, width)
+	innerMin := minInnerHeight
+	if st.PaletteOpen || st.AssetPreviewOpen {
+		innerMin = 1
+	}
+	return pal, width, colWidth, max(innerMin, height-chromeLines)
+}
+
 func computeInnerHeight(snap *DataSnapshot, st ViewState) (studioPalette, int, int, int, string, string) {
 	width := st.Width
 	if width <= 0 {
@@ -886,7 +945,10 @@ func isInteractivePromptFooter(st ViewState) bool {
 }
 
 func renderFooterBar(pal studioPalette, snap *DataSnapshot, st ViewState, width int) string {
-	km := NewKeyMapWithPreset(effectiveKeymapPreset(st), st.KeyOverrides)
+	var km studioKeyMap
+	if !isInteractivePromptFooter(st) {
+		km = NewKeyMapWithPreset(effectiveKeymapPreset(st), st.KeyOverrides)
+	}
 	mainRow := paintSurfaceRow(renderFooterContent(pal, snap, st, km, width), pal.colors.BgBar, width)
 
 	switch {
@@ -2034,7 +2096,7 @@ func ComputeManuscriptScrollOffset(snap *DataSnapshot, st ViewState) int {
 	if snap == nil || len(snap.Scenes) == 0 {
 		return 0
 	}
-	pal, width, colWidth, innerHeight, _, _ := computeInnerHeight(snap, st)
+	pal, width, colWidth, innerHeight := measureInnerHeight(snap, st)
 
 	sIdx := clampIndex(st.SceneIdx, len(snap.Scenes))
 	sv := snap.Scenes[sIdx]

@@ -26,18 +26,19 @@ type RenameSpec struct {
 
 // RenameOptions configures a manuscript-wide term/entity rename.
 type RenameOptions struct {
-	Pairs        []RenamePair
-	Scopes       []Scope
-	Chapters     []string
-	WordBoundary bool
-	IgnoreCase   bool
-	PreserveCase bool
-	DryRun       bool
-	ContextRunes int
-	MaxPreviews  int
-	Author       string
-	IsAI         bool
-	NoSnapshot   bool
+	Pairs              []RenamePair
+	Scopes             []Scope
+	Chapters           []string
+	WordBoundary       bool
+	IgnoreCase         bool
+	PreserveCase       bool
+	DryRun             bool
+	ContextRunes       int
+	MaxPreviews        int
+	Author             string
+	IsAI               bool
+	NoSnapshot         bool
+	IncludeSharedNotes bool
 }
 
 // RenamePairSummary tracks replacement counts for one rename pair.
@@ -195,7 +196,7 @@ func Rename(proj *storage.Project, opts RenameOptions) (RenameReport, error) {
 	var dirtyNotes []dirtyNotePlan
 	var graph *bible.Graph
 	if HasScope(scopes, ScopeNotes) {
-		graph, dirtyNotes, err = planNoteRenames(proj, matchers, &rep, ctxRunes, maxPreviews)
+		graph, dirtyNotes, err = planNoteRenames(proj, matchers, &rep, ctxRunes, maxPreviews, opts.IncludeSharedNotes)
 		if err != nil {
 			return RenameReport{}, err
 		}
@@ -281,6 +282,7 @@ func planNoteRenames(
 	matchers []TextMatcher,
 	rep *RenameReport,
 	ctxRunes, maxPreviews int,
+	includeShared bool,
 ) (*bible.Graph, []dirtyNotePlan, error) {
 	g, err := bible.LoadGraph(proj)
 	if err != nil {
@@ -288,6 +290,9 @@ func planNoteRenames(
 	}
 	var dirty []dirtyNotePlan
 	for _, note := range bible.ListNotes(g, "") {
+		if !includeShared && note.SourceScope != "" && note.SourceScope != "book" {
+			continue
+		}
 		beforeBody := attribution.NotePlainText(note)
 		changed := false
 		for mIdx, matcher := range matchers {
