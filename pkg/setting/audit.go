@@ -218,8 +218,9 @@ func checkSingleBookNames(
 	})
 
 	findings := make([]Finding, 0, len(collisions))
+	bookRoots := map[string]string{bookID: proj.Root}
 	for _, col := range collisions {
-		findings = append(findings, collisionToFinding("", bookID, col))
+		findings = append(findings, collisionToFinding("", bookID, col, bookRoots))
 	}
 
 	dl, err := names.LoadLayeredDenylist(names.SourcesForProject(proj))
@@ -235,7 +236,7 @@ func checkSingleBookNames(
 		return nil, fmt.Errorf("setting: evaluate denylist: %w", err)
 	}
 	for _, hit := range hits {
-		findings = append(findings, denylistHitToFinding("", bookID, hit))
+		findings = append(findings, denylistHitToFinding("", bookID, proj.Root, hit))
 	}
 	return findings, nil
 }
@@ -258,9 +259,14 @@ func (s *Setting) checkSettingNames(books []*storage.Project, opts CheckOptions)
 		Exceptions: exceptions,
 	})
 
+	bookRoots := make(map[string]string, len(books))
+	for _, book := range books {
+		bookRoots[bookIdentifier(book)] = book.Root
+	}
+
 	findings := make([]Finding, 0, len(collisions))
 	for _, col := range collisions {
-		findings = append(findings, collisionToFinding(s.Manifest.ID, "", col))
+		findings = append(findings, collisionToFinding(s.Manifest.ID, "", col, bookRoots))
 	}
 
 	seenHits := make(map[denylistHitKey]bool)
@@ -290,7 +296,7 @@ func (s *Setting) checkSettingNames(books []*storage.Project, opts CheckOptions)
 				continue
 			}
 			seenHits[key] = true
-			findings = append(findings, denylistHitToFinding(s.Manifest.ID, bookID, hit))
+			findings = append(findings, denylistHitToFinding(s.Manifest.ID, bookID, book.Root, hit))
 		}
 	}
 	return findings, nil
@@ -305,7 +311,7 @@ func checkBookLayers(proj *storage.Project, bookID string) ([]Finding, error) {
 	var findings []Finding
 	findings = append(findings, checkEntityTypeMismatches(layers, bookID)...)
 	findings = append(findings, checkCrossSettingConflicts(layers, bookID)...)
-	findings = append(findings, checkCanonLockViolations(layers, bookID)...)
+	findings = append(findings, checkCanonLockViolations(layers, bookID, proj.Root)...)
 	return findings, nil
 }
 
@@ -445,7 +451,7 @@ func diffSettingNotes(a, b core.Note) []string {
 	return diffs
 }
 
-func checkCanonLockViolations(layers []bible.GraphLayer, bookID string) []Finding {
+func checkCanonLockViolations(layers []bible.GraphLayer, bookID, bookRoot string) []Finding {
 	var settingLayers []bible.GraphLayer
 	var overlayLayers []bible.GraphLayer
 	for _, layer := range layers {
@@ -473,12 +479,18 @@ func checkCanonLockViolations(layers []bible.GraphLayer, bookID string) []Findin
 				if !exists {
 					continue
 				}
+				targetBookRoot := bookRoot
+				if overlayLayer.Scope != scopeBook && overlayLayer.Root != "" {
+					targetBookRoot = overlayLayer.Root
+				}
 				findings = append(
 					findings,
 					checkNoteCanonLock(
 						settingID,
 						settingLayer.Scope,
+						settingLayer.Root,
 						bookID,
+						targetBookRoot,
 						overlayLayer.Scope,
 						settingNote,
 						overlayNote,
@@ -491,7 +503,7 @@ func checkCanonLockViolations(layers []bible.GraphLayer, bookID string) []Findin
 }
 
 func checkNoteCanonLock(
-	settingID, settingScope, bookID, overlayScope string,
+	settingID, settingScope, settingRoot, bookID, bookRoot, overlayScope string,
 	settingNote, overlayNote core.Note,
 ) []Finding {
 	var findings []Finding
@@ -503,6 +515,20 @@ func checkNoteCanonLock(
 		settingVal, overlayVal, violated := evalCanonLockField(key, settingNote, overlayNote)
 		if !violated {
 			continue
+		}
+		evidence := map[string]string{
+			"field":         key,
+			"settingValue":  settingVal,
+			"overrideValue": overlayVal,
+			"bookValue":     overlayVal,
+			"settingScope":  settingScope,
+			"overrideScope": overlayScope,
+		}
+		if settingRoot != "" {
+			evidence["settingRoot"] = settingRoot
+		}
+		if bookRoot != "" {
+			evidence["bookRoot"] = bookRoot
 		}
 		findings = append(findings, Finding{
 			Code:      CodeCanonLockViolation,
@@ -519,13 +545,7 @@ func checkNoteCanonLock(
 				settingVal,
 				overlayVal,
 			),
-			Evidence: map[string]string{
-				"field":         key,
-				"settingValue":  settingVal,
-				"overrideValue": overlayVal,
-				"settingScope":  settingScope,
-				"overrideScope": overlayScope,
-			},
+			Evidence:        evidence,
 			SuggestedAction: "Revert the canon-locked field in the overlay or update the canonical setting note",
 		})
 	}
@@ -584,7 +604,11 @@ func unresolvedSettingFindings(settingID, bookID string, warnings []string) []Fi
 	return findings
 }
 
-func collisionToFinding(settingID, fallbackBookID string, col names.Collision) Finding {
+func collisionToFinding(
+	settingID, fallbackBookID string,
+	col names.Collision,
+	bookRoots map[string]string,
+) Finding {
 	code := CodeNameCollisionToken
 	severity := SeverityWarning
 	if col.Kind == names.CollisionExact {
@@ -602,9 +626,16 @@ func collisionToFinding(settingID, fallbackBookID string, col names.Collision) F
 	}
 	location := ""
 	rawName := ""
+	bookRoot := bookRoots[bookID]
 	if len(col.Entries) > 0 {
 		location = formatEntryLocation(col.Entries[0])
 		rawName = col.Entries[0].RawName
+		if bookRoot == "" && col.Entries[0].BookID != "" {
+			bookRoot = bookRoots[col.Entries[0].BookID]
+		}
+		if bookRoot == "" && col.Entries[0].SourceScope == scopeBook {
+			bookRoot = col.Entries[0].SourceRoot
+		}
 	}
 
 	evidence := map[string]string{
@@ -617,6 +648,9 @@ func collisionToFinding(settingID, fallbackBookID string, col names.Collision) F
 	}
 	if rawName != "" {
 		evidence["rawName"] = rawName
+	}
+	if bookRoot != "" {
+		evidence["bookRoot"] = bookRoot
 	}
 
 	return Finding{
@@ -637,7 +671,7 @@ func collisionToFinding(settingID, fallbackBookID string, col names.Collision) F
 	}
 }
 
-func denylistHitToFinding(settingID, fallbackBookID string, hit names.DenylistHit) Finding {
+func denylistHitToFinding(settingID, fallbackBookID, bookRoot string, hit names.DenylistHit) Finding {
 	sid := settingID
 	if s := settingIDFromScope(hit.Rule.SourceScope); s != "" {
 		sid = s
@@ -652,6 +686,9 @@ func denylistHitToFinding(settingID, fallbackBookID string, hit names.DenylistHi
 		"pattern":     hit.Rule.Pattern,
 		"match":       string(hit.Rule.Match),
 		"sourceScope": hit.Rule.SourceScope,
+	}
+	if bookRoot != "" {
+		evidence["bookRoot"] = bookRoot
 	}
 	if hit.Rule.ID != "" {
 		evidence["ruleId"] = hit.Rule.ID

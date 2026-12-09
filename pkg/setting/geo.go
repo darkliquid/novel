@@ -45,6 +45,7 @@ type geoCollector struct {
 	seenLayers         map[string]bool
 	settingLocations   map[string]core.Note
 	settingLocScope    map[string]string
+	settingLocRoot     map[string]string
 	bookLocalLocations []bookLocationRecord
 	parentsByChild     map[string][]geoParentObservation
 	directionsByPair   map[geoDirectionPair][]geoDirectionObservation
@@ -52,8 +53,9 @@ type geoCollector struct {
 }
 
 type bookLocationRecord struct {
-	bookID string
-	note   core.Note
+	bookID   string
+	bookRoot string
+	note     core.Note
 }
 
 func newGeoCollector(settingID string) *geoCollector {
@@ -62,6 +64,7 @@ func newGeoCollector(settingID string) *geoCollector {
 		seenLayers:        make(map[string]bool),
 		settingLocations:  make(map[string]core.Note),
 		settingLocScope:   make(map[string]string),
+		settingLocRoot:    make(map[string]string),
 		parentsByChild:    make(map[string][]geoParentObservation),
 		directionsByPair:  make(map[geoDirectionPair][]geoDirectionObservation),
 		locationConnected: make(map[string]bool),
@@ -109,7 +112,7 @@ func (c *geoCollector) collectBook(book *storage.Project) error {
 		if layer.Scope == scopeBook {
 			sourceLabel = "book:" + bookID
 		}
-		c.collectLayerNotes(layer, bookID, sourceLabel, isSetting)
+		c.collectLayerNotes(layer, bookID, book.Root, sourceLabel, isSetting)
 		c.collectLayerEdges(layer, sourceLabel)
 	}
 	return nil
@@ -117,7 +120,7 @@ func (c *geoCollector) collectBook(book *storage.Project) error {
 
 func (c *geoCollector) collectLayerNotes(
 	layer bible.GraphLayer,
-	bookID, sourceLabel string,
+	bookID, bookRoot, sourceLabel string,
 	isSetting bool,
 ) {
 	noteIDs := slices.Sorted(maps.Keys(layer.Notes))
@@ -126,11 +129,13 @@ func (c *geoCollector) collectLayerNotes(
 		if isSetting && note.Type == core.NoteTypeLocation {
 			c.settingLocations[id] = note
 			c.settingLocScope[id] = strings.TrimPrefix(layer.Scope, settingScopePrefix)
+			c.settingLocRoot[id] = layer.Root
 		}
 		if layer.Scope == scopeBook && note.Type == core.NoteTypeLocation {
 			c.bookLocalLocations = append(c.bookLocalLocations, bookLocationRecord{
-				bookID: bookID,
-				note:   note,
+				bookID:   bookID,
+				bookRoot: bookRoot,
+				note:     note,
 			})
 		}
 		if parentID := strings.TrimSpace(note.Fields[fieldParentLocation]); parentID != "" {
@@ -358,6 +363,17 @@ func (c *geoCollector) findAttributeDrift() []Finding {
 			if sid == "" {
 				sid = c.settingID
 			}
+			evidence := map[string]string{
+				"field":        attr,
+				"settingValue": settingVal,
+				"bookValue":    bookVal,
+			}
+			if rec.bookRoot != "" {
+				evidence["bookRoot"] = rec.bookRoot
+			}
+			if sRoot := c.settingLocRoot[rec.note.ID]; sRoot != "" {
+				evidence["settingRoot"] = sRoot
+			}
 			findings = append(findings, Finding{
 				Code:      CodeGeoAttributeDrift,
 				Severity:  SeverityWarning,
@@ -372,11 +388,7 @@ func (c *geoCollector) findAttributeDrift() []Finding {
 					settingVal,
 					bookVal,
 				),
-				Evidence: map[string]string{
-					"field":        attr,
-					"settingValue": settingVal,
-					"bookValue":    bookVal,
-				},
+				Evidence:        evidence,
 				SuggestedAction: "Align the book-local field with the setting note or promote the change to the setting",
 			})
 		}
