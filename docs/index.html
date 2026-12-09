@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>novel — Plain-Folder Literary Studio, Forensic Craft Engine &amp; MCP Server</title>
-  <meta name="description" content="A pure-Go, zero-CGO plain-folder novel repository, strict modal &amp; dual-pane rewrite terminal studio, deterministic multi-language forensic audit engine, NEO-styled EPUB/omnibus publisher, KOReader annotation sync, and optional 41-tool MCP server with 14 agent skills.">
+  <meta name="description" content="A pure-Go, zero-CGO plain-folder novel repository, strict modal &amp; dual-pane rewrite terminal studio, deterministic multi-language forensic audit engine, shared settings &amp; cross-book name registry, NEO-styled EPUB/omnibus publisher, KOReader annotation sync, and optional 53-tool MCP server with 14 agent skills.">
   <style>
     :root {
       color-scheme: light dark;
@@ -1123,14 +1123,14 @@
         <div>
           <h1 class="wordmark"><span class="glyph" aria-hidden="true">✦</span>novel</h1>
           <p class="masthead-deck">
-            A local-first novel repository, strict modal &amp; dual-pane rewrite terminal studio, offline multi-language forensic audit engine, NEO-styled EPUB &amp; omnibus publisher, KOReader sync, and optional 41-tool MCP server with 14 bundled agent skills — built around clean folders you will still own in thirty years.
+            A local-first novel repository, strict modal &amp; dual-pane rewrite terminal studio, offline multi-language forensic audit engine, shared settings &amp; cross-book name registry, NEO-styled EPUB &amp; omnibus publisher, KOReader sync, and optional 53-tool MCP server with 14 bundled agent skills — built around clean folders you will still own in thirty years.
           </p>
         </div>
         <aside class="colophon-box" aria-label="Technical colophon">
           <div><strong>STACK:</strong> Pure Go · <code>CGO_ENABLED=0</code></div>
           <div><strong>STUDIO:</strong> Charm v2 · Modal UX · <code>Ctrl+P</code> · Dual-Pane Rewrite</div>
           <div><strong>FORENSIC:</strong> 17 ceilings · 6 dossiers · 19 Snowball stemmers · YAML packs</div>
-          <div><strong>COMPAT:</strong> NEO · MondoWrite · EPUB / KOReader · 41 MCP tools · 14 skills</div>
+          <div><strong>COMPAT:</strong> NEO · MondoWrite · EPUB / KOReader · 53 MCP tools · 14 skills</div>
         </aside>
       </div>
 
@@ -1141,8 +1141,9 @@
         <a href="#forensic">§ IV. Forensic Audit, Clean &amp; Skills</a>
         <a href="#config-formats">§ V. Config Formats &amp; Custom Rules</a>
         <a href="#multi-author">§ VI. Multi-Author Sync</a>
-        <a href="#compatibility">§ VII. EPUB, KOReader &amp; Interop</a>
-        <a href="#docs">§ VIII. Reference &amp; 41 MCP Tools</a>
+        <a href="#settings">§ VII. Shared Settings &amp; Names</a>
+        <a href="#compatibility">§ VIII. EPUB, KOReader &amp; Interop</a>
+        <a href="#docs">§ IX. Reference &amp; 53 MCP Tools</a>
       </nav>
 
       <div class="studio-progress-strip" aria-label="4-level Studio progress strip">
@@ -1227,7 +1228,7 @@
             </article>
             <article class="pillar-card">
               <h3>04 · AI STRICTLY OPTIONAL</h3>
-              <p>Work completely offline as a modal writer's studio, forensic craft auditor &amp; EPUB publisher, headless as a 41-tool MCP server + 14 skills, or side-by-side in a multiplexer.</p>
+              <p>Work completely offline as a modal writer's studio, forensic craft auditor &amp; EPUB publisher, headless as a 53-tool MCP server + 14 skills, or side-by-side in a multiplexer.</p>
             </article>
           </div>
         </div>
@@ -1317,7 +1318,7 @@ $ novel comment import ./ash-clock.epub -p ./ash-clock</code></pre>
                 Prefer Neovim, VS Code, or NEO Editor for writing while giving Antigravity, Claude Code, Codex CLI, Cursor, or Claude Desktop structured continuity superpowers? Run <code>novel mcp</code> standalone without opening Studio.
               </p>
               <p>
-                When launched from your workspace root (<code>pwd</code>), <code>novel mcp</code> discovers <code>book.json</code> and <code>.novel.json</code> upward automatically. Connect agents with <strong>41 annotated MCP tools</strong> (including read-only <code>forensic_lint</code>) and export all <strong>14 bundled SOP skills</strong> (core drafting/editing workflows, prose hygiene &amp; voice profiling, plus multi-mode critique and deep continuity/experience/prose QA with disclosed <code>references/</code> files), governed by 3 write policies:
+                When launched from your workspace root (<code>pwd</code>), <code>novel mcp</code> discovers <code>book.json</code> and <code>.novel.json</code> upward automatically. Connect agents with <strong>53 annotated MCP tools</strong> (30 read-only, 23 mutating — including <code>forensic_lint</code>, <code>setting_check</code>, <code>setting_audit_dossier</code>, and <code>denylist_check</code>) and export all <strong>14 bundled SOP skills</strong> (core drafting/editing workflows, prose hygiene &amp; voice profiling, plus multi-mode critique and deep continuity/experience/prose QA with disclosed <code>references/</code> files), governed by 3 write policies:
               </p>
               <ul>
                 <li><code>ask</code> <em>(default)</em> — read &amp; analysis tools only; comments, review tags, and mutations blocked.</li>
@@ -1765,6 +1766,27 @@ $ novel skills show prose-hygiene --ref references/forensic-audit-gate.md</code>
               <td data-label="Scope">Shared committed project / series manifest</td>
               <td data-label="Controls">Manifest spine plus shared <code>novel</code> defaults (<code>writePolicy</code>, <code>seriesRoot</code>, <code>pitch</code>, <code>goals</code>, <code>epub</code>, <code>embed</code>)</td>
               <td data-label="CLI"><code>novel init</code> · <code>novel series init</code></td>
+            </tr>
+            <tr>
+              <th><code>setting.json</code></th>
+              <td data-label="Format">JSON</td>
+              <td data-label="Scope">Shared committed setting workspace manifest</td>
+              <td data-label="Controls">Unordered setting metadata, linked books &amp; series, tags, and shared <code>writePolicy</code>; addressable via global <code>@alias</code></td>
+              <td data-label="CLI"><code>novel setting init</code> · <code>novel setting build</code></td>
+            </tr>
+            <tr>
+              <th><code>names/denylist.yaml</code></th>
+              <td data-label="Format">YAML</td>
+              <td data-label="Scope">Composable across global, setting, series &amp; book scopes</td>
+              <td data-label="Controls">Layered <code>token</code> / <code>exact</code> / <code>regex</code> name rules, note-type/book/series/setting filters, suggestions, and scoped <code>allow</code> overrides</td>
+              <td data-label="CLI"><code>novel names denylist add</code> · <code>check</code></td>
+            </tr>
+            <tr>
+              <th><code>names/exceptions.yaml</code></th>
+              <td data-label="Format">YAML</td>
+              <td data-label="Scope">Committed per setting, series, or book</td>
+              <td data-label="Controls">Intentional name and distinctive-token reuse allowlists suppressing false-positive cross-book collision alerts</td>
+              <td data-label="CLI"><code>novel names exceptions add</code> · <code>list</code></td>
             </tr>
           </tbody>
         </table>
@@ -2328,9 +2350,66 @@ $ novel attribution inspect 1</code></pre>
       </figure>
     </section>
 
-    <!-- § VII. EPUB Publishing, KOReader Sync & Compatibility -->
+    <!-- § VII. Shared Settings, Name Registry & Composable Denylists -->
+    <section id="settings" class="folio-section">
+      <div class="section-kicker">§ VII · SHARED WORLDS, CROSS-BOOK NAMES &amp; CONTINUITY</div>
+      <h2 class="folio-heading">Shared Settings, Name Registry &amp; Composable Denylists</h2>
+
+      <div class="broadsheet-grid">
+        <div>
+          <p>
+            Unlike a strictly ordered <strong>Series</strong>, a <strong>Shared Setting</strong> (<code>setting.json</code>) connects any number of standalone novels and series that inhabit the same city, galaxy, or alternate history—with zero forced reading order and full support for overlapping worlds. Register global <code>@alias</code> shortcuts, resolve layered Story Bibles automatically through multi-setting <code>BibleRoots()</code>, inherit derived series settings, and mark off-setting chapters or books with <code>settingScope: external</code> so excursions elsewhere never trigger false continuity alarms.
+          </p>
+          <p>
+            Across every linked book, the deterministic <strong>Name Registry</strong> catches accidental exact-name and distinctive-token/surname collisions (<em>David Mercer</em> / <em>Mercer Avenue</em> / <em>Mercer's Diner</em>), evaluates composable <code>global &cup; setting &cup; series &cup; book</code> denylists, and pairs deterministic geography &amp; canon-lock checks with hybrid <strong>Setting Audit Dossiers</strong> and snapshot-backed <code>setting fix</code> remediation.
+          </p>
+        </div>
+
+        <div class="copyable">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="code-settings-cli" aria-label="Copy shared settings and names CLI commands">
+              <span class="copy-icon" aria-hidden="true"></span>
+            </button>
+            <span class="copy-tip" role="status"></span>
+          </span>
+          <pre class="code-block" tabindex="0"><code id="code-settings-cli"># Build a shared setting from existing books/series and link another book
+$ novel setting build ./worlds/greyhaven --title "Greyhaven" \
+  --from ./book-1 --from ./book-2
+$ novel setting add ./worlds/greyhaven ./book-3
+
+# Promote shared Story Bible entities and run deterministic checks + prose scan
+$ novel setting promote ./worlds/greyhaven --shared-only
+$ novel setting check ./worlds/greyhaven --scan-prose
+
+# Add a setting-scoped token denylist rule with replacement suggestions
+$ novel names denylist add --scope setting --target ./worlds/greyhaven \
+  --pattern "Mercer" --match token --reason "overused surname" --suggest "Harrow"
+
+# Plan and apply snapshot-backed renames &amp; canon syncs
+$ novel setting fix ./worlds/greyhaven --use-suggestions --out-plan ./fix-plan.yaml
+$ novel setting fix --plan ./fix-plan.yaml --apply</code></pre>
+        </div>
+      </div>
+
+      <div class="dossiers-grid">
+        <article class="dossier-card">
+          <h4>01 · Unordered, Overlapping Settings</h4>
+          <p>Link standalone books and series into one or more <code>setting.json</code> workspaces addressable by path or global <code>@alias</code>. Multi-setting <code>BibleRoots()</code> layers shared canon beneath series and book-local overlays, derives series settings automatically, and respects <code>settingScope: external</code> for off-setting excursions.</p>
+        </article>
+        <article class="dossier-card">
+          <h4>02 · Name Registry &amp; Composable Denylists</h4>
+          <p>Indexes Story Bible titles, aliases, and optional prose proper nouns to flag exact duplicates and shared distinctive-token/surname collisions (<em>David Mercer</em> / <em>Mercer Avenue</em> / <em>Mercer's Diner</em>). Family-edge links and <code>names/exceptions.yaml</code> suppress intentional reuse, while layered <code>global &cup; setting &cup; series &cup; book</code> denylists support <code>token</code>/<code>exact</code>/<code>regex</code>, type/book/series/setting filters, and <code>allow</code> overrides.</p>
+        </article>
+        <article class="dossier-card">
+          <h4>03 · Compatibility, Dossiers &amp; Remediation</h4>
+          <p>Deterministic <code>setting check</code> audits geography, spatial edges, canon-locked frontmatter, and naming rules in milliseconds. Pair it with <code>setting audit-dossier</code> for token-budgeted canonical facts + ranked prose excerpts, then resolve drift safely via snapshot-backed <code>setting fix</code> (YAML plans, <code>setting_drift</code> comments, or atomic renames &amp; canon syncs).</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- § VIII. EPUB Publishing, KOReader Sync & Compatibility -->
     <section id="compatibility" class="folio-section">
-      <div class="section-kicker">§ VII · PUBLISHING, E-READER ROUND-TRIP &amp; ZERO LOCK-IN</div>
+      <div class="section-kicker">§ VIII · PUBLISHING, E-READER ROUND-TRIP &amp; ZERO LOCK-IN</div>
       <h2 class="folio-heading">NEO-styled EPUB &amp; omnibus publishing, KOReader sync, and open formats</h2>
 
       <div class="sync-grid">
@@ -2411,7 +2490,7 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
             <tr>
               <th>MCP Agents (Claude, Codex, Cursor, Antigravity)</th>
               <td data-label="Direction">Stdio MCP + <code>novel skills export</code></td>
-              <td data-label="Preserves">41 annotated tools + 14 skills gated by <code>ask</code> / <code>comment-only</code> / <code>autonomous</code></td>
+              <td data-label="Preserves">53 annotated tools + 14 skills gated by <code>ask</code> / <code>comment-only</code> / <code>autonomous</code></td>
               <td data-label="Notes"><code>pwd</code>-aware discovery, <code>forensic_lint</code> gate, and sharded <code>ai</code> attribution ledgers.</td>
             </tr>
           </tbody>
@@ -2419,11 +2498,11 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
       </div>
     </section>
 
-    <!-- § VIII. Reference Documentation -->
+    <!-- § IX. Reference Documentation -->
     <section id="docs" class="folio-section" aria-labelledby="docs-heading">
-      <div class="section-kicker">§ VIII · MANUAL, MODAL KEYMAP &amp; TOOL REFERENCE</div>
+      <div class="section-kicker">§ IX · MANUAL, MODAL KEYMAP &amp; TOOL REFERENCE</div>
       <div class="docs-header-row">
-        <h2 id="docs-heading" class="folio-heading" style="margin-bottom: 0;">Reference — Modal Keybindings, 41 MCP Tools &amp; Complete CLI Help</h2>
+        <h2 id="docs-heading" class="folio-heading" style="margin-bottom: 0;">Reference — Modal Keybindings, 53 MCP Tools &amp; Complete CLI Help</h2>
         <button type="button" class="btn-mono" command="--toggle-all" commandfor="docs-accordion-group" aria-expanded="false">
           <span class="expand-lbl">Expand all panels</span>
           <span class="collapse-lbl">Collapse all panels</span>
@@ -2462,17 +2541,17 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
         </details>
 
         <details class="doc-item">
-          <summary><span>Complete 41-Tool MCP Server Reference (Explicit Tool Annotations &amp; 3 Write Policies)</span></summary>
+          <summary><span>Complete 53-Tool MCP Server Reference (30 Read-Only, 23 Mutating &amp; 3 Write Policies)</span></summary>
           <div class="doc-panel">
-            <div class="table-wrapper" tabindex="0" role="region" aria-label="Complete 41 MCP tools table">
+            <div class="table-wrapper" tabindex="0" role="region" aria-label="Complete 53 MCP tools table">
               <table>
                 <thead>
                   <tr><th>Tier</th><th>Tool Name</th><th>Purpose</th></tr>
                 </thead>
                 <tbody>
-                  <tr><th>Read (24)</th><td data-label="Tool"><code>project_overview</code>, <code>read_chapter</code>, <code>read_scene</code>, <code>list_notes</code>, <code>read_note</code>, <code>search_hybrid</code>, <code>get_drafting_context</code>, <code>get_stats</code>, <code>get_granular_stats</code>, <code>compare_stats</code>, <code>lint_prose</code>, <code>forensic_lint</code>, <code>audit_project</code>, <code>list_comments</code>, <code>get_review_tags</code>, <code>visualize_graph</code>, <code>assemble_asset_prompt</code>, <code>list_snapshots</code>, <code>series_overview</code>, <code>series_search</code>, <code>series_stats</code>, <code>get_attribution</code>, <code>studio_status</code>, <code>studio_focus</code></td><td data-label="Purpose">Project metadata, scene/chapter ETags, Bible notes, RRF hybrid RAG search, budgeted context packets, telemetry, native+Vale lint, offline multi-language forensic audit gate (<code>forensic_lint</code>), hygiene audits, comments &amp; quick-review tags, graphs, asset prompts, snapshots, series queries, 2D attribution reads, and live Studio pane inspection/focus.</td></tr>
+                  <tr><th>Read-Only (30)</th><td data-label="Tool"><code>project_overview</code>, <code>read_chapter</code>, <code>read_scene</code>, <code>list_notes</code>, <code>read_note</code>, <code>search_hybrid</code>, <code>get_drafting_context</code>, <code>get_stats</code>, <code>get_granular_stats</code>, <code>compare_stats</code>, <code>lint_prose</code>, <code>forensic_lint</code>, <code>audit_project</code>, <code>list_comments</code>, <code>get_review_tags</code>, <code>visualize_graph</code>, <code>assemble_asset_prompt</code>, <code>list_snapshots</code>, <code>series_overview</code>, <code>series_search</code>, <code>series_stats</code>, <code>get_attribution</code>, <code>studio_status</code>, <code>setting_info</code>, <code>setting_check</code>, <code>setting_audit_dossier</code>, <code>names_list</code>, <code>names_lookup</code>, <code>names_collisions</code>, <code>denylist_check</code></td><td data-label="Purpose">Project metadata, scene/chapter ETags, Bible notes, RRF hybrid RAG search, budgeted context packets, telemetry, native+Vale lint, offline multi-language forensic audit gate (<code>forensic_lint</code>), hygiene audits, comments &amp; quick-review tags, graphs, asset prompts, snapshots, series queries, 2D attribution reads, live Studio pane status, shared setting inspection/checks/dossiers, and Name Registry lookups, collision detection &amp; layered denylist evaluation.</td></tr>
                   <tr><th>Annotate (3)</th><td data-label="Tool"><code>add_comment</code>, <code>resolve_comment</code>, <code>set_review_tag</code></td><td data-label="Purpose">Attach scoped todos, continuity flags, suggested replacements, and quick-review paragraph tags (<code>SLOW</code>, <code>CONFUSING</code>, <code>CLUNKY</code>) in <code>comments/comments.jsonl</code> without altering chapter prose (allowed in <code>comment-only</code>).</td></tr>
-                  <tr><th>Mutate (12)</th><td data-label="Tool"><code>apply_comment_suggestion</code>, <code>write_scene</code>, <code>replace_passage</code>, <code>set_scene_sheet</code>, <code>create_chapter</code>, <code>upsert_note</code>, <code>derive_bible</code>, <code>link_entities</code>, <code>assign_outline_beat</code>, <code>create_snapshot</code>, <code>stamp_attribution</code>, <code>sync_project</code></td><td data-label="Purpose">Revisions with automatic UTF-8 sanitization, pre-edit versions, darling archives, 3-way paragraph merge, Story Bible derivation/edges, outline beats, snapshots, explicit attribution stamping, and hub/Git sync (requires <code>autonomous</code> policy).</td></tr>
+                  <tr><th>Mutate (18)</th><td data-label="Tool"><code>studio_focus</code>, <code>apply_comment_suggestion</code>, <code>write_scene</code>, <code>replace_passage</code>, <code>set_scene_sheet</code>, <code>create_chapter</code>, <code>upsert_note</code>, <code>derive_bible</code>, <code>link_entities</code>, <code>assign_outline_beat</code>, <code>create_snapshot</code>, <code>stamp_attribution</code>, <code>sync_project</code>, <code>setting_build</code>, <code>setting_add</code>, <code>setting_promote</code>, <code>setting_fix</code>, <code>denylist_manage</code></td><td data-label="Purpose">Studio pane focus sync, revisions with automatic UTF-8 sanitization, pre-edit versions, darling archives, 3-way paragraph merge, Story Bible derivation/edges, outline beats, snapshots, explicit attribution stamping, hub/Git sync, shared setting creation/linking/promotion/remediation (<code>plan</code>/<code>comments</code>/<code>apply</code>), and layered denylist rule/allow management (mutating writes require <code>autonomous</code> policy; <code>setting_fix</code> in <code>comments</code> mode works under <code>comment-only</code>).</td></tr>
                   <tr><th>Lease (2)</th><td data-label="Tool"><code>acquire_lock</code>, <code>release_lock</code></td><td data-label="Purpose">Cooperative time-bounded resource leases coordinated with OS <code>flock</code> and external <code>verrous/</code> locks.</td></tr>
                 </tbody>
               </table>
@@ -2507,13 +2586,15 @@ Commands:
   link         Link two Story Bible notes or scenes
   lint         Run native fiction/AI-tell linter, embedded Vale rules, and offline forensic audit gate (lint forensic)
   lock         Check external locks or manage cooperative agent leases
-  mcp          Run the stdio MCP server for the novel project (41 annotated tools)
+  mcp          Run the stdio MCP server for the novel project (53 annotated tools)
+  names        Inspect cross-book name registries, collisions, denylists, and exceptions
   note         Manage Story Bible notes (list, get, upsert, delete, derive)
   outline      Manage multi-framework outlines (templates, init, assign, audit)
   overview     Show project overview, chapters, scenes, and word counts
   scene        Read or write individual scenes
   search       Hybrid FTS5 + vector similarity + graph search across prose and Bible notes
   series       Manage multi-book series sharing a World Bible, assets, author, and omnibus EPUB export
+  setting      Manage shared settings, cross-book continuity checks, and promotion plans
   skills       Inspect or export 14 embedded agent skills (SKILL.md + disclosed references/)
   snapshot     Manage NEO-compatible snapshots and zip backups
   stats        Compute readability, stylometrics, multi-granularity breakdowns, and exportable comparisons
