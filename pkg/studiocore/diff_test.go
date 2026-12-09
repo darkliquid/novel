@@ -161,6 +161,43 @@ func TestDiffWordsBasicIdenticalAndEmpty(t *testing.T) {
 			t.Fatalf("expected ~50%% changed on half-replaced large scene, got %d%%", res.ChangedPct)
 		}
 	})
+
+	t.Run("duplicate words preserve exact LCS survival count", func(t *testing.T) {
+		t.Parallel()
+		baseline := "alpha beta alpha gamma delta"
+		live := "alpha alpha beta delta"
+		res := studiocore.DiffWords(baseline, live)
+		if got := reconstructTokens(res.Tokens); got != baseline {
+			t.Fatalf("reconstructed = %q, want %q", got, baseline)
+		}
+		kept := 0
+		for _, tok := range res.Tokens {
+			if tok.IsWord && tok.Kind == studiocore.DiffKept {
+				kept++
+			}
+		}
+		// Exact LCS of [alpha beta alpha gamma delta] and [alpha alpha beta delta] has length 3.
+		if kept != 3 {
+			t.Fatalf("kept words = %d, want 3 (tokens=%+v)", kept, res.Tokens)
+		}
+	})
+
+	t.Run("repeated word dense pairs fall back safely", func(t *testing.T) {
+		t.Parallel()
+		const repeats = 200
+		base := "start " + strings.Repeat("echo ", repeats) + "end"
+		live := "begin " + strings.Repeat("echo ", repeats) + "finish"
+		res := studiocore.DiffWords(base, live)
+		if got := reconstructTokens(res.Tokens); got != base {
+			t.Fatalf("dense pair fallback failed verbatim reconstruction")
+		}
+		if res.BaselineWords != repeats+2 || res.LiveWords != repeats+2 {
+			t.Fatalf("unexpected counts: %+v", res)
+		}
+		if res.ChangedPct > 5 {
+			t.Fatalf("expected low ChangedPct for mostly identical repeated words, got %d%%", res.ChangedPct)
+		}
+	})
 }
 
 func TestAlignParagraphSemanticAndFallback(t *testing.T) {

@@ -228,7 +228,7 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.state.StatusBanner = ""
-	pal, width, colWidth, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
+	pal, width, colWidth, innerHeight := measureInnerHeight(m.snap, m.state)
 
 	if !m.state.ZenMode {
 		if m.handleTopChromeClick(msg.X, msg.Y, pal, width) {
@@ -239,9 +239,9 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 			return m, m.syncAssetPreviews()
 		}
 	}
-	bodyY := countLines(topChrome)
-	if m.state.ZenMode {
-		bodyY = 0
+	bodyY := 0
+	if !m.state.ZenMode {
+		bodyY = measureTopChromeLines(m.snap, width)
 	}
 	if msg.Y >= bodyY && msg.Y < bodyY+innerHeight {
 		handled, preserveScroll, cmd := m.handleBodyClick(msg.X, msg.Y-bodyY, pal, width, colWidth, innerHeight)
@@ -262,10 +262,10 @@ func (m *Model) handleLightboxMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.
 	if msg.Button != tea.MouseLeft {
 		return m, nil
 	}
-	_, width, _, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
-	bodyTop := countLines(topChrome)
-	if m.state.ZenMode {
-		bodyTop = 0
+	_, width, _, innerHeight := measureInnerHeight(m.snap, m.state)
+	bodyTop := 0
+	if !m.state.ZenMode {
+		bodyTop = measureTopChromeLines(m.snap, width)
 	}
 	cardX, cardY, cardW, cardH := computeLightboxBounds(width, innerHeight)
 	cardBottom := min(innerHeight, cardY+cardH)
@@ -282,10 +282,10 @@ func (m *Model) handlePaletteMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.C
 	if msg.Button != tea.MouseLeft {
 		return m, nil
 	}
-	_, width, _, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
-	bodyY := countLines(topChrome)
-	if m.state.ZenMode {
-		bodyY = 0
+	_, width, _, innerHeight := measureInnerHeight(m.snap, m.state)
+	bodyY := 0
+	if !m.state.ZenMode {
+		bodyY = measureTopChromeLines(m.snap, width)
 	}
 	b := computePaletteBounds(m.state.PaletteEntries, m.state.PaletteIdx, width, innerHeight)
 	relY := msg.Y - bodyY
@@ -948,7 +948,7 @@ func (m *Model) handleReferenceProseClick(relY int, pal studioPalette, paneW, in
 	if !m.state.RefResolved.HasScene || len(m.state.RefResolved.Scene.Paragraphs) == 0 {
 		return false
 	}
-	_, totalLines, availLines, spans := renderReferencePane(
+	totalLines, availLines, spans := measureReferencePane(
 		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), paneW, innerHeight,
 	)
 	proseRelY := relY - refPaneHeaderLines
@@ -1108,7 +1108,7 @@ func (m *Model) handleBibleWheel(msg tea.MouseWheelMsg, delta int) tea.Cmd {
 	if m.snap == nil || len(m.snap.Notes) == 0 {
 		return nil
 	}
-	pal, width, colWidth, innerHeight, topChrome, _ := computeInnerHeight(m.snap, m.state)
+	pal, width, colWidth, innerHeight := measureInnerHeight(m.snap, m.state)
 	spanW := wideSurfaceWidth(width, colWidth, m.state.CustomWidthSet)
 	if spanW < splitViewMinWidth {
 		m.moveBibleCursor(delta, scopePara)
@@ -1120,7 +1120,11 @@ func (m *Model) handleBibleWheel(msg tea.MouseWheelMsg, delta int) tea.Cmd {
 		m.moveBibleCursor(delta, scopePara)
 		return m.syncAssetPreviews()
 	}
-	m.handleBibleRightWheel(pal, msg.Y, countLines(topChrome), width, colWidth, innerHeight, delta)
+	topLines := 0
+	if !m.state.ZenMode {
+		topLines = measureTopChromeLines(m.snap, width)
+	}
+	m.handleBibleRightWheel(pal, msg.Y, topLines, width, colWidth, innerHeight, delta)
 	return nil
 }
 

@@ -373,6 +373,56 @@ func renderReferencePane(
 	return headerRow + "\n" + subRow + "\n" + renderedBody, totalLines, availLines, spans
 }
 
+func measureReferencePane(
+	pal studioPalette,
+	snap *DataSnapshot,
+	opts RefPaneRenderOpts,
+	width, height int,
+) (int, int, []paraLineSpan) {
+	if width <= 0 {
+		width = defaultWidth
+	}
+	if height < refPaneMinHeight {
+		height = refPaneMinHeight
+	}
+	bodyH := max(1, height-refPaneHeaderLines)
+
+	switch opts.Tab {
+	case RefTabFeedback:
+		contentW := max(1, width-scrollbarGutter)
+		sv, hasScene := activeSceneFromSnapshot(snap, opts.SceneIdx)
+		bodyLines, _, _ := renderRefFeedbackLines(pal, sv, hasScene, opts.FeedbackIdx, contentW)
+		return len(bodyLines), bodyH, nil
+	case RefTabContext:
+		contentW := max(1, width-scrollbarGutter)
+		sv, hasScene := activeSceneFromSnapshot(snap, opts.SceneIdx)
+		var sceneAssets []core.AssetMeta
+		if hasScene {
+			sceneAssets = snap.AssetsForTarget(sv.Scene.ID)
+		}
+		bodyLines := renderRefContextLines(
+			pal, sv, hasScene, opts.ActiveDarlings, opts.OtherDarlings, sceneAssets, contentW,
+		)
+		return len(bodyLines), bodyH, nil
+	case RefTabProse:
+	default:
+	}
+
+	var diffRes DiffResult
+	if opts.Resolved.HasScene && opts.DiffEnabled {
+		diffRes = DiffWords(sceneBaselinePlain(opts.Resolved.Scene), opts.LivePlain)
+	}
+	colW := min(width, resolveColumnWidth(width, opts.ColumnWidth))
+	proseWidth := max(1, colW-proseGutterWidth-scrollbarGutter)
+	bodyLines, spans, _, _ := buildRefProseContent(pal, opts, diffRes, proseWidth)
+	hasParas := opts.Resolved.HasScene && len(opts.Resolved.Scene.Paragraphs) > 0
+	availLines := bodyH
+	if !opts.ZenMode && len(bodyLines) > bodyH && bodyH > 1 && hasParas {
+		availLines = bodyH - 1
+	}
+	return len(bodyLines), availLines, spans
+}
+
 func renderRefProseBody(
 	pal studioPalette,
 	opts RefPaneRenderOpts,

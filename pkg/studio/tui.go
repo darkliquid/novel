@@ -339,7 +339,7 @@ func (m *Model) buildCurrentManuscriptViewport() (viewport.Model, int, int, bool
 	if m.state.View != ViewManuscript || m.snap == nil || len(m.snap.Scenes) == 0 {
 		return viewport.Model{}, 0, 0, false
 	}
-	pal, width, colWidth, innerHeight, _, _ := computeInnerHeight(m.snap, m.state)
+	pal, width, colWidth, innerHeight := measureInnerHeight(m.snap, m.state)
 
 	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	sv := m.snap.Scenes[sIdx]
@@ -366,7 +366,7 @@ func (m *Model) buildCurrentBibleViewport() (viewport.Model, int, int, bool) {
 	if m.state.View != ViewBible || m.snap == nil || len(m.snap.Notes) == 0 || m.state.EditMode == EditBibleNote {
 		return viewport.Model{}, 0, 0, false
 	}
-	pal, width, colWidth, innerHeight, _, _ := computeInnerHeight(m.snap, m.state)
+	pal, width, colWidth, innerHeight := measureInnerHeight(m.snap, m.state)
 
 	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
 	activeNote, hasActive, vpColW, maxCardLines := resolveBibleViewportMetrics(
@@ -2469,7 +2469,7 @@ func (m *Model) isRefPaneFocused() bool {
 }
 
 func (m *Model) refPaneGeometry() (studioPalette, int, int) {
-	pal, width, _, innerHeight, _, _ := computeInnerHeight(m.snap, m.state)
+	pal, width, _, innerHeight := measureInnerHeight(m.snap, m.state)
 	if m.state.View == ViewReference {
 		return pal, width, innerHeight
 	}
@@ -2602,7 +2602,7 @@ func (m *Model) centerRefParaInView() {
 	}
 	m.state.RefParaIdx = clampIndex(m.state.RefParaIdx, len(baseParas))
 	pal, refW, refH := m.refPaneGeometry()
-	_, totalLines, availLines, spans := renderReferencePane(
+	totalLines, availLines, spans := measureReferencePane(
 		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), refW, refH,
 	)
 	if m.state.RefParaIdx >= 0 && m.state.RefParaIdx < len(spans) {
@@ -2624,7 +2624,7 @@ func (m *Model) stepRefPara(delta int) {
 
 func (m *Model) scrollRefPane(delta int) {
 	pal, refW, refH := m.refPaneGeometry()
-	_, totalLines, availLines, _ := renderReferencePane(
+	totalLines, availLines, _ := measureReferencePane(
 		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), refW, refH,
 	)
 	maxOffset := max(0, totalLines-availLines)
@@ -2635,7 +2635,7 @@ func (m *Model) scrollRefPane(delta int) {
 
 func (m *Model) clampRefScrollOffset() {
 	pal, refW, refH := m.refPaneGeometry()
-	_, totalLines, availLines, _ := renderReferencePane(
+	totalLines, availLines, _ := measureReferencePane(
 		pal, m.snap, refOptsFromState(m.snap, m.state, m.isRefPaneFocused()), refW, refH,
 	)
 	maxOffset := max(0, totalLines-availLines)
@@ -3209,7 +3209,7 @@ func (m *Model) syncLightboxPreview() tea.Cmd {
 	if m.state.ImagePreviewMode == ImageModeOff || !isPreviewableImage(absPath) {
 		return nil
 	}
-	_, width, _, innerHeight, _, _ := computeInnerHeight(m.snap, m.state)
+	_, width, _, innerHeight := measureInnerHeight(m.snap, m.state)
 	cols, rows := lightboxPreviewAreaSize(width, innerHeight)
 	preview, dims, cmd, rendered := m.media.Render(
 		meta.ID, absPath, cols, rows, m.state.ImagePreviewMode,
