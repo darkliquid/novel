@@ -77,6 +77,8 @@ func RenderNoteMarkdown(note core.Note) ([]byte, error) {
 		Fields            map[string]string `yaml:"fields,omitempty"`
 		Assets            []string          `yaml:"assets,omitempty"`
 		InjectInContext   bool              `yaml:"injectInContext,omitempty"`
+		SettingScope      string            `yaml:"settingScope,omitempty"`
+		CanonLock         []string          `yaml:"canonLock,omitempty"`
 	}{
 		ID:                note.ID,
 		Type:              note.Type,
@@ -86,6 +88,8 @@ func RenderNoteMarkdown(note core.Note) ([]byte, error) {
 		Fields:            cleanFields,
 		Assets:            note.Assets,
 		InjectInContext:   note.InjectInContext,
+		SettingScope:      strings.TrimSpace(note.SettingScope),
+		CanonLock:         sanitizeStringSlice(note.CanonLock),
 	}
 
 	yamlBytes, err := yaml.Marshal(meta)
