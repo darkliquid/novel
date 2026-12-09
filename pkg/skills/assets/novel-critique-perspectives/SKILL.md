@@ -48,7 +48,7 @@ Stress-test the manuscript against real-world consensus or the story's own estab
 1. **Factual & Historical Accuracy:** Verify dates, chronology, geography, institutions, statutes, technology-for-era, and real-world procedures. Flag unsupported assertions or anachronisms.
 2. **Methodological & Procedural Rigor:** Check whether scientific, medical, legal, military, or craft processes are applied accurately and consistently.
 3. **Argument & Logic Validity:** Flag logical fallacies, unstated leaps, or characters appealing to authority outside actual jurisdiction/expertise.
-4. **Speculative Internal Consistency (Hard Sci-Fi / Fantasy Systems):** Hold physics, biology, economics, and magic/tech rules strictly to the constraints declared in the Story Bible (`novel note list`).
+4. **Speculative Internal Consistency (Hard Sci-Fi / Fantasy Systems):** Hold physics, biology, economics, and magic/tech rules strictly to the constraints declared in the Story Bible (`novel note list`). When the book belongs to one or more shared settings, pull Setting canon rules (`setting_info`) and run `setting_audit_dossier` (`novel setting audit-dossier`) to verify shared-world geographic, spatial, and institutional consistency against prose excerpts.
 
 ### Method: Locate → Diagnose → Evidence → Remedy
 Every finding must include:

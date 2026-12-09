@@ -45,6 +45,7 @@ Choose scope: single chapter, chapter range (e.g., `3-8`), or batch (default up 
   - Read chapters via `novel chapter read <ref>` (or `novel scene read <ref>`).
   - Load canon once for the batch via `novel note list`, `novel note get <id>`, and `novel search "<characters, world rules, and terms in scope>" --json`.
   - If the project belongs to a series (`sharedBibleRoot` present), check `novel series` / `series_search` for series canon.
+  - If the project belongs to one or more shared settings, include a `setting_check` (`novel setting check --format json`) summary in `developmental` and `comprehensive` critique modes so cross-book geography, `canonLock`, name-collision, and denylist findings surface alongside structural feedback.
   - **Canon Doctrine:** Treat Story Bible notes and outlines as source of truth. If a chapter contradicts canon, flag it as a chapter issue; never silently alter canon.
 - **`cold-read` mode ONLY:**
   - Deliberately **do NOT** load Story Bible notes, outlines, or character sheets.

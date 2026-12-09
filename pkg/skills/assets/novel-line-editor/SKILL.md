@@ -29,6 +29,7 @@ After per-scene `novel lint` and `novel stats --granularity scene --format json`
   - `novel edit-tools triage --view forensic --section openings` (single dossier slice: `openings | weather | ngrams | motifs | head-hops | timeline`)
 - **Full CLI:** `novel lint forensic --json` (add `--rule <id>` to drill into one metric, `--fail-on fail` for gate enforcement, or `--dump-rules` / `--rules <path>` for custom or non-English YAML rule packs)
 - **Punctuation & banned-term scan:** `novel edit-tools scan --check-punctuation --term <stale-or-banned-name> --fail-on-match`
+- **Optional incidental proper-noun pass:** `novel names collisions --scan-prose` / `novel names denylist check --scan-prose` (MCP: `names_collisions`, `denylist_check` with `scan_prose: true`) to catch uncarded street, shop, or minor-character names that collide across books or hit active denylists.
 - **MCP:** `forensic_lint`
 - **Workflow reference:** `novel-prose-hygiene`'s [`references/forensic-audit-gate.md`](../novel-prose-hygiene/references/forensic-audit-gate.md)
 

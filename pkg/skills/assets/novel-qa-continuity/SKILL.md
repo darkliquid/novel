@@ -14,20 +14,30 @@ Stress-test a `novel` manuscript against itself and its Story Bible canon to cat
 
 Never count links, timelines, or setups manually before running `novel`'s built-in deterministic scanners:
 - **CLI:**
-  - `novel overview --json` (check `writePolicy`, chapters, series `sharedBibleRoot`)
+  - `novel overview --json` (check `writePolicy`, chapters, series `sharedBibleRoot`, linked settings)
+  - `novel setting check --scan-prose --format json` (when linked to one or more settings: deterministic geography, `canonLock`, cross-setting conflict, name-collision, and denylist checks across all linked settings)
   - `novel edit-tools triage --view audit` (grouped link, uncarded noun, and meta-leak audit)
   - `novel audit --json` (full Story Bible & entity hygiene audit)
   - `novel edit-tools triage --view forensic --section timeline` (chronological date/elapsed/age extraction ledger)
   - `novel edit-tools triage --view forensic --section head-hops` (POV interiority boundary checks)
   - `novel viz setups` and `novel viz matrix` (setup/payoff chains and entity presence matrix)
   - `novel outline audit` (if an outline framework is active)
-- **MCP:** `project_overview`, `audit_project`, `forensic_lint`, `visualize_graph`
+- **MCP:** `project_overview`, `setting_info`, `setting_check`, `setting_audit_dossier`, `audit_project`, `forensic_lint`, `visualize_graph`
 
-Load canon via `novel note list` / `novel note get <id>` / `novel search` (and `novel series` if part of a multi-book series).
+Load canon via `novel note list` / `novel note get <id>` / `novel search` (and `novel series` / `setting_info` if part of a multi-book series or shared setting).
 
 **Canon Doctrine:** Story Bible notes and outlines are the source of truth. Flag draft contradictions as chapter issues; never silently rewrite Story Bible canon without explicit user approval.
 
-## 2. Five Semantic Continuity Axes
+## 2. Shared-Setting Compatibility & Prose-vs-Setting Audit (When Linked to Settings)
+
+Whenever a book belongs to one or more shared settings, run both setting QA stages before or alongside chapter-by-chapter reading:
+1. **Deterministic Setting Check (`setting_check` / `novel setting check --scan-prose`):** Evaluates the union of global rules + all linked settings (`S_1 ∪ ... ∪ S_N`) + series + book rules. Inspect and resolve:
+   - Geography errors (`geo_parent_conflict`, `geo_cycle`, `geo_direction_conflict`, `geo_attribute_drift`, `geo_orphan_location` — mark intentional off-setting places `settingScope: external`).
+   - Canon & schema integrity (`canon_lock_violation`, `entity_type_mismatch`, `cross_setting_conflict`).
+   - Cross-book naming & denylists (`name_collision_exact`, `name_collision_token`, `denylist_violation`, including uncarded prose nouns when `--scan-prose` is enabled).
+2. **Semantic Setting Audit Dossier (`setting_audit_dossier` / `novel setting audit-dossier`):** Pulls a token-budgeted dossier pairing canonical Setting locations (with spatial graph), factions, and world rules against prose paragraphs containing spatial, directional, travel-time, weather, or rule cues. Audit the excerpts for subtle prose-level geography/lore drift that deterministic rules cannot see (e.g., walking east to a western harbor, impossible travel times, or bent faction rules).
+
+## 3. Five Semantic Continuity Axes
 
 Read in-scope chapters sequentially (`novel chapter read <ref>`) and audit:
 
@@ -37,7 +47,7 @@ Read in-scope chapters sequentially (`novel chapter read <ref>`) and audit:
 4. **Behavioral & Voice Consistency:** Cross-reference character decisions, skills, physical traits, and speech register against their Story Bible cards. Flag abrupt behavioral contradictions lacking narrative catalyst.
 5. **World-Rule Compliance:** Check every invocation of magic, technology, geography, institutions, or social law against established Story Bible rules. Flag rules bent solely for plot convenience.
 
-## 3. Forgotten Elements Scan
+## 4. Forgotten Elements Scan
 
 Track narrative elements through four lifecycle stages: **Setup → Chekhov's Gun → Development → Payoff**. An element is forgotten if it stalls after Setup or Chekhov's Gun.
 
@@ -53,7 +63,7 @@ Suggest one of four **Recovery Strategies** for each forgotten element:
 - **Elevate to payoff** (make it central to a later turn)
 - **Track as intentional** (record as a long-burn or series setup in a Story Bible note / `setup_payoff` link)
 
-## 4. Deep Structural QA Ledgers
+## 5. Deep Structural QA Ledgers
 
 For full-manuscript or pre-publish QA, consult [`references/structural-audits.md`](./references/structural-audits.md) to run:
 - **Knowledge State Matrix** (character vs. reader knowledge & dramatic irony map)
@@ -61,7 +71,7 @@ For full-manuscript or pre-publish QA, consult [`references/structural-audits.md
 - **Cognitive Load Audit** (flagging chapters exceeding >7 named characters, >5 active threads, or >3 simultaneous open questions)
 - **Reader Promise Keeping Audit** (genre, tone, structural, thematic, mystery, romantic, and content promises)
 
-## 5. Severity & False-Positive Awareness
+## 6. Severity & False-Positive Awareness
 
 Tag every finding with chapter/scene location, verbatim quote evidence, and severity:
 - **`[CRITICAL]`** — Impossible timeline paradox, dead character reappearing, or canon-shattering contradiction (blocking).
@@ -70,8 +80,10 @@ Tag every finding with chapter/scene location, verbatim quote evidence, and seve
 - **`[ORPHAN THREAD]`** — Setup, character, or question that vanishes without resolution.
 - **`[SUSPECT]`** — Ambiguous or potentially intentional deviation (unreliable narrator, deliberate deception, time jump, hidden world-rule exception). Never declare an intentional device a hard error without checking canon.
 
-## 6. Anchor Findings in `novel`
+## 7. Anchor Findings in `novel`
 
-Under `comment-only` or `autonomous` policy (when requested), file continuity items via:
-- **CLI:** `novel comment add --scope scene --target <scene-id> --kind continuity --body "[CONT-<NNN>][SEVERITY] ..."`
-- **MCP:** `add_comment`
+Under `comment-only` or `autonomous` policy (when requested), file continuity and setting-drift items via:
+- **CLI:**
+  - `novel comment add --scope scene --target <scene-id> --kind continuity --body "[CONT-<NNN>][SEVERITY] ..."`
+  - `novel setting fix --suggest-comments` (files anchored `setting_drift` comments for deterministic `setting check` findings)
+- **MCP:** `add_comment` (use `kind: "setting_drift"` for prose-vs-setting divergences) or `setting_fix(mode="comments")`.

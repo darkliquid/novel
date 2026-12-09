@@ -24,13 +24,13 @@ Look for:
 - **Trajectory drops** (`wordCountDelta`, `dialogueDeltaPct`, `burstinessDelta`) where conflict slows down.
 
 ## 2. Audit Story Graph, Atmosphere & Plausibility Seams
-- **CLI:** `novel edit-tools triage --view audit` (groups issues by `kind`, highlighting critical errors without drowning in `uncarded_noun`), `novel edit-tools scan --scope all --term <legacy-name>`, `novel audit`, `novel lint forensic --json`, `novel outline audit <framework>`, `novel viz setups`, `novel viz matrix`
+- **CLI:** `novel edit-tools triage --view audit` (groups issues by `kind`, highlighting critical errors without drowning in `uncarded_noun`), `novel edit-tools scan --scope all --term <legacy-name>`, `novel audit`, `novel setting check --scan-prose` & `novel setting audit-dossier` (when linked to shared settings), `novel lint forensic --json`, `novel outline audit <framework>`, `novel viz setups`, `novel viz matrix`
 - **Batch scene-sheet updates:** `novel edit-tools patch-sheets --spec sheets.yaml --dry-run` (or `--scene 1-5 --add-cast <id> --synopsis-append "..."`) to keep `scenes/*.json` in sync after structural revisions without hand-editing JSON.
-- **MCP:** `audit_project`, `forensic_lint`, `visualize_graph`
+- **MCP:** `audit_project`, `setting_check`, `setting_audit_dossier`, `forensic_lint`, `visualize_graph`
 
 Flag:
 - Unpaid setups (`setup_payoff` edges lacking payoff scenes) and orphan Bible cards with zero edges
-- Recurring capitalized proper nouns missing a Story Bible card, or stale legacy names across notes/edges/scenes
+- Recurring capitalized proper nouns missing a Story Bible card, stale legacy names across notes/edges/scenes, or cross-book setting/geography/canon drift (`setting_check` and `setting_audit_dossier`)
 - Secret/meta-card leaks before their reveal scene, or characters surprised by facts already established earlier
 - **Calendar, era & access seams:** elapsed-week/age math drift, legacy tech/statute anachronisms, weekday-vs-Sunday transit contradictions, jurisdiction mismatches, revoked-access climax holes, and unattended automated triggers
 - **Structural repetition:** inspect `forensic_lint` dossiers (`openingsClosings` >25% weather/glare openers & repeated closing templates, `weather` monoculture, `motifs` mid-book over-explanation, `povHeadHops`, `timeline` ledger), plus verify action set pieces add new constraints/failures and antagonists stay nuanced (see `novel-prose-hygiene` `references/forensic-audit-gate.md`)

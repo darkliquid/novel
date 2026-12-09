@@ -1,6 +1,6 @@
 ---
 name: novel-writer
-description: Router and operating protocol for AI agents driving a novel project via the `novel` CLI or `novel mcp` server. Covers write policies (`ask`, `comment-only`, `autonomous`), cooperative locks, ETag concurrency, multi-author sync, 2D attribution, shared series Bibles, and workflow selection.
+description: Router and operating protocol for AI agents driving a novel project via the `novel` CLI or `novel mcp` server. Covers write policies (`ask`, `comment-only`, `autonomous`), cooperative locks, ETag concurrency, multi-author sync, 2D attribution, shared series & setting Bibles, name governance, and workflow selection.
 ---
 
 # Novel Writer — Agent Operating Protocol
@@ -22,10 +22,11 @@ Enforce `writePolicy` before mutating anything:
 - **Identity (`--author`):** Make sure `novel mcp --author "<Your Name>"` (or `NOVEL_AUTHOR`) matches the co-author you assist so AI mutations credit `<Your Name>:ai` accurately. Untracked pre-existing prose in mutated scenes/notes is automatically preserved as `human`; never call `novel attribution accept` without explicit human review.
 - **Inspect provenance:** Call `get_attribution` (`novel attribution` / `novel attribution inspect 1`) to distinguish `human`, `ai`, and `human_edited_ai` contributions across authors.
 
-## 3. Multi-Book Series & Shared World Bible Protocol
-- When `sharedBibleRoot` is present in `project_overview`, `upsert_note`, `derive_bible`, and `link_entities` write to the **series-wide shared World Bible** across all linked books.
-- Consult `series_overview`, `series_search`, and `series_stats` before altering established characters, locations, or continuity rules.
-- For plot spoilers, secrets, or notes that belong strictly to the current volume, pass `fields: {"scope": "book"}` on `upsert_note` (or place book-private notes in the local book Bible).
+## 3. Multi-Book Series, Shared Settings & Name Governance Protocol
+- **Layered Bible resolution (`BibleRoots()`):** A book loads Story Bible notes, aliases, edges, and assets in precedence order `[Setting_1..N, SeriesRoot, BookRoot]`. Later roots overlay earlier ones seamlessly, while compatibility checks evaluate the union of global rules + all linked settings + series + book rules.
+- **Shared settings & `@alias` shortcuts:** Books link one or more unordered settings via `novel.settings` in `book.json` (relative/absolute paths or `@alias` entries registered in global config via `novel setting register`). Series derive their settings automatically as the deduplicated union of their member books' settings (`Series.EffectiveSettings()`).
+- **Series shared World Bible:** When `sharedBibleRoot` is present in `project_overview`, `upsert_note`, `derive_bible`, and `link_entities` write to the **series-wide shared World Bible** across all linked books. Consult `series_overview`, `series_search`, and `series_stats` before altering established characters, locations, or continuity rules. For plot spoilers, secrets, or book-private notes, pass `fields: {"scope": "book"}` on `upsert_note`.
+- **Proactive name & setting hygiene:** Before coining new proper nouns (characters, locations, factions, objects, or incidental streets/shops), check `names_lookup` (`novel names lookup`) and `denylist_check` (`novel names denylist check`). Whenever a book belongs to one or more settings, run `setting_check` (`novel setting check`) during continuity/QA passes to catch geography conflicts, `canonLock` violations, name collisions, and denylist hits.
 
 ## 4. Concurrency & Safety Rules
 1. Always acquire a lease before sustained multi-step edits if another human or agent is active:
@@ -48,4 +49,5 @@ Enforce `writePolicy` before mutating anything:
 - **Deep semantic continuity, knowledge-state, forgotten-elements, cognitive-load, & reader-promise QA:** load `novel-qa-continuity` (and `references/structural-audits.md`).
 - **Sequential reader-experience read-through, immersion breaks, & reader-trust QA:** load `novel-qa-experience`.
 - **Qualitative line-editing, style-drift/pastiche checks, & tiered AI-writing QA:** load `novel-qa-prose` (and `references/ai-writing-patterns.md` / `references/good-prose.md`).
+- **Shared Settings & Name Governance:** use `novel setting` (`init`, `build`, `info`, `list`, `register`, `add`, `remove`, `promote`, `check`, `audit-dossier`, `fix`) and `novel names` (`list`, `lookup`, `collisions`, `denylist`, `exceptions`) — or MCP tools `setting_info`, `setting_build`, `setting_add`, `setting_promote`, `setting_check`, `setting_audit_dossier`, `setting_fix`, `names_list`, `names_lookup`, `names_collisions`, `denylist_manage`, and `denylist_check` (see `novel-architect`, `novel-qa-continuity`, and `novel-atelier`).
 - **Importing EPUB/Markdown/MondoWrite, manuscript-wide renames, batch replacements, snapshots, multi-author sync, comments triage, & visual prompts:** load `novel-atelier`.

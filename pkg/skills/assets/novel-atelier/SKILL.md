@@ -11,10 +11,12 @@ Bring existing drafts into NEO-compatible projects and automatically extract Sto
 - **Giant Markdown:** `novel import markdown manuscript.md ./my-novel --derive-bible --link-prose`
 - **MondoWrite:** `novel import mondowrite ./mondo-dir ./my-novel`
 - **Re-derive / enrich an existing project:** `novel note derive --min-mentions 2 --link-prose` or MCP `derive_bible`
+- **Enroll imported manuscripts into a shared setting:** run `novel setting build <setting-dir> --from <book-or-series>` (MCP: `setting_build`) to create a setting with a non-destructive candidate & conflict report, or `novel setting add <setting-dir> <book-or-series>` (MCP: `setting_add`) to link into an existing setting with a preflight compatibility check.
 
 ## 2. Triage Comments & Version History
 - List open todos/questions: `novel comment list --status open` / `list_comments`
 - Resolve or apply fixes: `novel comment resolve <id>`, `novel comment apply <id>`
+- Triage & remediate `setting_drift` findings: `novel setting fix --dry-run --out-plan fixplan.yaml` (preview renames/merges/canon syncs), `novel setting fix --suggest-comments` (file anchored `setting_drift` comments), or `novel setting fix --apply --plan fixplan.yaml` (snapshot-backed application via `edittools.Rename` + canon sync; MCP: `setting_fix` with `mode: "plan" | "comments" | "apply"`).
 - Track draft evolution across time:
   - `novel snapshot create` / `create_snapshot`
   - `novel snapshot zip backup.zip`
