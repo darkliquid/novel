@@ -2923,3 +2923,206 @@ func TestAssetMouseClicksAndLightboxDismiss(t *testing.T) {
 		t.Fatalf("expected ViewBible to remain active, got %v", m.State().View)
 	}
 }
+
+func TestRenderReferencePaneLoFiFilters(t *testing.T) {
+	t.Parallel()
+
+	pal := newPalette(100, core.StudioThemeConfig{})
+	baseScene := makeTestScene("ch-1", 1, 1, "Arrival", []string{
+		`Clara stepped onto the frosted platform outside Blackwood Station and whispered, "Stay close."`,
+		"The brass lantern flickered twice in the bitter wind.",
+		`"We leave at dawn," Clara answered.`,
+	})
+	livePlain := "Clara crossed the quiet platform and said, \"Stay close.\"\n\n" +
+		"The lantern burned steady.\n\n" +
+		"\"We leave at dawn,\" Clara whispered."
+
+	g := &bible.Graph{
+		Notes: map[string]core.Note{
+			"char-clara": {
+				ID:    "char-clara",
+				Type:  core.NoteTypeCharacter,
+				Title: "Clara",
+			},
+			"loc-station": {
+				ID:    "loc-station",
+				Type:  core.NoteTypeLocation,
+				Title: "Blackwood Station",
+			},
+		},
+	}
+	mentionsByPara := resolveBaselineMentions(g, nil, baseScene.Paragraphs)
+
+	sv := SceneViewData{
+		ChapterID:  "ch-1",
+		ChapterNum: 1,
+		Scene:      baseScene,
+	}
+	snap := &DataSnapshot{Scenes: []SceneViewData{sv}}
+	resolved := ResolvedBaseline{
+		Mode:         BaselineSnapshot,
+		Label:        "snap: 20261201 (draft1)",
+		SnapshotName: "20261201T100000Z-draft1-1-30-abcd",
+		Scene:        baseScene,
+		HasScene:     true,
+	}
+
+	const (
+		paneW = 84
+		paneH = 22
+	)
+
+	t.Run("blur filter", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:            RefTabProse,
+			Resolved:       resolved,
+			LivePlain:      livePlain,
+			AutoSync:       true,
+			Layers:         DefaultLayers(),
+			MentionsByPara: mentionsByPara,
+			Focused:        true,
+			SceneIdx:       0,
+			Filter:         RefFilterBlur,
+		}
+		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		if len(spans) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
+		}
+		lines := strings.Split(out, "\n")
+		subPlain := ansi.Strip(lines[1])
+		if !strings.Contains(subPlain, "[BLUR]") {
+			t.Fatalf("subheader missing [BLUR]: %q", subPlain)
+		}
+		bodyPlain := ansi.Strip(strings.Join(lines[2:], "\n"))
+		for _, want := range []string{"Clara", "Blackwood Station", `"Stay close."`, `"We leave at dawn,"`, "·"} {
+			if !strings.Contains(bodyPlain, want) {
+				t.Fatalf("blur body missing %q in:\n%s", want, bodyPlain)
+			}
+		}
+		for _, forbidden := range []string{"frosted", "flickered", "answered"} {
+			if strings.Contains(bodyPlain, forbidden) {
+				t.Fatalf("blur body should mask narrative word %q:\n%s", forbidden, bodyPlain)
+			}
+		}
+	})
+
+	t.Run("skeleton filter", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:            RefTabProse,
+			Resolved:       resolved,
+			LivePlain:      livePlain,
+			AutoSync:       true,
+			Layers:         DefaultLayers(),
+			MentionsByPara: mentionsByPara,
+			Focused:        true,
+			SceneIdx:       0,
+			Filter:         RefFilterSkeleton,
+		}
+		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		if len(spans) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
+		}
+		lines := strings.Split(out, "\n")
+		subPlain := ansi.Strip(lines[1])
+		if !strings.Contains(subPlain, "[SKELETON]") {
+			t.Fatalf("subheader missing [SKELETON]: %q", subPlain)
+		}
+		bodyPlain := ansi.Strip(strings.Join(lines[2:], "\n"))
+		for _, want := range []string{"[~]", "Clara", "Blackwood Station", `"Stay close."`, `"We leave at dawn,"`} {
+			if !strings.Contains(bodyPlain, want) {
+				t.Fatalf("skeleton body missing %q in:\n%s", want, bodyPlain)
+			}
+		}
+		for _, forbidden := range []string{"frosted", "lantern", "answered"} {
+			if strings.Contains(bodyPlain, forbidden) {
+				t.Fatalf("skeleton body should collapse narrative word %q:\n%s", forbidden, bodyPlain)
+			}
+		}
+	})
+
+	t.Run("dialogue filter", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:            RefTabProse,
+			Resolved:       resolved,
+			LivePlain:      livePlain,
+			AutoSync:       true,
+			Layers:         DefaultLayers(),
+			MentionsByPara: mentionsByPara,
+			Focused:        true,
+			SceneIdx:       0,
+			Filter:         RefFilterDialogue,
+		}
+		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		if len(spans) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
+		}
+		lines := strings.Split(out, "\n")
+		subPlain := ansi.Strip(lines[1])
+		if !strings.Contains(subPlain, "[DIALOGUE]") {
+			t.Fatalf("subheader missing [DIALOGUE]: %q", subPlain)
+		}
+		bodyPlain := ansi.Strip(strings.Join(lines[2:], "\n"))
+		for _, want := range []string{
+			"[Clara · Blackwood Station]",
+			`"Stay close."`,
+			"[~]",
+			"[Clara]",
+			`"We leave at dawn,"`,
+		} {
+			if !strings.Contains(bodyPlain, want) {
+				t.Fatalf("dialogue body missing %q in:\n%s", want, bodyPlain)
+			}
+		}
+		if strings.Contains(bodyPlain, "lantern") {
+			t.Fatalf("dialogue body should collapse narrative-only paragraph:\n%s", bodyPlain)
+		}
+	})
+
+	t.Run("diff enabled with skeleton filter suspends inline diff but keeps subheader stats", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:            RefTabProse,
+			Resolved:       resolved,
+			LivePlain:      livePlain,
+			DiffEnabled:    true,
+			AutoSync:       true,
+			Layers:         DefaultLayers(),
+			MentionsByPara: mentionsByPara,
+			Focused:        true,
+			SceneIdx:       0,
+			Filter:         RefFilterSkeleton,
+		}
+		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		if len(spans) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
+		}
+		lines := strings.Split(out, "\n")
+		subPlain := ansi.Strip(lines[1])
+		for _, want := range []string{"→", "[SKELETON]", "[DIFF]", "[SYNC]"} {
+			if !strings.Contains(subPlain, want) {
+				t.Fatalf("subheader missing %q: %q", want, subPlain)
+			}
+		}
+		bodyRaw := strings.Join(lines[2:], "\n")
+		hasStrike := strings.Contains(bodyRaw, ";9m") ||
+			strings.Contains(bodyRaw, "\x1b[9;") ||
+			strings.Contains(bodyRaw, ";9;")
+		if hasStrike {
+			t.Fatalf("filtered body must suspend inline diff strikethrough")
+		}
+		bodyPlain := ansi.Strip(bodyRaw)
+		if !strings.Contains(bodyPlain, "[~]") {
+			t.Fatalf("expected skeleton body with [~], got:\n%s", bodyPlain)
+		}
+		if strings.Contains(bodyPlain, "frosted") || strings.Contains(bodyPlain, "flickered") {
+			t.Fatalf("expected filtered skeleton body instead of raw baseline diff:\n%s", bodyPlain)
+		}
+	})
+}
