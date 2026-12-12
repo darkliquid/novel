@@ -17,12 +17,13 @@ Never count links, timelines, or setups manually before running `novel`'s built-
   - `novel overview --json` (check `writePolicy`, chapters, series `sharedBibleRoot`, linked settings)
   - `novel setting check --scan-prose --format json` (when linked to one or more settings: deterministic geography, `canonLock`, cross-setting conflict, name-collision, and denylist checks across all linked settings)
   - `novel edit-tools triage --view audit` (grouped link, uncarded noun, and meta-leak audit)
-  - `novel audit --json` (full Story Bible & entity hygiene audit)
+  - `novel audit --pos --json` (full Story Bible & entity hygiene audit; `--pos` catches sentence-initial uncarded proper nouns while suppressing shouted ALL-CAPS)
+  - `novel scene beats <scene-ref>` (low-token deterministic SVO + Story Bible + verbatim dialogue beats for rapid event/timeline verification across chapters)
   - `novel edit-tools triage --view forensic --section timeline` (chronological date/elapsed/age extraction ledger)
   - `novel edit-tools triage --view forensic --section head-hops` (POV interiority boundary checks)
   - `novel viz setups` and `novel viz matrix` (setup/payoff chains and entity presence matrix)
   - `novel outline audit` (if an outline framework is active)
-- **MCP:** `project_overview`, `setting_info`, `setting_check`, `setting_audit_dossier`, `audit_project`, `forensic_lint`, `visualize_graph`
+- **MCP:** `project_overview`, `scene_beats`, `setting_info`, `setting_check`, `setting_audit_dossier`, `audit_project`, `forensic_lint`, `visualize_graph`
 
 Load canon via `novel note list` / `novel note get <id>` / `novel search` (and `novel series` / `setting_info` if part of a multi-book series or shared setting).
 

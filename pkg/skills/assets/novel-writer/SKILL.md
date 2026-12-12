@@ -12,7 +12,7 @@ Use this skill whenever working inside a `novel` / external-editor-compatible no
 - **MCP:** `project_overview` (inspect `writePolicy`, `activeAuthor`, `sync`, `openSyncConflicts`, `series`, `sharedBibleRoot`, and `workflowHints`)
 
 Enforce `writePolicy` before mutating anything:
-- `ask`: Read-only by default. Use `list_*` / `search_hybrid` / `get_drafting_context` / `get_stats` / `lint_prose` and propose changes rather than mutating prose.
+- `ask`: Read-only by default. Use `list_*` / `search_hybrid` / `get_drafting_context` / `scene_beats` / `get_stats` / `lint_prose` and propose changes rather than mutating prose.
 - `comment-only`: Non-destructive annotations allowed (`add_comment`, `resolve_comment`); never rewrite prose directly.
 - `autonomous`: Full prose, Bible, outline, sync, and snapshot mutations allowed under cooperative locks and ETag (`expectedHash`) checks.
 
@@ -39,8 +39,8 @@ Enforce `writePolicy` before mutating anything:
 ## 5. Workflow Routing
 - **Outlining & Story Bible design:** load `novel-architect`.
 - **Drafting or expanding scenes:** load `novel-drafter` (and `novel-prose-hygiene` for positive drafting defaults); use `novel edit-tools export-dir` / `sync-dir` for multi-chapter Markdown batches.
-- **Structural, pacing, or continuity audits:** load `novel-dev-editor` and use `novel edit-tools triage --view all` / `scan` / `patch-sheets`.
-- **Prose polish, dialogue tightening, & de-AI forensic checks:** load `novel-line-editor` and run `novel edit-tools triage --view forensic` / `novel lint forensic` / `forensic_lint` (see `novel-prose-hygiene` `references/forensic-audit-gate.md`).
+- **Structural, pacing, or continuity audits:** load `novel-dev-editor` and use `novel edit-tools triage --view all` / `scan` / `patch-sheets`, `novel scene beats <ref>` (MCP `scene_beats`), `novel stats --pos`, and `novel audit --pos`.
+- **Prose polish, dialogue tightening, & de-AI forensic checks:** load `novel-line-editor` and run `novel lint --pos`, `novel edit-tools scan --pos` / `--pos-preset`, `novel edit-tools triage --view forensic` / `novel lint forensic` / `forensic_lint` (see `novel-prose-hygiene` `references/forensic-audit-gate.md`).
 - **Standalone prose hygiene & anti-tell reference:** load `novel-prose-hygiene`.
 - **Style profiling & voice capture:** load `novel-voice-study`.
 - **Multi-mode critique passes (developmental, reader, cold-read, adversarial, personas, comprehensive, or parallel swarm):** load `novel-critique` (and `references/critique-modes.md`).
@@ -50,4 +50,4 @@ Enforce `writePolicy` before mutating anything:
 - **Sequential reader-experience read-through, immersion breaks, & reader-trust QA:** load `novel-qa-experience`.
 - **Qualitative line-editing, style-drift/pastiche checks, & tiered AI-writing QA:** load `novel-qa-prose` (and `references/ai-writing-patterns.md` / `references/good-prose.md`).
 - **Shared Settings & Name Governance:** use `novel setting` (`init`, `build`, `info`, `list`, `register`, `add`, `remove`, `promote`, `demote`, `snapshot`, `check`, `audit-dossier`, `fix`), `novel names` (`list`, `lookup`, `available`, `collisions`, `denylist`, `exceptions`), and `novel note alias` (`add`, `remove`) — or MCP tools `setting_info`, `setting_build`, `setting_add`, `setting_promote`, `setting_check`, `setting_audit_dossier`, `setting_fix`, `names_list`, `names_lookup`, `names_collisions`, `denylist_manage`, and `denylist_check` (see `novel-architect`, `novel-qa-continuity`, and `novel-atelier`).
-- **Importing EPUB/Markdown/MondoWrite, manuscript-wide renames, batch replacements, snapshots, multi-author sync, comments triage, & visual prompts:** load `novel-atelier`.
+- **Importing EPUB/Markdown/MondoWrite (`--ner` Bible derivation), manuscript-wide renames, batch replacements, snapshots, multi-author sync, comments triage, & visual prompts:** load `novel-atelier`.

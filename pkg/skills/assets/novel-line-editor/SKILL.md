@@ -7,7 +7,7 @@ description: Run fiction craft checks, de-AI prose linting (native + Vale NovelC
 
 ## 1. Lint With Dialogue Masking First
 Always separate narrator voice from character dialogue before flagging filter words, adverbs, or buzzwords:
-- **CLI:** `novel lint --scene <ref> --json` (add `--include-dialogue` to check dialogue too; `--no-vale` skips Vale)
+- **CLI:** `novel lint --scene <ref> --json` (add `--pos` for pure-Go POS craft checks: tense drift, passive voice, progressive crutches, `VBG`/`RB`/`IN` syntactic opener runs, true POS adverbs/1k, 3+ adjective stacks, adverbial dialogue tags; `--include-dialogue` checks dialogue too; `--no-vale` skips Vale)
 - **MCP:** `lint_prose`
 
 `novel` runs two complementary layers:
@@ -28,7 +28,7 @@ After per-scene `novel lint` and `novel stats --granularity scene --format json`
   - `novel edit-tools triage --view forensic --rule participial_tails --limit 25` (per-chapter breakdown + examples for one rule)
   - `novel edit-tools triage --view forensic --section openings` (single dossier slice: `openings | weather | ngrams | motifs | head-hops | timeline`)
 - **Full CLI:** `novel lint forensic --json` (add `--rule <id>` to drill into one metric, `--fail-on fail` for gate enforcement, or `--dump-rules` / `--rules <path>` for custom or non-English YAML rule packs)
-- **Punctuation & banned-term scan:** `novel edit-tools scan --check-punctuation --term <stale-or-banned-name> --fail-on-match`
+- **Punctuation, POS & banned-term scan:** `novel edit-tools scan --check-punctuation --term <stale-or-banned-name> --fail-on-match`, or targeted POS scans via `novel edit-tools scan --pos <tag>` and `novel edit-tools scan --pos-preset <passive|progressive|vbg-opener|adverb-tag>`
 - **Optional incidental proper-noun pass:** `novel names collisions --scan-prose` / `novel names denylist check --scan-prose` (MCP: `names_collisions`, `denylist_check` with `scan_prose: true`) to catch uncarded street, shop, or minor-character names that collide across books or hit active denylists.
 - **MCP:** `forensic_lint`
 - **Workflow reference:** `novel-prose-hygiene`'s [`references/forensic-audit-gate.md`](../novel-prose-hygiene/references/forensic-audit-gate.md)

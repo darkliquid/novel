@@ -339,7 +339,7 @@ novel link brandon-lee north-pier --category location --label "often patrols"
 Characters don't need to be called by their canonical full name in every paragraph:
 - **Zero-markup alias matching:** Declare `aliases` (e.g., `"Brandon"`, `"Courier"`) and `contextualAliases` (matched only when the character is active in the scene's cast/POV or explicitly mentioned nearby). An Aho-Corasick trie scans prose linearly.
 - **Explicit links in Markdown:** Write `[[brandon-lee|the courier]]` or `[[brandon-lee]]`; on save into NEO HTML it becomes `<span data-entity="character:brandon-lee">the courier</span>`.
-- **Hygiene audit:** `novel audit` detects unresolved `[[links]]`, leaked `secret` meta-cards, unlinked raw pipes, orphan cards with no edges, and recurring proper nouns that aren't in your Story Bible yet.
+- **Hygiene audit:** `novel audit` detects unresolved `[[links]]`, leaked `secret` meta-cards, unlinked raw pipes, orphan cards with no edges, and recurring proper nouns that aren't in your Story Bible yet. Pass `novel audit --pos` to also catch sentence-initial uncarded proper nouns while suppressing shouted ALL-CAPS words.
 
 ### 3. Multi-Book Series & Shared World Bible
 
@@ -385,6 +385,7 @@ Agents can assign scenes to beats (`assign_outline_beat`) and track dramaturgy m
 
 - **`novel search "<query>"`**: Combines SQLite FTS5 BM25 lexical search + 384-dim cosine vector similarity + 1-hop Story Bible graph expansion merged with Reciprocal Rank Fusion (RRF). Rebuilds `.novel/index.db` incrementally via `xxhash64` content hashes.
 - **`novel context --scene 2.1 --tail-words 300 --rag-top-k 5`**: Assembles a compact, token-budgeted drafting packet (target scene sheet, trailing prose from previous scene, active Bible notes, open editorial comments, and relevant RAG passages) so agents never bloat their context window reading the entire book.
+- **`novel scene beats <scene-ref>`** *(MCP: `scene_beats`)*: Extracts deterministic, zero-LLM SVO action beats anchored to Story Bible entities alongside verbatim dialogue for rapid low-token pacing and continuity inspection.
 
 ### 6. Multi-Granularity Readability, Stylometrics & Comparisons
 
@@ -403,10 +404,10 @@ novel stats --granularity act --format json
 novel stats --granularity scene --format csv --out scenes.csv
 novel stats --granularity chapter --format tsv --out chapters.tsv
 
-# Scene-to-scene (or chapter-to-chapter) sequential trajectory deltas
+# Scene-to-scene (or chapter-to-chapter) sequential trajectory deltas (add --pos for POS deltas)
 novel stats trajectory --granularity scene --format csv --out scene-deltas.csv
 
-# Compare snapshots over time (earliest, latest, snapshot name, or working tree)
+# Compare snapshots over time (earliest, latest, snapshot name, or working tree; add --pos for POS deltas)
 novel stats compare --from earliest --to working --granularity chapter
 ```
 
@@ -415,11 +416,14 @@ novel stats compare --from earliest --to working --granularity chapter
 `novel lint` masks out quoted dialogue by default (unless `--include-dialogue` is passed) so character speech patterns aren't falsely flagged for narrator issues:
 
 - **Native diagnostics:** Filter verbs (`saw`, `felt`, `heard`, `realized`), `-ly` adverbs and dialogue tags, weak modifiers, repeated sentence openers, punctuation anomalies, stylometric fingerprints, and AI-tell clichés/buzzwords.
+- **Opt-In Pure-Go POS Craft Checks (`novel lint --pos`):** Uses the shared `pkg/nlp` (`prose/v2`) tagger with dialogue masking to flag accidental **tense drift** (`VBD` vs `VBP`/`VBZ` against `Pitch.Tense` or dominant tense), **passive voice** (`be` + `VBN`), **progressive crutches** (`was`/`were` + `VBG`), **syntactic opener runs** (`>=3` consecutive `VBG` participial, `RB` adverb, or `IN` prepositional openers), true POS adverbs/1k, 3+ adjective stacks, and adverbial dialogue tags.
 - **Embedded Vale (`NovelCraft` + `AITells`):** 12 YAML rule suites shipped directly inside the binary and extracted to `.novel/vale/` automatically when `vale` is installed.
 - **Deterministic Forensic Audit Gate (`novel lint forensic`):** Runs entirely offline (zero AI, pure-Go Snowball stemming across ~20 languages + declarative YAML rule packs) to audit **17 manuscript-wide quantitative ceilings** (with cut budgets, ranked scene/paragraph hotspots, Story-Bible Gazetteer disambiguation, and `.novel/forensic.yaml` justified scene exemptions) plus **6 qualitative dossiers** (chapter opener/closer line-up, weather monoculture map, top-30 Bible-masked content 2/3-grams, motif recurrence tracker, POV head-hop heuristic, and chronological timeline/age ledger).
 
 ```bash
 novel lint                          # Full manuscript, narrator prose only
+novel lint --pos                    # Include pure-Go POS craft checks (tense drift, passive, VBG openers)
+novel edit-tools scan --pos-preset passive   # Scan by POS preset (passive|progressive|vbg-opener|adverb-tag) or --pos <tag>
 novel lint --scene 1 --json         # Single scene, structured JSON output
 novel lint --include-dialogue       # Check inside dialogue too
 novel lint forensic                 # Full deterministic forensic audit gate + 6 dossiers
@@ -470,12 +474,12 @@ novel viz matrix     # Markdown table of character presence across chapters
 Derive structured novels from unstructured prose—or export clean manuscripts cleanly:
 
 ```bash
-# Import EPUB or giant Markdown (auto-splits chapters/scenes + derives Bible notes, aliases & co-occurrence edges)
-novel import epub book.epub ./my-novel --derive-bible --min-mentions 2 --link-prose
-novel import markdown manuscript.md ./my-novel --derive-bible
+# Import EPUB or giant Markdown (auto-splits chapters/scenes + derives Bible notes; add --ner for NER type classification)
+novel import epub book.epub ./my-novel --derive-bible --ner --min-mentions 2 --link-prose
+novel import markdown manuscript.md ./my-novel --derive-bible --ner
 
-# Run Story Bible & link derivation anytime on an existing project
-novel note derive --min-mentions 2 --link-prose
+# Run Story Bible & link derivation anytime on an existing project (--ner maps PERSON/GPE/LOC/FAC/ORG)
+novel note derive --ner --min-mentions 2 --link-prose
 
 # Export manuscript or Story Bible compendium to Markdown
 novel export markdown ./manuscript-export.md
@@ -622,7 +626,7 @@ novel names exceptions list @aethelgard
 ## Development
 
 ```bash
-mise install      # Install pinned go (1.27.4), golangci-lint (2.15.0), vale (3.24.0)
+mise install      # Install pinned go (1.27.5), golangci-lint (2.15.0), vale (3.24.0)
 mise run fmt      # Format all Go sources
 mise run lint     # Strict golangci-lint v2 check
 mise run vuln     # Run govulncheck vulnerability scan

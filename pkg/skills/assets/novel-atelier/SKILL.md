@@ -7,10 +7,11 @@ description: Manage manuscript imports (EPUB, Markdown, MondoWrite), Story Bible
 
 ## 1. Import & Derive Existing Manuscripts
 Bring existing drafts into NEO-compatible projects and automatically extract Story Bible entities and co-occurrence links:
-- **EPUB:** `novel import epub draft.epub ./my-novel --derive-bible`
-- **Giant Markdown:** `novel import markdown manuscript.md ./my-novel --derive-bible --link-prose`
+- **EPUB:** `novel import epub draft.epub ./my-novel --derive-bible --ner` (`--ner` pre-classifies `PERSON`→`character`, `GPE`/`LOC`/`FAC`→`location`, `ORG`→`faction`)
+- **Giant Markdown:** `novel import markdown manuscript.md ./my-novel --derive-bible --ner --link-prose`
 - **MondoWrite:** `novel import mondowrite ./mondo-dir ./my-novel`
-- **Re-derive / enrich an existing project:** `novel note derive --min-mentions 2 --link-prose` or MCP `derive_bible`
+- **Re-derive / enrich an existing project:** `novel note derive --ner --min-mentions 2 --link-prose` or MCP `derive_bible`
+- **Hygiene audit (with POS proper-noun detection):** `novel audit --pos` (catches sentence-initial uncarded proper nouns while suppressing shouted ALL-CAPS words)
 - **Enroll imported manuscripts into a shared setting:** run `novel setting build <setting-dir> --from <book-or-series>` (MCP: `setting_build`) to create a setting with a non-destructive candidate & conflict report, or `novel setting add <setting-dir> <book-or-series>` (MCP: `setting_add`) to link into an existing setting with a preflight compatibility check.
 
 ## 2. Triage Comments & Version History
@@ -47,5 +48,5 @@ Avoid writing one-off Python or shell scripts for bulk manuscript housekeeping�
 - **Batch scene-sheet updates (`scenes/*.json`):**
   - `novel edit-tools patch-sheets --spec sheets.yaml --dry-run` (supports `synopsis_append`, `add_cast`, `remove_cast`)
 - **Exhaustive scan & compact triage:**
-  - `novel edit-tools scan --scope all --term <banned-or-stale> --check-punctuation --word-counts --openings --fail-on-match`
+  - `novel edit-tools scan --scope all --term <banned-or-stale> --check-punctuation --word-counts --openings --fail-on-match` (also supports `--pos <tag>` and `--pos-preset <passive|progressive|vbg-opener|adverb-tag>`)
   - `novel edit-tools triage --view all` (or `--view forensic|audit|stats`, `--rule <id>`, `--section openings|weather|ngrams|motifs|head-hops|timeline`)

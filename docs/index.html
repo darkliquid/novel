@@ -1275,7 +1275,7 @@
             <div>
               <h3 class="subhead">Pure distraction-free terminal craft — no LLM keys, no network</h3>
               <p>
-                Use <strong>novel</strong> strictly as an offline literary studio, e-reader publisher, and deterministic craft workbench. Strict modal controls give you centered typewriter scrolling, Zen mode (<kbd>Space l z</kbd>), Quick Review triage (<kbd>v</kbd> with <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd> tags plus <kbd>c</kbd> comments &amp; <kbd>r</kbd> resolve), in-place paragraph editing (<kbd>i</kbd>), <strong>Dual-Pane Full-Scene &amp; Clean-Sheet Rewrites</strong> (<kbd>Space r w</kbd> / <kbd>Space r c</kbd>) with word-level baseline diffs, a 3-column Act Corkboard, snapshot trends, and global <kbd>Ctrl+P</kbd> fuzzy search.
+                Use <strong>novel</strong> strictly as an offline literary studio, e-reader publisher, and deterministic craft workbench. Strict modal controls give you centered typewriter scrolling, Zen mode (<kbd>Space l z</kbd>), Quick Review triage (<kbd>v</kbd> with <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd> tags plus <kbd>c</kbd> comments &amp; <kbd>r</kbd> resolve), in-place paragraph editing (<kbd>i</kbd>), <strong>Dual-Pane Full-Scene &amp; Clean-Sheet Rewrites</strong> (<kbd>Space r w</kbd> / <kbd>Space r c</kbd>) with word-level baseline diffs and pure-Go <strong>Lo-Fi Reference Filters</strong> (<kbd>Space r f</kbd>: <code>Blur</code>, <code>Masked</code>, SVO <code>Beats</code>), a 3-column Act Corkboard, snapshot trends, and global <kbd>Ctrl+P</kbd> fuzzy search.
               </p>
               <ul>
                 <li>Toggle margin layers cleanly via <kbd>Space l</kbd>: entities (<kbd>e</kbd>), attribution (<kbd>a</kbd>), comments (<kbd>c</kbd>), tags (<kbd>t</kbd>), craft lint (<kbd>l</kbd>), or keep legacy single-key bindings with <code>--keymap classic</code>.</li>
@@ -1395,6 +1395,7 @@ $ novel studio layout tmux --preset full --agent shell -o ./studio-full.sh
 # Manual single-pane Follow coordination (6 views)
 $ novel studio manuscript
 $ novel studio reference --compare auto --diff
+$ novel studio reference --filter beats
 $ novel studio bible
 $ novel studio stats</code></pre>
             </div>
@@ -1478,8 +1479,8 @@ $ novel studio stats</code></pre>
         <article class="specimen-card">
           <img src="./assets/13-dual-pane-rewrite.png" width="1428" height="708" alt="Dual-Pane Rewrite split view with Left Reference Pane showing 1 Prose, 2 Feedback, 3 Context tabs, inline word-level DIFF and semantic SYNC badges alongside the live right Manuscript pane.">
           <div class="specimen-body">
-            <h3>6. Dual-Pane Rewrite &amp; Word Diff (<kbd>Space r s</kbd>, <kbd>Space r d</kbd>)</h3>
-            <p>Compare baseline snapshots or <code>pre-edit</code> versions side-by-side with pure-Go inline word diffing (<code>[DIFF]</code>), semantic paragraph auto-sync (<code>[SYNC]</code>), feedback triage, and Curated Darlings.</p>
+            <h3>6. Dual-Pane Rewrite, Word Diff &amp; Lo-Fi Filters (<kbd>Space r s</kbd>, <kbd>Space r d</kbd>, <kbd>Space r f</kbd>)</h3>
+            <p>Compare baseline snapshots or <code>pre-edit</code> versions side-by-side with pure-Go inline word diffing (<code>[DIFF]</code>), semantic paragraph auto-sync (<code>[SYNC]</code>), POS-powered <strong>Lo-Fi Reference Filters</strong> (<code>[BLUR]</code>, <code>[MASKED]</code>, and SVO+dialogue <code>[BEATS]</code> anchored to your Story Bible), feedback triage, and Curated Darlings.</p>
           </div>
         </article>
 
@@ -1503,7 +1504,7 @@ $ novel studio stats</code></pre>
           <img src="./assets/08-stats-overview.png" width="1428" height="708" alt="Stats Overview panel displaying Readability metrics, scrollable Chapter Pacing bars, 2D Attribution breakdown table, and Review Health.">
           <div class="specimen-body">
             <h3>9. Telemetry &amp; Attribution Dashboard (<kbd>Space v s</kbd>)</h3>
-            <p>Flesch-Kincaid, ARI, Coleman-Liau, MATTR-100 lexical diversity, dialogue share, scrollable chapter pacing bars (<kbd>x</kbd>), and exact Author &times; Human/AI tables.</p>
+            <p>Flesch-Kincaid, ARI, Coleman-Liau, MATTR-100 lexical diversity, dialogue share, opt-in <code>novel stats --pos</code> POS texture (<code>ModifierRatio</code>, <code>PassivePer1K</code>, opener mix &amp; trajectory/compare deltas), scrollable chapter pacing bars (<kbd>x</kbd>), and exact Author &times; Human/AI tables.</p>
           </div>
         </article>
 
@@ -1580,7 +1581,7 @@ $ novel viz matrix</code></pre>
             Counting manuscript-wide stylistic tics by eye—or asking an LLM to approximate frequencies across 80,000 words—is slow, noisy, and primes the very clichés you are trying to remove. <strong><code>novel lint forensic</code></strong> (and the read-only MCP tool <code>forensic_lint</code>) runs a pure-Go, zero-CGO deterministic scanner powered by declarative YAML rule packs, 19 Snowball stemmers, configurable quote-pair masking, and your Story Bible <code>Gazetteer</code>.
           </p>
           <p>
-            In milliseconds, it audits <strong>17 manuscript-wide quantitative ceilings</strong> with exact cut budgets (<code>hitsToCeiling</code> / <code>hitsToTarget</code>), weighted scene &amp; paragraph hotspots, and <strong>6 qualitative dossiers</strong>, plus a 5-item semantic judgment checklist—and exits non-zero with <code>--fail-on fail</code> (or <code>warn</code>) for CI and pre-publish gates.
+            In milliseconds, it audits <strong>17 manuscript-wide quantitative ceilings</strong> with exact cut budgets (<code>hitsToCeiling</code> / <code>hitsToTarget</code>), weighted scene &amp; paragraph hotspots, and <strong>6 qualitative dossiers</strong>, plus a 5-item semantic judgment checklist—and exits non-zero with <code>--fail-on fail</code> (or <code>warn</code>) for CI and pre-publish gates. Pair it with <strong><code>novel lint --pos</code></strong> (tense drift, passive voice, progressive crutches, consecutive <code>VBG</code>/<code>RB</code>/<code>IN</code> openers, adjective stacks, adverbial dialogue tags), <strong><code>novel edit-tools scan --pos-preset</code></strong>, <strong><code>novel audit --pos</code></strong>, and zero-LLM <strong><code>novel scene beats</code></strong> (MCP <code>scene_beats</code>).
           </p>
         </div>
 
@@ -1591,7 +1592,14 @@ $ novel viz matrix</code></pre>
             </button>
             <span class="copy-tip" role="status"></span>
           </span>
-          <pre class="code-block" tabindex="0"><code id="code-forensic-cli"># Full scorecard, hotspots, and 6 dossiers
+          <pre class="code-block" tabindex="0"><code id="code-forensic-cli"># Pure-Go POS craft, preset scan, POS telemetry, hygiene &amp; zero-LLM beats
+$ novel lint --pos --scene 1
+$ novel edit-tools scan --pos-preset passive
+$ novel stats --pos --granularity chapter
+$ novel audit --pos
+$ novel scene beats 1
+
+# Full scorecard, hotspots, and 6 dossiers
 $ novel lint forensic
 $ novel lint forensic --json
 
@@ -2476,7 +2484,7 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
               <th>EPUB 3/2 &amp; Series Omnibus</th>
               <td data-label="Direction">Bidirectional Import / Export</td>
               <td data-label="Preserves">Chapters/scenes, 6 font presets, embedded <code>@font-face</code>, drop caps, covers &amp; hierarchical TOC</td>
-              <td data-label="Notes">Import with <code>--derive-bible</code>; export single books or <code>series export epub</code> omnibuses.</td>
+              <td data-label="Notes">Import with <code>--derive-bible --ner</code>; export single books or <code>series export epub</code> omnibuses.</td>
             </tr>
             <tr>
               <th>KOReader Annotations</th>
@@ -2488,7 +2496,7 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
               <th>Markdown Trees</th>
               <td data-label="Direction">Bidirectional Import / Export</td>
               <td data-label="Preserves">Clean Markdown chapters, scene breaks, Story Bible compendium</td>
-              <td data-label="Notes">Run <code>novel import markdown --derive-bible</code> or <code>novel export markdown</code> / <code>bible</code>.</td>
+              <td data-label="Notes">Run <code>novel import markdown --derive-bible --ner</code>, <code>novel note derive --ner</code>, or <code>novel export markdown</code> / <code>bible</code>.</td>
             </tr>
             <tr>
               <th>Graphviz, Mermaid &amp; Data</th>
@@ -2537,7 +2545,7 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
                   <tr><th><kbd>:</kbd> (Command Bar)</th><td data-label="Mode"><code>COMMAND</code></td><td data-label="Action">Jumps (<code>ch2</code>, <code>2.1</code>, <code>#5</code>, <code>act2</code>, <code>p8</code>, <code>slow</code>) &amp; commands (<code>:split</code>, <code>:rewrite</code>, <code>:clean</code>, <code>:compare auto</code>, <code>:diff</code>, <code>:w</code>, <code>:q!</code>, <code>:theme:nord</code>)</td></tr>
                   <tr><th><kbd>Space v</kbd> + <kbd>m</kbd>/<kbd>b</kbd>/<kbd>o</kbd>/<kbd>s</kbd>/<kbd>f</kbd>/<kbd>r</kbd></th><td data-label="Mode">Which-Key · Views</td><td data-label="Action">Switch views: Manuscript, Story Bible, Outline, Stats, Search, standalone Reference (<code>6:Ref</code>), or left-click top tabs</td></tr>
                   <tr><th><kbd>Space l</kbd> + <kbd>e</kbd>/<kbd>a</kbd>/<kbd>c</kbd>/<kbd>t</kbd>/<kbd>l</kbd>/<kbd>z</kbd>/<kbd>s</kbd>/<kbd>w</kbd>/<kbd>f</kbd></th><td data-label="Mode">Which-Key · Layers</td><td data-label="Action">Toggle Entities, Attribution, Comments, Tags, Lint, Zen, Spine Rail, cycle width (<code>80&rarr;120&rarr;full</code>, <kbd>+</kbd>/<kbd>-</kbd>), Follow</td></tr>
-                  <tr><th><kbd>Space r</kbd> + <kbd>s</kbd>/<kbd>w</kbd>/<kbd>c</kbd>/<kbd>d</kbd>/<kbd>y</kbd>/<kbd>b</kbd>/<kbd>k</kbd></th><td data-label="Mode">Which-Key · Rewrite</td><td data-label="Action">Toggle Dual-Pane Split, Full-Scene Rewrite, Clean-Sheet Rewrite, Word Diff, Auto-Sync, Cycle Baseline, Stash ¶ to Darlings, tabs <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd></td></tr>
+                  <tr><th><kbd>Space r</kbd> + <kbd>s</kbd>/<kbd>w</kbd>/<kbd>c</kbd>/<kbd>d</kbd>/<kbd>y</kbd>/<kbd>b</kbd>/<kbd>f</kbd>/<kbd>k</kbd></th><td data-label="Mode">Which-Key · Rewrite</td><td data-label="Action">Toggle Dual-Pane Split, Full-Scene Rewrite, Clean-Sheet Rewrite, Word Diff, Auto-Sync, Cycle Baseline, Cycle Lo-Fi Filter (<code>Full</code>/<code>Blur</code>/<code>Masked</code>/<code>Beats</code>), Stash ¶ to Darlings, tabs <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd></td></tr>
                   <tr><th><kbd>Ctrl+H</kbd> / <kbd>Ctrl+L</kbd> · <kbd>1</kbd>–<kbd>3</kbd>, <kbd>d</kbd>, <kbd>y</kbd>, <kbd>[</kbd>/<kbd>]</kbd>, <kbd>r</kbd></th><td data-label="Mode">Reference Pane</td><td data-label="Action">Focus Left Reference / Right Manuscript pane (or click); switch <code>1·Prose</code>/<code>2·Feedback</code>/<code>3·Context</code>, toggle diff/sync, cycle baseline, resolve feedback</td></tr>
                   <tr><th><kbd>i</kbd> · <kbd>o</kbd>/<kbd>O</kbd> · <kbd>Ctrl+S</kbd> · <kbd>Esc</kbd></th><td data-label="Mode"><code>INSERT</code></td><td data-label="Action">In-place paragraph/form editor, insert ¶ below/above, save (<kbd>Ctrl+S</kbd>), format (<kbd>Ctrl+B</kbd>/<kbd>Ctrl+T</kbd>); <kbd>Esc</kbd> pauses scene rewrites as <code>[MODIFIED]</code> (<kbd>Space b w</kbd>/<kbd>x</kbd>)</td></tr>
                   <tr><th><kbd>v</kbd> + <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd>/<kbd>c</kbd>/<kbd>r</kbd>/<kbd>x</kbd> · <kbd>n</kbd>/<kbd>p</kbd></th><td data-label="Mode"><code>REVIEW</code></td><td data-label="Action">Quick Review: tag <code>SLOW</code> (<kbd>s</kbd>), <code>CONFUSING</code> (<kbd>u</kbd>), <code>CLUNKY</code> (<kbd>y</kbd>), comment (<kbd>c</kbd>), resolve (<kbd>r</kbd>), clear (<kbd>x</kbd>), step tags (<kbd>n</kbd>/<kbd>p</kbd>); <kbd>Esc</kbd>/<kbd>v</kbd> exits</td></tr>
@@ -2582,13 +2590,14 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
 Commands:
   asset        Link media assets and assemble visual prompts
   attribution  Inspect 2-dimensional (Author x Mode: human/ai) word attribution
-  audit        Audit link hygiene, uncarded proper nouns, meta-card leaks, and orphan cards
+  audit        Audit link hygiene, uncarded proper nouns (--pos for sentence-initial), meta-card leaks, and orphan cards
   chapter      Manage chapters (list, create, read)
   clean        Sanitize chapters, Bible notes, sheets, comments, and manifest of invisible/anomalous UTF-8 characters
   comment      Manage multi-granularity editorial todos, margin comments, and KOReader sync (import)
   config       Inspect and update layered config (.novel.json -&gt; ~/.config/novel/config.json -&gt; /etc/novel/config.json)
   context      Build a compact drafting context packet for a scene
   demo         Run demo scenarios (studio TUI showcase and 7-act multi-author workflow)
+  edit-tools   HTML-safe batch rename/replace, POS/punctuation scan (--pos/--pos-preset), triage, and dir sync
   export       Export manuscript (epub, markdown) or Story Bible
   import       Import external novel formats (EPUB, Markdown, NEO, MondoWrite)
   init         Initialize a new NEO-compatible (or Markdown) novel project
@@ -2597,16 +2606,16 @@ Commands:
   lock         Check external locks or manage cooperative agent leases
   mcp          Run the stdio MCP server for the novel project (54 annotated tools)
   names        Inspect cross-book name registries, collisions, denylists, and exceptions
-  note         Manage Story Bible notes (list, get, upsert, delete, derive)
+  note         Manage Story Bible notes (list, get, upsert, delete, derive --ner)
   outline      Manage multi-framework outlines (templates, init, assign, audit)
   overview     Show project overview, chapters, scenes, and word counts
-  scene        Read or write individual scenes
+  scene        Read, write, or extract zero-LLM SVO beats (scene beats) for individual scenes
   search       Hybrid FTS5 + vector similarity + graph search across prose and Bible notes
   series       Manage multi-book series sharing a World Bible, assets, author, and omnibus EPUB export
   setting      Manage shared settings, cross-book continuity checks, and promotion plans
   skills       Inspect or export 14 embedded agent skills (SKILL.md + disclosed references/)
   snapshot     Manage NEO-compatible snapshots and zip backups
-  stats        Compute readability, stylometrics, multi-granularity breakdowns, and exportable comparisons
+  stats        Compute readability, stylometrics (--pos texture), multi-granularity breakdowns, and exportable comparisons
   studio       Launch a focused single-view TUI pane (manuscript|bible|outline|stats|search|reference, keys, layout)
   sync         Snapshot, stamp human edits, and 3-way merge with a shared hub folder or Git remote
   viz          Generate Graphviz DOT, Mermaid, Setup-Payoff, and Presence Matrix visualizations</code></pre>
