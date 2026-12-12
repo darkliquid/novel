@@ -40,10 +40,9 @@ const (
 	DiffKept    = studiocore.DiffKept
 	DiffRemoved = studiocore.DiffRemoved
 
-	RefFilterFull     = lofi.ModeFull
-	RefFilterBlur     = lofi.ModeBlur
-	RefFilterSkeleton = lofi.ModeSkeleton
-	RefFilterDialogue = lofi.ModeDialogue
+	RefFilterFull   = lofi.ModeFull
+	RefFilterBlur   = lofi.ModeBlur
+	RefFilterMasked = lofi.ModeMasked
 
 	kindSyncConflict = studiocore.KindSyncConflict
 )

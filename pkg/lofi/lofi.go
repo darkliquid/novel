@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cespare/xxhash/v2"
+	"github.com/jdkato/prose/v2"
 
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
@@ -20,16 +21,16 @@ import (
 type Mode string
 
 const (
-	ModeFull     Mode = "full"
-	ModeBlur     Mode = "blur"
-	ModeSkeleton Mode = "skeleton"
-	ModeDialogue Mode = "dialogue"
+	ModeFull   Mode = "full"
+	ModeBlur   Mode = "blur"
+	ModeMasked Mode = "masked"
 )
 
 const (
 	blurDot         = "·"
 	collapsedMarker = "[~]"
-	cueSeparator    = " · "
+	quotePrefix     = "Quote"
+	entityRsquo     = "&rsquo;"
 	maxCacheEntries = 64
 )
 
@@ -42,9 +43,9 @@ type ByteSpan struct {
 // Result holds the transformed paragraph text along with remapped Bible mentions
 // and muted mask byte spans.
 type Result struct {
-	Text      string           // Transformed paragraph plain text
-	Mentions  []linker.Mention // Bible mentions remapped to Text byte offsets
-	MaskSpans []ByteSpan       // Byte ranges in Text to render muted ([~], ····, [Entity · Cue])
+	Text      string           // Transformed paragraph plain text.
+	Mentions  []linker.Mention // Bible mentions remapped to Text byte offsets.
+	MaskSpans []ByteSpan       // Byte ranges in Text to render muted ([~] or ····).
 }
 
 // ParseMode parses a user-supplied mode string into a canonical Mode value.
@@ -54,25 +55,21 @@ func ParseMode(raw string) (Mode, error) {
 		return ModeFull, nil
 	case "blur":
 		return ModeBlur, nil
-	case "skeleton":
-		return ModeSkeleton, nil
-	case "dialogue", "script":
-		return ModeDialogue, nil
+	case "masked", "compact":
+		return ModeMasked, nil
 	default:
-		return "", fmt.Errorf("unknown lo-fi mode %q (expected full|blur|skeleton|dialogue)", raw)
+		return "", fmt.Errorf("unknown lo-fi mode %q (expected full|blur|masked)", raw)
 	}
 }
 
-// CycleMode advances to the next lo-fi mode in full -> blur -> skeleton -> dialogue -> full order.
+// CycleMode advances to the next lo-fi mode in full -> blur -> masked -> full order.
 func CycleMode(cur Mode) Mode {
 	switch cur {
 	case ModeFull:
 		return ModeBlur
 	case ModeBlur:
-		return ModeSkeleton
-	case ModeSkeleton:
-		return ModeDialogue
-	case ModeDialogue:
+		return ModeMasked
+	case ModeMasked:
 		return ModeFull
 	default:
 		return ModeBlur
@@ -84,10 +81,8 @@ func (m Mode) Label() string {
 	switch m {
 	case ModeBlur:
 		return "BLUR"
-	case ModeSkeleton:
-		return "SKELETON"
-	case ModeDialogue:
-		return "DIALOGUE"
+	case ModeMasked:
+		return "MASKED"
 	case ModeFull:
 		return ""
 	default:
@@ -107,38 +102,7 @@ func TransformParagraph(
 	seg *forensic.Segmenter,
 	mode Mode,
 ) Result {
-	if strings.TrimSpace(p.PlainText) == "" {
-		return Result{}
-	}
-	if !mode.Active() {
-		return Result{
-			Text:     p.PlainText,
-			Mentions: cloneMentions(mentions),
-		}
-	}
-	if seg == nil {
-		seg = forensic.NewSegmenter(nil, nil)
-	}
-
-	anchors := buildAnchors(p.PlainText, mentions, seg)
-	switch mode {
-	case ModeBlur:
-		return transformBlur(p.PlainText, anchors)
-	case ModeSkeleton:
-		return transformSkeleton(p.PlainText, anchors)
-	case ModeDialogue:
-		return transformDialogue(p.PlainText, anchors)
-	case ModeFull:
-		return Result{
-			Text:     p.PlainText,
-			Mentions: cloneMentions(mentions),
-		}
-	default:
-		return Result{
-			Text:     p.PlainText,
-			Mentions: cloneMentions(mentions),
-		}
-	}
+	return transformParagraphWithModel(p, mentions, seg, nil, mode)
 }
 
 // TransformScene applies the requested lo-fi filter to every paragraph in a scene.
@@ -148,23 +112,18 @@ func TransformScene(
 	seg *forensic.Segmenter,
 	mode Mode,
 ) []Result {
-	if len(paras) == 0 {
-		return nil
+	var model *prose.Model
+	if mode.Active() && len(paras) > 0 {
+		model = loadTaggerModel()
 	}
-	if seg == nil {
-		seg = forensic.NewSegmenter(nil, nil)
-	}
-	out := make([]Result, len(paras))
-	for i, p := range paras {
-		out[i] = TransformParagraph(p, lookupMentions(mentionsByPara, i, p), seg, mode)
-	}
-	return out
+	return transformSceneWithModel(paras, mentionsByPara, seg, model, mode)
 }
 
 // Cache memoizes scene-level lo-fi transformations keyed by xxhash64.
 type Cache struct {
 	mu      sync.Mutex
 	seg     *forensic.Segmenter
+	model   *prose.Model
 	entries map[uint64][]Result
 }
 
@@ -201,8 +160,11 @@ func (c *Cache) TransformScene(
 	if cached, ok := c.entries[key]; ok {
 		return cloneResults(cached)
 	}
+	if mode.Active() && c.model == nil {
+		c.model = loadTaggerModel()
+	}
 
-	res := TransformScene(paras, mentionsByPara, c.seg, mode)
+	res := transformSceneWithModel(paras, mentionsByPara, c.seg, c.model, mode)
 	if len(c.entries) >= maxCacheEntries {
 		clear(c.entries)
 	}
@@ -230,6 +192,483 @@ func (c *Cache) Len() int {
 	return len(c.entries)
 }
 
+func transformSceneWithModel(
+	paras []core.Paragraph,
+	mentionsByPara map[int][]linker.Mention,
+	seg *forensic.Segmenter,
+	model *prose.Model,
+	mode Mode,
+) []Result {
+	if len(paras) == 0 {
+		return nil
+	}
+	if seg == nil {
+		seg = forensic.NewSegmenter(nil, nil)
+	}
+	out := make([]Result, len(paras))
+	for i, p := range paras {
+		out[i] = transformParagraphWithModel(p, lookupMentions(mentionsByPara, i, p), seg, model, mode)
+	}
+	return out
+}
+
+func transformParagraphWithModel(
+	p core.Paragraph,
+	mentions []linker.Mention,
+	seg *forensic.Segmenter,
+	model *prose.Model,
+	mode Mode,
+) Result {
+	if strings.TrimSpace(p.PlainText) == "" {
+		return Result{}
+	}
+	if !mode.Active() {
+		return Result{
+			Text:     p.PlainText,
+			Mentions: cloneMentions(mentions),
+		}
+	}
+	if seg == nil {
+		seg = forensic.NewSegmenter(nil, nil)
+	}
+
+	text := p.PlainText
+	dialogueSpans := seg.FindDialogueSpans(text)
+	cleanMentions := normalizeMentions(text, mentions)
+	posData := buildPOSInput(text, dialogueSpans)
+	tokens := tagAndMapTokens(text, posData, model)
+	classifyTokens(text, tokens, cleanMentions)
+
+	var reps []replacement
+	switch mode {
+	case ModeBlur:
+		reps = buildBlurReplacements(text, tokens)
+	case ModeMasked:
+		reps = buildMaskedReplacements(text, tokens, cleanMentions)
+	case ModeFull:
+		return Result{
+			Text:     text,
+			Mentions: cloneMentions(mentions),
+		}
+	default:
+		return Result{
+			Text:     text,
+			Mentions: cloneMentions(mentions),
+		}
+	}
+
+	return applyReplacements(text, cleanMentions, reps)
+}
+
+func loadTaggerModel() *prose.Model {
+	doc, err := prose.NewDocument("", prose.WithExtraction(false), prose.WithSegmentation(false))
+	if err != nil || doc == nil {
+		return nil
+	}
+	return doc.Model
+}
+
+type placeholderSpan struct {
+	posStart  int
+	posEnd    int
+	origStart int
+	origEnd   int
+}
+
+type posInputData struct {
+	text         string
+	posToOrig    []int
+	placeholders []placeholderSpan
+}
+
+type mappedToken struct {
+	start      int
+	end        int
+	tag        string
+	lower      string
+	isDialogue bool
+	dropped    bool
+}
+
+type replacement struct {
+	start int
+	end   int
+	text  string
+}
+
+func buildPOSInput(text string, dialogueSpans []forensic.ByteSpan) posInputData {
+	var buf strings.Builder
+	buf.Grow(len(text))
+	posToOrig := make([]int, 0, len(text)+1)
+	placeholders := make([]placeholderSpan, 0, len(dialogueSpans))
+
+	cursor := 0
+	for idx, sp := range dialogueSpans {
+		if sp.Start < cursor || sp.Start >= sp.End || sp.End > len(text) {
+			continue
+		}
+		if sp.Start > cursor {
+			appendSanitizedSegment(&buf, &posToOrig, text, cursor, sp.Start)
+		}
+		if buf.Len() > 0 && !isASCIIWhitespace(buf.String()[buf.Len()-1]) {
+			buf.WriteByte(' ')
+			posToOrig = append(posToOrig, sp.Start)
+		}
+
+		phStart := buf.Len()
+		ph := quotePrefix + strconv.Itoa(idx)
+		buf.WriteString(ph)
+		for range len(ph) {
+			posToOrig = append(posToOrig, sp.Start)
+		}
+		phEnd := buf.Len()
+		placeholders = append(placeholders, placeholderSpan{
+			posStart:  phStart,
+			posEnd:    phEnd,
+			origStart: sp.Start,
+			origEnd:   sp.End,
+		})
+
+		if sp.End < len(text) && needsTrailingSpace(text[sp.End]) {
+			buf.WriteByte(' ')
+			posToOrig = append(posToOrig, sp.End)
+		}
+		cursor = sp.End
+	}
+	if cursor < len(text) {
+		appendSanitizedSegment(&buf, &posToOrig, text, cursor, len(text))
+	}
+	posToOrig = append(posToOrig, len(text))
+
+	return posInputData{
+		text:         buf.String(),
+		posToOrig:    posToOrig,
+		placeholders: placeholders,
+	}
+}
+
+func appendSanitizedSegment(buf *strings.Builder, posToOrig *[]int, text string, start, end int) {
+	for i := start; i < end; {
+		if strings.HasPrefix(text[i:end], entityRsquo) {
+			buf.WriteByte('\'')
+			*posToOrig = append(*posToOrig, i)
+			i += len(entityRsquo)
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(text[i:end])
+		switch r {
+		case '\u201c', '\u201d':
+			buf.WriteByte('"')
+			*posToOrig = append(*posToOrig, i)
+		case '\u2018', '\u2019':
+			buf.WriteByte('\'')
+			*posToOrig = append(*posToOrig, i)
+		default:
+			buf.WriteString(text[i : i+sz])
+			for k := range sz {
+				*posToOrig = append(*posToOrig, i+k)
+			}
+		}
+		i += sz
+	}
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+func needsTrailingSpace(b byte) bool {
+	if isASCIIWhitespace(b) {
+		return false
+	}
+	switch b {
+	case '.', ',', ';', ':', '!', '?', ')', ']':
+		return false
+	default:
+		return true
+	}
+}
+
+func tagAndMapTokens(orig string, posData posInputData, model *prose.Model) []mappedToken {
+	if strings.TrimSpace(posData.text) == "" {
+		return nil
+	}
+	opts := []prose.DocOpt{
+		prose.WithExtraction(false),
+		prose.WithSegmentation(false),
+	}
+	if model != nil {
+		opts = append(opts, prose.UsingModel(model))
+	}
+	doc, err := prose.NewDocument(posData.text, opts...)
+	if err != nil || doc == nil {
+		return nil
+	}
+
+	rawTokens := doc.Tokens()
+	mapped := make([]mappedToken, 0, len(rawTokens))
+	posCursor := 0
+	phIdx := 0
+
+	for _, tok := range rawTokens {
+		if tok.Text == "" {
+			continue
+		}
+		rel := strings.Index(posData.text[posCursor:], tok.Text)
+		if rel < 0 {
+			continue
+		}
+		matchStart := posCursor + rel
+		matchEnd := matchStart + len(tok.Text)
+		posCursor = matchEnd
+
+		for phIdx < len(posData.placeholders) && posData.placeholders[phIdx].posEnd <= matchStart {
+			phIdx++
+		}
+		if phIdx < len(posData.placeholders) {
+			ph := posData.placeholders[phIdx]
+			if matchStart < ph.posEnd && matchEnd > ph.posStart {
+				mapped = append(mapped, mappedToken{
+					start:      ph.origStart,
+					end:        ph.origEnd,
+					tag:        tok.Tag,
+					isDialogue: true,
+				})
+				continue
+			}
+		}
+
+		origStart := posData.posToOrig[matchStart]
+		origEnd := posData.posToOrig[matchEnd]
+		if origStart >= origEnd || !isRuneBoundary(orig, origStart) || !isRuneBoundary(orig, origEnd) {
+			continue
+		}
+		mapped = append(mapped, mappedToken{
+			start: origStart,
+			end:   origEnd,
+			tag:   tok.Tag,
+			lower: strings.ToLower(tok.Text),
+		})
+	}
+	return mapped
+}
+
+func classifyTokens(text string, tokens []mappedToken, mentions []linker.Mention) {
+	for i := range tokens {
+		tok := &tokens[i]
+		if tok.isDialogue {
+			continue
+		}
+		if hasMentionOverlap(mentions, tok.start, tok.end) {
+			continue
+		}
+		if isPunctOrSpace(text[tok.start:tok.end]) {
+			continue
+		}
+		if strings.HasPrefix(tok.tag, "JJ") {
+			if !isPredicateAdjective(tokens, i) {
+				tok.dropped = true
+			}
+			continue
+		}
+		if strings.HasPrefix(tok.tag, "RB") && !isKeepAdverb(tok.lower) {
+			tok.dropped = true
+		}
+	}
+}
+
+func isPredicateAdjective(tokens []mappedToken, idx int) bool {
+	for j := idx - 1; j >= 0; j-- {
+		prev := tokens[j]
+		if prev.isDialogue {
+			return false
+		}
+		if prev.dropped && strings.HasPrefix(prev.tag, "RB") {
+			continue
+		}
+		if !prev.dropped && isKeepAdverb(prev.lower) {
+			continue
+		}
+		return isLinkingVerb(prev.lower)
+	}
+	return false
+}
+
+func isLinkingVerb(lower string) bool {
+	switch lower {
+	case "is", "was", "were", "are", "am", "be", "been", "being",
+		"seem", "seems", "seemed",
+		"feel", "feels", "felt",
+		"look", "looks", "looked",
+		"become", "becomes", "became",
+		"remain", "remains", "remained",
+		"stay", "stays", "stayed",
+		"grow", "grows", "grew",
+		"turn", "turns", "turned",
+		"sound", "sounds", "sounded",
+		"appear", "appears", "appeared",
+		"smell", "smells", "smelled",
+		"taste", "tastes", "tasted":
+		return true
+	default:
+		return false
+	}
+}
+
+func isKeepAdverb(lower string) bool {
+	switch lower {
+	case "not", "n't", "never", "no", "neither", "nor",
+		"up", "down", "in", "out", "off", "away", "back", "on", "over",
+		"through", "around", "forward", "ahead", "aside", "apart", "together",
+		"here", "there", "now", "then", "again", "still", "yet", "already":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPunctOrSpace(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasMentionOverlap(mentions []linker.Mention, start, end int) bool {
+	for _, m := range mentions {
+		if m.StartByte >= end {
+			return false
+		}
+		if m.EndByte > start {
+			return true
+		}
+	}
+	return false
+}
+
+func buildBlurReplacements(text string, tokens []mappedToken) []replacement {
+	var reps []replacement
+	for _, tok := range tokens {
+		if !tok.dropped {
+			continue
+		}
+		reps = append(reps, replacement{
+			start: tok.start,
+			end:   tok.end,
+			text:  blurWord(text[tok.start:tok.end]),
+		})
+	}
+	return reps
+}
+
+func buildMaskedReplacements(text string, tokens []mappedToken, mentions []linker.Mention) []replacement {
+	var reps []replacement
+	for _, tok := range tokens {
+		if !tok.dropped {
+			continue
+		}
+		if len(reps) > 0 {
+			prev := &reps[len(reps)-1]
+			if canMergeMaskedGap(text, prev.end, tok.start, mentions) {
+				prev.end = tok.end
+				continue
+			}
+		}
+		reps = append(reps, replacement{
+			start: tok.start,
+			end:   tok.end,
+			text:  collapsedMarker,
+		})
+	}
+	return reps
+}
+
+func canMergeMaskedGap(text string, gapStart, gapEnd int, mentions []linker.Mention) bool {
+	if gapStart > gapEnd {
+		return false
+	}
+	if hasMentionOverlap(mentions, gapStart, gapEnd) {
+		return false
+	}
+	for _, r := range text[gapStart:gapEnd] {
+		if r != ' ' && r != '\t' && r != ',' {
+			return false
+		}
+	}
+	return true
+}
+
+func blurWord(s string) string {
+	var buf strings.Builder
+	buf.Grow(len(s) * len(blurDot))
+	for _, r := range s {
+		switch {
+		case unicode.IsLetter(r), unicode.IsDigit(r), unicode.IsMark(r):
+			buf.WriteString(blurDot)
+		default:
+			buf.WriteRune(r)
+		}
+	}
+	return buf.String()
+}
+
+func applyReplacements(text string, mentions []linker.Mention, reps []replacement) Result {
+	if len(reps) == 0 {
+		return Result{
+			Text:     text,
+			Mentions: cloneMentions(mentions),
+		}
+	}
+
+	var buf strings.Builder
+	buf.Grow(len(text))
+	outMentions := make([]linker.Mention, 0, len(mentions))
+	maskSpans := make([]ByteSpan, 0, len(reps))
+
+	cursor := 0
+	delta := 0
+	mIdx := 0
+
+	for _, rep := range reps {
+		if rep.start > cursor {
+			buf.WriteString(text[cursor:rep.start])
+		}
+		for mIdx < len(mentions) && mentions[mIdx].EndByte <= rep.start {
+			m := mentions[mIdx]
+			m.StartByte += delta
+			m.EndByte += delta
+			m.Candidates = slices.Clone(m.Candidates)
+			outMentions = append(outMentions, m)
+			mIdx++
+		}
+		maskStart := buf.Len()
+		buf.WriteString(rep.text)
+		maskSpans = append(maskSpans, ByteSpan{Start: maskStart, End: buf.Len()})
+		delta += len(rep.text) - (rep.end - rep.start)
+		cursor = rep.end
+	}
+
+	if cursor < len(text) {
+		buf.WriteString(text[cursor:])
+	}
+	for mIdx < len(mentions) {
+		m := mentions[mIdx]
+		m.StartByte += delta
+		m.EndByte += delta
+		m.Candidates = slices.Clone(m.Candidates)
+		outMentions = append(outMentions, m)
+		mIdx++
+	}
+
+	return Result{
+		Text:      buf.String(),
+		Mentions:  outMentions,
+		MaskSpans: maskSpans,
+	}
+}
+
 func cloneResults(in []Result) []Result {
 	if in == nil {
 		return nil
@@ -255,59 +694,6 @@ func cloneMentions(in []linker.Mention) []linker.Mention {
 		out[i] = m
 	}
 	return out
-}
-
-type anchorKind uint8
-
-const (
-	anchorDialogue anchorKind = iota
-	anchorMention
-)
-
-type anchor struct {
-	kind          anchorKind
-	start         int
-	end           int
-	mention       linker.Mention
-	innerMentions []linker.Mention
-}
-
-func buildAnchors(text string, mentions []linker.Mention, seg *forensic.Segmenter) []anchor {
-	dialogueSpans := seg.FindDialogueSpans(text)
-	cleanMentions := normalizeMentions(text, mentions)
-
-	anchors := make([]anchor, 0, len(dialogueSpans)+len(cleanMentions))
-	for _, d := range dialogueSpans {
-		var inner []linker.Mention
-		for _, m := range cleanMentions {
-			if m.StartByte >= d.Start && m.EndByte <= d.End {
-				inner = append(inner, m)
-			}
-		}
-		anchors = append(anchors, anchor{
-			kind:          anchorDialogue,
-			start:         d.Start,
-			end:           d.End,
-			innerMentions: inner,
-		})
-	}
-
-	for _, m := range cleanMentions {
-		if overlapsDialogue(m, dialogueSpans) {
-			continue
-		}
-		anchors = append(anchors, anchor{
-			kind:    anchorMention,
-			start:   m.StartByte,
-			end:     m.EndByte,
-			mention: m,
-		})
-	}
-
-	slices.SortFunc(anchors, func(a, b anchor) int {
-		return a.start - b.start
-	})
-	return anchors
 }
 
 func normalizeMentions(text string, mentions []linker.Mention) []linker.Mention {
@@ -347,249 +733,6 @@ func normalizeMentions(text string, mentions []linker.Mention) []linker.Mention 
 
 func isRuneBoundary(s string, pos int) bool {
 	return pos == 0 || pos == len(s) || utf8.RuneStart(s[pos])
-}
-
-func overlapsDialogue(m linker.Mention, dialogueSpans []forensic.ByteSpan) bool {
-	for _, d := range dialogueSpans {
-		if m.StartByte < d.End && m.EndByte > d.Start {
-			return true
-		}
-	}
-	return false
-}
-
-func emitAnchor(buf *strings.Builder, outMentions *[]linker.Mention, text string, a anchor) {
-	outStart := buf.Len()
-	buf.WriteString(text[a.start:a.end])
-	delta := outStart - a.start
-	switch a.kind {
-	case anchorMention:
-		m := a.mention
-		m.StartByte += delta
-		m.EndByte += delta
-		*outMentions = append(*outMentions, m)
-	case anchorDialogue:
-		for _, m := range a.innerMentions {
-			m.StartByte += delta
-			m.EndByte += delta
-			*outMentions = append(*outMentions, m)
-		}
-	}
-}
-
-func transformBlur(text string, anchors []anchor) Result {
-	var buf strings.Builder
-	var outMentions []linker.Mention
-	var maskSpans []ByteSpan
-
-	cursor := 0
-	for _, a := range anchors {
-		if a.start > cursor {
-			writeBlurredGap(&buf, &maskSpans, text[cursor:a.start])
-		}
-		emitAnchor(&buf, &outMentions, text, a)
-		cursor = a.end
-	}
-	if cursor < len(text) {
-		writeBlurredGap(&buf, &maskSpans, text[cursor:])
-	}
-
-	return Result{
-		Text:      buf.String(),
-		Mentions:  outMentions,
-		MaskSpans: maskSpans,
-	}
-}
-
-func writeBlurredGap(buf *strings.Builder, maskSpans *[]ByteSpan, gap string) {
-	i := 0
-	for i < len(gap) {
-		r, sz := utf8.DecodeRuneInString(gap[i:])
-		if !isWordCore(r) {
-			buf.WriteString(gap[i : i+sz])
-			i += sz
-			continue
-		}
-
-		runeCount := 0
-		for i < len(gap) {
-			cur, curSz := utf8.DecodeRuneInString(gap[i:])
-			if isWordCore(cur) {
-				runeCount++
-				i += curSz
-				continue
-			}
-			if isInternalApostrophe(cur, gap[i+curSz:]) {
-				runeCount++
-				i += curSz
-				continue
-			}
-			break
-		}
-
-		start := buf.Len()
-		buf.WriteString(strings.Repeat(blurDot, runeCount))
-		*maskSpans = append(*maskSpans, ByteSpan{Start: start, End: buf.Len()})
-	}
-}
-
-func isWordCore(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r)
-}
-
-func isInternalApostrophe(r rune, rest string) bool {
-	if r != '\'' && r != '’' {
-		return false
-	}
-	if rest == "" {
-		return false
-	}
-	next, _ := utf8.DecodeRuneInString(rest)
-	return isWordCore(next)
-}
-
-func transformSkeleton(text string, anchors []anchor) Result {
-	var buf strings.Builder
-	var outMentions []linker.Mention
-	var maskSpans []ByteSpan
-
-	emitCollapsed := func() {
-		if buf.Len() > 0 {
-			buf.WriteByte(' ')
-		}
-		start := buf.Len()
-		buf.WriteString(collapsedMarker)
-		maskSpans = append(maskSpans, ByteSpan{Start: start, End: buf.Len()})
-	}
-
-	processGap := func(gap string) {
-		hasWord := false
-		for _, r := range gap {
-			if isWordCore(r) {
-				hasWord = true
-				continue
-			}
-			if isSentenceTerminal(r) {
-				if hasWord {
-					emitCollapsed()
-					hasWord = false
-				}
-				buf.WriteRune(r)
-			}
-		}
-		if hasWord {
-			emitCollapsed()
-		}
-	}
-
-	cursor := 0
-	for _, a := range anchors {
-		if a.start > cursor {
-			processGap(text[cursor:a.start])
-		}
-		if buf.Len() > 0 {
-			buf.WriteByte(' ')
-		}
-		emitAnchor(&buf, &outMentions, text, a)
-		cursor = a.end
-	}
-	if cursor < len(text) {
-		processGap(text[cursor:])
-	}
-	if buf.Len() == 0 {
-		emitCollapsed()
-	}
-
-	return Result{
-		Text:      buf.String(),
-		Mentions:  outMentions,
-		MaskSpans: maskSpans,
-	}
-}
-
-func isSentenceTerminal(r rune) bool {
-	return r == '.' || r == '!' || r == '?' || r == '…'
-}
-
-func transformDialogue(text string, anchors []anchor) Result {
-	var buf strings.Builder
-	var outMentions []linker.Mention
-	var maskSpans []ByteSpan
-
-	cueLabels := collectNarrativeEntityLabels(anchors)
-	dialogueAnchors := collectDialogueAnchors(anchors)
-
-	if len(cueLabels) > 0 {
-		start := buf.Len()
-		buf.WriteByte('[')
-		buf.WriteString(strings.Join(cueLabels, cueSeparator))
-		buf.WriteByte(']')
-		maskSpans = append(maskSpans, ByteSpan{Start: start, End: buf.Len()})
-	}
-
-	if len(dialogueAnchors) > 0 {
-		for _, a := range dialogueAnchors {
-			if buf.Len() > 0 {
-				buf.WriteByte(' ')
-			}
-			emitAnchor(&buf, &outMentions, text, a)
-		}
-		return Result{
-			Text:      buf.String(),
-			Mentions:  outMentions,
-			MaskSpans: maskSpans,
-		}
-	}
-
-	if buf.Len() == 0 {
-		start := buf.Len()
-		buf.WriteString(collapsedMarker)
-		maskSpans = append(maskSpans, ByteSpan{Start: start, End: buf.Len()})
-	}
-
-	return Result{
-		Text:      buf.String(),
-		Mentions:  outMentions,
-		MaskSpans: maskSpans,
-	}
-}
-
-func collectNarrativeEntityLabels(anchors []anchor) []string {
-	seen := make(map[string]bool)
-	var labels []string
-	for _, a := range anchors {
-		if a.kind != anchorMention {
-			continue
-		}
-		m := a.mention
-		label := strings.TrimSpace(m.Surface)
-		if label == "" {
-			label = strings.TrimSpace(m.Title)
-		}
-		if label == "" {
-			continue
-		}
-		key := strings.TrimSpace(m.EntityID)
-		if key == "" {
-			key = strings.ToLower(label)
-		}
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		labels = append(labels, label)
-	}
-	return labels
-}
-
-func collectDialogueAnchors(anchors []anchor) []anchor {
-	var out []anchor
-	for _, a := range anchors {
-		if a.kind == anchorDialogue {
-			out = append(out, a)
-		}
-	}
-	return out
 }
 
 func lookupMentions(mentionsByPara map[int][]linker.Mention, idx int, para core.Paragraph) []linker.Mention {

@@ -2929,11 +2929,11 @@ func TestRenderReferencePaneLoFiFilters(t *testing.T) {
 
 	pal := newPalette(100, core.StudioThemeConfig{})
 	baseScene := makeTestScene("ch-1", 1, 1, "Arrival", []string{
-		`Clara stepped onto the frosted platform outside Blackwood Station and whispered, "Stay close."`,
-		"The brass lantern flickered twice in the bitter wind.",
-		`"We leave at dawn," Clara answered.`,
+		`Clara walked quietly past Blackwood Station onto the narrow, bitter platform. "Stay close."`,
+		"The iron lantern was bright in the cold wind.",
+		`"We leave at dawn," Clara answered bitterly.`,
 	})
-	livePlain := "Clara crossed the quiet platform and said, \"Stay close.\"\n\n" +
+	livePlain := "Clara crossed the platform and said, \"Stay close.\"\n\n" +
 		"The lantern burned steady.\n\n" +
 		"\"We leave at dawn,\" Clara whispered."
 
@@ -2996,19 +2996,22 @@ func TestRenderReferencePaneLoFiFilters(t *testing.T) {
 			t.Fatalf("subheader missing [BLUR]: %q", subPlain)
 		}
 		bodyPlain := ansi.Strip(strings.Join(lines[2:], "\n"))
-		for _, want := range []string{"Clara", "Blackwood Station", `"Stay close."`, `"We leave at dawn,"`, "·"} {
+		for _, want := range []string{
+			"Clara", "Blackwood Station", `"Stay close."`, `"We leave at dawn,"`,
+			"walked", "platform", "lantern", "was bright", "·",
+		} {
 			if !strings.Contains(bodyPlain, want) {
 				t.Fatalf("blur body missing %q in:\n%s", want, bodyPlain)
 			}
 		}
-		for _, forbidden := range []string{"frosted", "flickered", "answered"} {
+		for _, forbidden := range []string{"quietly", "narrow", "bitter", "cold", "bitterly"} {
 			if strings.Contains(bodyPlain, forbidden) {
-				t.Fatalf("blur body should mask narrative word %q:\n%s", forbidden, bodyPlain)
+				t.Fatalf("blur body should mask modifier %q:\n%s", forbidden, bodyPlain)
 			}
 		}
 	})
 
-	t.Run("skeleton filter", func(t *testing.T) {
+	t.Run("masked filter", func(t *testing.T) {
 		t.Parallel()
 		opts := RefPaneRenderOpts{
 			Tab:            RefTabProse,
@@ -3019,7 +3022,7 @@ func TestRenderReferencePaneLoFiFilters(t *testing.T) {
 			MentionsByPara: mentionsByPara,
 			Focused:        true,
 			SceneIdx:       0,
-			Filter:         RefFilterSkeleton,
+			Filter:         RefFilterMasked,
 		}
 		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
 		assertPaneGeometry(t, out, paneW, paneH, avail)
@@ -3028,63 +3031,26 @@ func TestRenderReferencePaneLoFiFilters(t *testing.T) {
 		}
 		lines := strings.Split(out, "\n")
 		subPlain := ansi.Strip(lines[1])
-		if !strings.Contains(subPlain, "[SKELETON]") {
-			t.Fatalf("subheader missing [SKELETON]: %q", subPlain)
-		}
-		bodyPlain := ansi.Strip(strings.Join(lines[2:], "\n"))
-		for _, want := range []string{"[~]", "Clara", "Blackwood Station", `"Stay close."`, `"We leave at dawn,"`} {
-			if !strings.Contains(bodyPlain, want) {
-				t.Fatalf("skeleton body missing %q in:\n%s", want, bodyPlain)
-			}
-		}
-		for _, forbidden := range []string{"frosted", "lantern", "answered"} {
-			if strings.Contains(bodyPlain, forbidden) {
-				t.Fatalf("skeleton body should collapse narrative word %q:\n%s", forbidden, bodyPlain)
-			}
-		}
-	})
-
-	t.Run("dialogue filter", func(t *testing.T) {
-		t.Parallel()
-		opts := RefPaneRenderOpts{
-			Tab:            RefTabProse,
-			Resolved:       resolved,
-			LivePlain:      livePlain,
-			AutoSync:       true,
-			Layers:         DefaultLayers(),
-			MentionsByPara: mentionsByPara,
-			Focused:        true,
-			SceneIdx:       0,
-			Filter:         RefFilterDialogue,
-		}
-		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
-		assertPaneGeometry(t, out, paneW, paneH, avail)
-		if len(spans) != len(baseScene.Paragraphs) {
-			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
-		}
-		lines := strings.Split(out, "\n")
-		subPlain := ansi.Strip(lines[1])
-		if !strings.Contains(subPlain, "[DIALOGUE]") {
-			t.Fatalf("subheader missing [DIALOGUE]: %q", subPlain)
+		if !strings.Contains(subPlain, "[MASKED]") {
+			t.Fatalf("subheader missing [MASKED]: %q", subPlain)
 		}
 		bodyPlain := ansi.Strip(strings.Join(lines[2:], "\n"))
 		for _, want := range []string{
-			"[Clara · Blackwood Station]",
-			`"Stay close."`,
-			"[~]",
-			"[Clara]",
-			`"We leave at dawn,"`,
+			"[~]", "Clara", "Blackwood Station", `"Stay close."`, `"We leave at dawn,"`,
+			"walked", "platform", "was bright",
 		} {
 			if !strings.Contains(bodyPlain, want) {
-				t.Fatalf("dialogue body missing %q in:\n%s", want, bodyPlain)
+				t.Fatalf("masked body missing %q in:\n%s", want, bodyPlain)
 			}
 		}
-		if strings.Contains(bodyPlain, "lantern") {
-			t.Fatalf("dialogue body should collapse narrative-only paragraph:\n%s", bodyPlain)
+		for _, forbidden := range []string{"quietly", "narrow", "bitter", "cold", "bitterly"} {
+			if strings.Contains(bodyPlain, forbidden) {
+				t.Fatalf("masked body should collapse modifier %q:\n%s", forbidden, bodyPlain)
+			}
 		}
 	})
 
-	t.Run("diff enabled with skeleton filter suspends inline diff but keeps subheader stats", func(t *testing.T) {
+	t.Run("diff enabled with masked filter suspends inline diff but keeps subheader stats", func(t *testing.T) {
 		t.Parallel()
 		opts := RefPaneRenderOpts{
 			Tab:            RefTabProse,
@@ -3096,7 +3062,7 @@ func TestRenderReferencePaneLoFiFilters(t *testing.T) {
 			MentionsByPara: mentionsByPara,
 			Focused:        true,
 			SceneIdx:       0,
-			Filter:         RefFilterSkeleton,
+			Filter:         RefFilterMasked,
 		}
 		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
 		assertPaneGeometry(t, out, paneW, paneH, avail)
@@ -3105,7 +3071,7 @@ func TestRenderReferencePaneLoFiFilters(t *testing.T) {
 		}
 		lines := strings.Split(out, "\n")
 		subPlain := ansi.Strip(lines[1])
-		for _, want := range []string{"→", "[SKELETON]", "[DIFF]", "[SYNC]"} {
+		for _, want := range []string{"→", "[MASKED]", "[DIFF]", "[SYNC]"} {
 			if !strings.Contains(subPlain, want) {
 				t.Fatalf("subheader missing %q: %q", want, subPlain)
 			}
@@ -3119,10 +3085,10 @@ func TestRenderReferencePaneLoFiFilters(t *testing.T) {
 		}
 		bodyPlain := ansi.Strip(bodyRaw)
 		if !strings.Contains(bodyPlain, "[~]") {
-			t.Fatalf("expected skeleton body with [~], got:\n%s", bodyPlain)
+			t.Fatalf("expected masked body with [~], got:\n%s", bodyPlain)
 		}
-		if strings.Contains(bodyPlain, "frosted") || strings.Contains(bodyPlain, "flickered") {
-			t.Fatalf("expected filtered skeleton body instead of raw baseline diff:\n%s", bodyPlain)
+		if strings.Contains(bodyPlain, "quietly") || strings.Contains(bodyPlain, "cold") {
+			t.Fatalf("expected filtered masked body instead of raw baseline diff:\n%s", bodyPlain)
 		}
 	})
 }
@@ -3134,8 +3100,8 @@ func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
 	ch1 := proj.Manifest.ChapterOrder[0]
 	if _, err := proj.SaveChapter(ch1, []core.Scene{
 		makeTestScene(ch1, 1, 1, "Arrival", []string{
-			`Clara stepped onto the frosted platform. "Stay close."`,
-			"The brass lantern flickered twice in the gale.",
+			`Clara stepped quietly onto the cold platform. "Stay close."`,
+			"The lantern was bright in the bitter gale.",
 		}),
 	}); err != nil {
 		t.Fatal(err)
@@ -3164,8 +3130,8 @@ func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
 		mod.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
 	}
 
-	// 1. <leader> r f cycles Full -> Blur -> Skeleton -> Dialogue -> Full and persists to .novel/studio-state.json.
-	wantCycle := []RefFilter{RefFilterBlur, RefFilterSkeleton, RefFilterDialogue, RefFilterFull}
+	// 1. <leader> r f cycles Full -> Blur -> Masked -> Full and persists to .novel/studio-state.json.
+	wantCycle := []RefFilter{RefFilterBlur, RefFilterMasked, RefFilterFull}
 	for _, want := range wantCycle {
 		sendLeaderRF(m)
 		if got := m.State().RefFilter; got != want {
@@ -3180,21 +3146,21 @@ func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
 		}
 	}
 
-	// 2. :filter skeleton sets RefFilterSkeleton and populates RefFiltered; :filter invalid errors without changing it.
-	if _, ok := m.applyJumpQuery(":filter skeleton"); !ok {
-		t.Fatal("expected :filter skeleton to be handled")
+	// 2. :filter masked sets RefFilterMasked and populates RefFiltered; :filter invalid errors without changing it.
+	if _, ok := m.applyJumpQuery(":filter masked"); !ok {
+		t.Fatal("expected :filter masked to be handled")
 	}
-	if m.State().RefFilter != RefFilterSkeleton {
-		t.Fatalf("after :filter skeleton: RefFilter = %q, want %q", m.State().RefFilter, RefFilterSkeleton)
+	if m.State().RefFilter != RefFilterMasked {
+		t.Fatalf("after :filter masked: RefFilter = %q, want %q", m.State().RefFilter, RefFilterMasked)
 	}
 	if len(m.State().RefFiltered) != 2 {
-		t.Fatalf("after :filter skeleton: len(RefFiltered) = %d, want 2", len(m.State().RefFiltered))
+		t.Fatalf("after :filter masked: len(RefFiltered) = %d, want 2", len(m.State().RefFiltered))
 	}
 	if _, ok := m.applyJumpQuery(":filter invalid"); !ok {
 		t.Fatal("expected :filter invalid to be handled")
 	}
-	if m.State().RefFilter != RefFilterSkeleton {
-		t.Fatalf("after :filter invalid: RefFilter changed to %q, want %q", m.State().RefFilter, RefFilterSkeleton)
+	if m.State().RefFilter != RefFilterMasked {
+		t.Fatalf("after :filter invalid: RefFilter changed to %q, want %q", m.State().RefFilter, RefFilterMasked)
 	}
 	if !strings.Contains(strings.ToLower(m.State().StatusBanner), "unknown") &&
 		!strings.Contains(strings.ToLower(m.State().StatusBanner), "invalid") &&
@@ -3209,8 +3175,8 @@ func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
 	if m.State().EditMode != EditSceneClean {
 		t.Fatalf("expected EditSceneClean after :clean, got %v", m.State().EditMode)
 	}
-	if m.State().RefFilter != RefFilterSkeleton {
-		t.Fatalf("entering :clean altered RefFilter to %q, want %q", m.State().RefFilter, RefFilterSkeleton)
+	if m.State().RefFilter != RefFilterMasked {
+		t.Fatalf("entering :clean altered RefFilter to %q, want %q", m.State().RefFilter, RefFilterMasked)
 	}
 	m.releaseEditLease()
 
@@ -3220,12 +3186,12 @@ func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
 		Width:  100,
 		Height: 32,
 	})
-	mRef.ApplyFocus(FocusState{RefFilter: RefFilterDialogue}, false)
-	if mRef.State().RefFilter != RefFilterDialogue {
-		t.Fatalf("after ApplyFocus(Dialogue): RefFilter = %q, want %q", mRef.State().RefFilter, RefFilterDialogue)
+	mRef.ApplyFocus(FocusState{RefFilter: RefFilterMasked}, false)
+	if mRef.State().RefFilter != RefFilterMasked {
+		t.Fatalf("after ApplyFocus(Masked): RefFilter = %q, want %q", mRef.State().RefFilter, RefFilterMasked)
 	}
 	if len(mRef.State().RefFiltered) != 2 {
-		t.Fatalf("after ApplyFocus(Dialogue): len(RefFiltered) = %d, want 2", len(mRef.State().RefFiltered))
+		t.Fatalf("after ApplyFocus(Masked): len(RefFiltered) = %d, want 2", len(mRef.State().RefFiltered))
 	}
 	mRef.ApplyFocus(FocusState{RefFilter: RefFilterFull}, false)
 	if mRef.State().RefFilter != RefFilterFull {
@@ -3236,7 +3202,7 @@ func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
 	}
 
 	// 5. Options{Filter: RefFilterBlur} sets initial filter without overwriting .novel/studio-state.json,
-	//    and Options{Filter: ""} restores the persisted filter (skeleton) from .novel/studio-state.json.
+	//    and Options{Filter: ""} restores the persisted filter (masked) from .novel/studio-state.json.
 	mOverride := NewModel(snap, Options{
 		View:   ViewReference,
 		Filter: RefFilterBlur,
@@ -3250,10 +3216,10 @@ func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
 	if loadErr != nil || !ok {
 		t.Fatalf("LoadState after Options override: ok=%v err=%v", ok, loadErr)
 	}
-	if persisted.RefFilter != RefFilterSkeleton {
+	if persisted.RefFilter != RefFilterMasked {
 		t.Fatalf(
 			"Options override overwrote persisted RefFilter to %q, want %q",
-			persisted.RefFilter, RefFilterSkeleton,
+			persisted.RefFilter, RefFilterMasked,
 		)
 	}
 
@@ -3262,8 +3228,8 @@ func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
 		Width:  100,
 		Height: 32,
 	})
-	if mRestored.State().RefFilter != RefFilterSkeleton {
-		t.Fatalf("restored RefFilter = %q, want %q", mRestored.State().RefFilter, RefFilterSkeleton)
+	if mRestored.State().RefFilter != RefFilterMasked {
+		t.Fatalf("restored RefFilter = %q, want %q", mRestored.State().RefFilter, RefFilterMasked)
 	}
 	if len(mRestored.State().RefFiltered) != 2 {
 		t.Fatalf("restored len(RefFiltered) = %d, want 2", len(mRestored.State().RefFiltered))

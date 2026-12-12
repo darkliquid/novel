@@ -11,42 +11,43 @@ import (
 	"github.com/darkliquid/novel/pkg/lint/forensic"
 )
 
-func sampleParagraphAndMentions() (core.Paragraph, []linker.Mention) {
-	text := `Kael hurried toward the Iron Gate. "We're late, Kael," Mara snapped, clutching the Silver Key.`
-	p := core.Paragraph{Index: 0, PlainText: text}
-
-	makeMention := func(id string, typ core.NoteType, title, surface string, nth int) linker.Mention {
-		offset := 0
-		for range nth {
-			idx := strings.Index(text[offset:], surface)
-			if idx < 0 {
-				panic("surface not found: " + surface)
-			}
-			offset += idx + len(surface)
-		}
+func makeMention(text, id string, typ core.NoteType, title, surface string, nth int) linker.Mention {
+	offset := 0
+	for range nth {
 		idx := strings.Index(text[offset:], surface)
 		if idx < 0 {
 			panic("surface not found: " + surface)
 		}
-		start := offset + idx
-		return linker.Mention{
-			EntityID:  id,
-			NoteType:  typ,
-			Title:     title,
-			Surface:   surface,
-			MatchKind: linker.MatchCanonical,
-			ParaIdx:   0,
-			StartByte: start,
-			EndByte:   start + len(surface),
-		}
+		offset += idx + len(surface)
 	}
+	idx := strings.Index(text[offset:], surface)
+	if idx < 0 {
+		panic("surface not found: " + surface)
+	}
+	start := offset + idx
+	return linker.Mention{
+		EntityID:  id,
+		NoteType:  typ,
+		Title:     title,
+		Surface:   surface,
+		MatchKind: linker.MatchCanonical,
+		ParaIdx:   0,
+		StartByte: start,
+		EndByte:   start + len(surface),
+	}
+}
 
+func sampleParagraphAndMentions() (core.Paragraph, []linker.Mention) {
+	text := `Kael walked quietly down the narrow, rain-darkened cobblestones of Old Quarter toward the Iron Gate. ` +
+		`"We're late, Kael," Mara snapped bitterly, clutching the Silver Key.`
+	p := core.Paragraph{Index: 0, PlainText: text}
 	mentions := []linker.Mention{
-		makeMention("kael", core.NoteTypeCharacter, "Kael", "Kael", 0),
-		makeMention("iron-gate", core.NoteTypeLocation, "Iron Gate", "Iron Gate", 0),
-		makeMention("kael", core.NoteTypeCharacter, "Kael", "Kael", 1),
-		makeMention("mara", core.NoteTypeCharacter, "Mara", "Mara", 0),
-		makeMention("silver-key", core.NoteTypeObject, "Silver Key", "Silver Key", 0),
+		makeMention(text, "kael", core.NoteTypeCharacter, "Kael", "Kael", 0),
+		makeMention(text, "old-quarter", core.NoteTypeLocation, "Old Quarter", "Old Quarter", 0),
+		makeMention(text, "iron-gate", core.NoteTypeLocation, "Iron Gate", "Iron Gate", 0),
+		makeMention(text, "kael", core.NoteTypeCharacter, "Kael", "Kael", 1),
+		makeMention(text, "mara", core.NoteTypeCharacter, "Mara", "Mara", 0),
+		makeMention(text, "silver-key", core.NoteTypeObject, "Silver Key", "Silver Key", 0),
 	}
 	return p, mentions
 }
@@ -104,9 +105,11 @@ func TestParseMode(t *testing.T) {
 		{raw: "none", want: ModeFull},
 		{raw: "blur", want: ModeBlur},
 		{raw: "  Blur ", want: ModeBlur},
-		{raw: "skeleton", want: ModeSkeleton},
-		{raw: "dialogue", want: ModeDialogue},
-		{raw: "script", want: ModeDialogue},
+		{raw: "masked", want: ModeMasked},
+		{raw: "compact", want: ModeMasked},
+		{raw: "  COMPACT ", want: ModeMasked},
+		{raw: "skeleton", wantErr: true},
+		{raw: "dialogue", wantErr: true},
 		{raw: "bogus", wantErr: true},
 	}
 
@@ -116,7 +119,7 @@ func TestParseMode(t *testing.T) {
 			if err == nil {
 				t.Fatalf("ParseMode(%q) expected error, got %q", tc.raw, got)
 			}
-			for _, token := range []string{"full", "blur", "skeleton", "dialogue"} {
+			for _, token := range []string{"full", "blur", "masked"} {
 				if !strings.Contains(err.Error(), token) {
 					t.Fatalf("ParseMode(%q) error %q missing %q", tc.raw, err.Error(), token)
 				}
@@ -139,14 +142,11 @@ func TestCycleModeAndHelpers(t *testing.T) {
 	if got := CycleMode(ModeFull); got != ModeBlur {
 		t.Fatalf("CycleMode(full) = %q, want %q", got, ModeBlur)
 	}
-	if got := CycleMode(ModeBlur); got != ModeSkeleton {
-		t.Fatalf("CycleMode(blur) = %q, want %q", got, ModeSkeleton)
+	if got := CycleMode(ModeBlur); got != ModeMasked {
+		t.Fatalf("CycleMode(blur) = %q, want %q", got, ModeMasked)
 	}
-	if got := CycleMode(ModeSkeleton); got != ModeDialogue {
-		t.Fatalf("CycleMode(skeleton) = %q, want %q", got, ModeDialogue)
-	}
-	if got := CycleMode(ModeDialogue); got != ModeFull {
-		t.Fatalf("CycleMode(dialogue) = %q, want %q", got, ModeFull)
+	if got := CycleMode(ModeMasked); got != ModeFull {
+		t.Fatalf("CycleMode(masked) = %q, want %q", got, ModeFull)
 	}
 
 	labelCases := []struct {
@@ -157,8 +157,7 @@ func TestCycleModeAndHelpers(t *testing.T) {
 		{mode: "", label: "", active: false},
 		{mode: ModeFull, label: "", active: false},
 		{mode: ModeBlur, label: "BLUR", active: true},
-		{mode: ModeSkeleton, label: "SKELETON", active: true},
-		{mode: ModeDialogue, label: "DIALOGUE", active: true},
+		{mode: ModeMasked, label: "MASKED", active: true},
 	}
 	for _, tc := range labelCases {
 		if got := tc.mode.Label(); got != tc.label {
@@ -192,7 +191,7 @@ func TestTransformFullAndEmpty(t *testing.T) {
 
 	// Empty and whitespace-only paragraphs return empty Result across all modes.
 	for _, blank := range []string{"", "   \t\n  "} {
-		for _, mode := range []Mode{"", ModeFull, ModeBlur, ModeSkeleton, ModeDialogue} {
+		for _, mode := range []Mode{"", ModeFull, ModeBlur, ModeMasked} {
 			got := TransformParagraph(core.Paragraph{PlainText: blank}, mentions, nil, mode)
 			if got.Text != "" || len(got.Mentions) != 0 || len(got.MaskSpans) != 0 {
 				t.Fatalf("blank paragraph %q mode %q = %+v, want empty Result", blank, mode, got)
@@ -201,167 +200,239 @@ func TestTransformFullAndEmpty(t *testing.T) {
 	}
 }
 
-func TestTransformBlur(t *testing.T) {
+func TestTransformBlurAndMaskedModifiers(t *testing.T) {
 	p, mentions := sampleParagraphAndMentions()
-	res := TransformParagraph(p, mentions, nil, ModeBlur)
 
-	want := `Kael ······· ······ ··· Iron Gate. "We're late, Kael," Mara ·······, ········· ··· Silver Key.`
-	if res.Text != want {
-		t.Fatalf("ModeBlur:\n got: %q\nwant: %q", res.Text, want)
+	blur := TransformParagraph(p, mentions, nil, ModeBlur)
+	wantBlur := `Kael walked ······· down the ······, ····-········ cobblestones of Old Quarter toward the Iron Gate. ` +
+		`"We're late, Kael," Mara snapped ········, clutching the Silver Key.`
+	if blur.Text != wantBlur {
+		t.Fatalf("ModeBlur:\n got: %q\nwant: %q", blur.Text, wantBlur)
 	}
-	if len(res.Mentions) != 5 {
-		t.Fatalf("ModeBlur mentions len = %d, want 5", len(res.Mentions))
+	if len(blur.Mentions) != len(mentions) {
+		t.Fatalf("ModeBlur mentions len = %d, want %d", len(blur.Mentions), len(mentions))
 	}
-	assertMentionsMatchText(t, res)
-	assertMaskSpansValid(t, res, []string{
-		"·······",   // hurried
-		"······",    // toward
-		"···",       // the
-		"·······",   // snapped
-		"·········", // clutching
-		"···",       // the
+	assertMentionsMatchText(t, blur)
+	assertMaskSpansValid(t, blur, []string{
+		"·······",       // quietly
+		"······",        // narrow
+		"····-········", // rain-darkened
+		"········",      // bitterly
 	})
+
+	masked := TransformParagraph(p, mentions, nil, ModeMasked)
+	wantMasked := `Kael walked [~] down the [~] cobblestones of Old Quarter toward the Iron Gate. ` +
+		`"We're late, Kael," Mara snapped [~], clutching the Silver Key.`
+	if masked.Text != wantMasked {
+		t.Fatalf("ModeMasked:\n got: %q\nwant: %q", masked.Text, wantMasked)
+	}
+	if len(masked.Mentions) != len(mentions) {
+		t.Fatalf("ModeMasked mentions len = %d, want %d", len(masked.Mentions), len(mentions))
+	}
+	assertMentionsMatchText(t, masked)
+	assertMaskSpansValid(t, masked, []string{"[~]", "[~]", "[~]"})
 }
 
-func TestTransformBlurApostrophesAndDigits(t *testing.T) {
-	p := core.Paragraph{PlainText: "She didn't count 42 steps—couldn’t stop."}
-	res := TransformParagraph(p, nil, nil, ModeBlur)
-	want := "··· ······ ····· ·· ·····—········ ····."
-	if res.Text != want {
-		t.Fatalf("ModeBlur apostrophes/digits:\n got: %q\nwant: %q", res.Text, want)
-	}
-	assertMaskSpansValid(t, res, []string{
-		"···",      // She
-		"······",   // didn't
-		"·····",    // count
-		"··",       // 42
-		"·····",    // steps
-		"········", // couldn’t
-		"····",     // stop
-	})
-}
-
-func TestTransformSkeleton(t *testing.T) {
-	p, mentions := sampleParagraphAndMentions()
-	res := TransformParagraph(p, mentions, nil, ModeSkeleton)
-
-	want := `Kael [~] Iron Gate. "We're late, Kael," Mara [~] Silver Key.`
-	if res.Text != want {
-		t.Fatalf("ModeSkeleton:\n got: %q\nwant: %q", res.Text, want)
-	}
-	if len(res.Mentions) != 5 {
-		t.Fatalf("ModeSkeleton mentions len = %d, want 5", len(res.Mentions))
-	}
-	assertMentionsMatchText(t, res)
-	assertMaskSpansValid(t, res, []string{"[~]", "[~]"})
-}
-
-func TestTransformSkeletonNarrativeOnly(t *testing.T) {
-	p := core.Paragraph{PlainText: "Rain hammered the slate roof. Wind howled."}
-	res := TransformParagraph(p, nil, nil, ModeSkeleton)
-
-	want := "[~]. [~]."
-	if res.Text != want {
-		t.Fatalf("ModeSkeleton narrative-only:\n got: %q\nwant: %q", res.Text, want)
-	}
-	assertMaskSpansValid(t, res, []string{"[~]", "[~]"})
-}
-
-func TestTransformSkeletonUnclosedCurlyQuote(t *testing.T) {
-	text := "Mara stepped forward. “Listen carefully, because I will not repeat this."
-	p := core.Paragraph{PlainText: text}
-	mentions := []linker.Mention{
+func TestPredicateAdjectivesPreserved(t *testing.T) {
+	cases := []struct {
+		name       string
+		input      string
+		wantBlur   string
+		wantMasked string
+	}{
 		{
-			EntityID:  "mara",
-			NoteType:  core.NoteTypeCharacter,
-			Title:     "Mara",
-			Surface:   "Mara",
-			StartByte: 0,
-			EndByte:   4,
+			name:       "simple predicate adjective",
+			input:      "The door was locked.",
+			wantBlur:   "The door was locked.",
+			wantMasked: "The door was locked.",
+		},
+		{
+			name:       "intensifier dropped before predicate adjective",
+			input:      "The room was terribly cold.",
+			wantBlur:   "The room was ········ cold.",
+			wantMasked: "The room was [~] cold.",
+		},
+		{
+			name:       "negated predicate adjective",
+			input:      "It was not easy.",
+			wantBlur:   "It was not easy.",
+			wantMasked: "It was not easy.",
+		},
+		{
+			name:       "contracted negation before predicate adjective",
+			input:      "It wasn't easy.",
+			wantBlur:   "It wasn't easy.",
+			wantMasked: "It wasn't easy.",
+		},
+		{
+			name:       "linking verb seemed with predicate adjective",
+			input:      "The corridor seemed empty.",
+			wantBlur:   "The corridor seemed empty.",
+			wantMasked: "The corridor seemed empty.",
 		},
 	}
-	res := TransformParagraph(p, mentions, forensic.NewSegmenter(nil, nil), ModeSkeleton)
 
-	want := "Mara [~]. “Listen carefully, because I will not repeat this."
-	if res.Text != want {
-		t.Fatalf("ModeSkeleton unclosed quote:\n got: %q\nwant: %q", res.Text, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := core.Paragraph{PlainText: tc.input}
+			blur := TransformParagraph(p, nil, nil, ModeBlur)
+			if blur.Text != tc.wantBlur {
+				t.Fatalf("ModeBlur(%q) = %q, want %q", tc.input, blur.Text, tc.wantBlur)
+			}
+			masked := TransformParagraph(p, nil, nil, ModeMasked)
+			if masked.Text != tc.wantMasked {
+				t.Fatalf("ModeMasked(%q) = %q, want %q", tc.input, masked.Text, tc.wantMasked)
+			}
+		})
 	}
-	assertMentionsMatchText(t, res)
-	assertMaskSpansValid(t, res, []string{"[~]"})
 }
 
-func TestTransformDialogue(t *testing.T) {
-	p, mentions := sampleParagraphAndMentions()
-	res := TransformParagraph(p, mentions, nil, ModeDialogue)
+func TestNegationAndDirectionalParticlesPreserved(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "negation adverbs",
+			input: "She did not turn back and never looked away.",
+			want:  "She did not turn back and never looked away.",
+		},
+		{
+			name:  "contraction with curly apostrophe",
+			input: "She didn’t step out.",
+			want:  "She didn’t step out.",
+		},
+		{
+			name:  "directional particles kept while manner adverb dropped",
+			input: "He climbed up and ran heavily down the stairs.",
+			want:  "He climbed up and ran [~] down the stairs.",
+		},
+	}
 
-	want := `[Kael · Iron Gate · Mara · Silver Key] "We're late, Kael,"`
-	if res.Text != want {
-		t.Fatalf("ModeDialogue:\n got: %q\nwant: %q", res.Text, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := TransformParagraph(core.Paragraph{PlainText: tc.input}, nil, nil, ModeMasked)
+			if res.Text != tc.want {
+				t.Fatalf("ModeMasked(%q) = %q, want %q", tc.input, res.Text, tc.want)
+			}
+		})
 	}
-	// Only the inner dialogue mention ("Kael") should be in Result.Mentions.
-	if len(res.Mentions) != 1 {
-		t.Fatalf("ModeDialogue mentions len = %d, want 1 (%+v)", len(res.Mentions), res.Mentions)
-	}
-	assertMentionsMatchText(t, res)
-	assertMaskSpansValid(t, res, []string{"[Kael · Iron Gate · Mara · Silver Key]"})
 }
 
-func TestTransformDialogueEdgeCases(t *testing.T) {
-	t.Run("dialogue only no narrative entities", func(t *testing.T) {
-		p := core.Paragraph{PlainText: `"Run!" she whispered. "Now!"`}
-		res := TransformParagraph(p, nil, nil, ModeDialogue)
-		want := `"Run!" "Now!"`
-		if res.Text != want {
-			t.Fatalf("got %q, want %q", res.Text, want)
-		}
-		if len(res.MaskSpans) != 0 {
-			t.Fatalf("MaskSpans = %v, want empty", res.MaskSpans)
-		}
-	})
-
-	t.Run("narrative with entities no dialogue deduplicates", func(t *testing.T) {
-		text := "Kael stared at Mara, and Kael nodded."
-		p := core.Paragraph{PlainText: text}
+func TestDialoguePreservedVerbatim(t *testing.T) {
+	t.Run("straight quotes with adjectives inside dialogue", func(t *testing.T) {
+		text := `She whispered softly, "The bitter, freezing wind will kill Kael."`
 		mentions := []linker.Mention{
-			{EntityID: "kael", Title: "Kael", Surface: "Kael", StartByte: 0, EndByte: 4},
-			{EntityID: "mara", Title: "Mara", Surface: "Mara", StartByte: 15, EndByte: 19},
-			{EntityID: "kael", Title: "Kael", Surface: "Kael", StartByte: 25, EndByte: 29},
+			makeMention(text, "kael", core.NoteTypeCharacter, "Kael", "Kael", 0),
 		}
-		res := TransformParagraph(p, mentions, nil, ModeDialogue)
-		want := "[Kael · Mara]"
+		res := TransformParagraph(core.Paragraph{PlainText: text}, mentions, nil, ModeMasked)
+		want := `She whispered [~], "The bitter, freezing wind will kill Kael."`
 		if res.Text != want {
 			t.Fatalf("got %q, want %q", res.Text, want)
 		}
-		assertMaskSpansValid(t, res, []string{"[Kael · Mara]"})
+		assertMentionsMatchText(t, res)
+		assertMaskSpansValid(t, res, []string{"[~]"})
 	})
 
-	t.Run("narrative only no entities no dialogue", func(t *testing.T) {
-		p := core.Paragraph{PlainText: "Rain hammered the slate roof."}
-		res := TransformParagraph(p, nil, nil, ModeDialogue)
-		want := "[~]"
+	t.Run("curly quotes", func(t *testing.T) {
+		text := "He muttered quietly, “That old, rusted lock won’t hold Mara.”"
+		mentions := []linker.Mention{
+			makeMention(text, "mara", core.NoteTypeCharacter, "Mara", "Mara", 0),
+		}
+		res := TransformParagraph(core.Paragraph{PlainText: text}, mentions, nil, ModeBlur)
+		want := "He muttered ·······, “That old, rusted lock won’t hold Mara.”"
 		if res.Text != want {
 			t.Fatalf("got %q, want %q", res.Text, want)
 		}
+		assertMentionsMatchText(t, res)
+		assertMaskSpansValid(t, res, []string{"·······"})
+	})
+
+	t.Run("unclosed multi-paragraph curly quote", func(t *testing.T) {
+		text := "Mara stepped quickly forward. “Listen carefully to the bitter truth, Kael."
+		mentions := []linker.Mention{
+			makeMention(text, "mara", core.NoteTypeCharacter, "Mara", "Mara", 0),
+			makeMention(text, "kael", core.NoteTypeCharacter, "Kael", "Kael", 0),
+		}
+		res := TransformParagraph(
+			core.Paragraph{PlainText: text},
+			mentions,
+			forensic.NewSegmenter(nil, nil),
+			ModeMasked,
+		)
+		want := "Mara stepped [~] forward. “Listen carefully to the bitter truth, Kael."
+		if res.Text != want {
+			t.Fatalf("got %q, want %q", res.Text, want)
+		}
+		assertMentionsMatchText(t, res)
 		assertMaskSpansValid(t, res, []string{"[~]"})
 	})
 }
 
-func TestOverlappingAndInvalidMentions(t *testing.T) {
-	text := `Iron Gate stood before "Iron Gate" in the mist.`
-	p := core.Paragraph{PlainText: text}
+func TestMultiWordBibleEntitiesProtected(t *testing.T) {
+	text := "They crossed the bitter West Silby bridge into the quiet Old Quarter near the Iron Gate."
 	mentions := []linker.Mention{
-		// Invalid / empty spans.
-		{EntityID: "bad1", Surface: "", StartByte: 5, EndByte: 5},
-		{EntityID: "bad2", Surface: "", StartByte: 10, EndByte: 3},
-		// Shorter overlapping mention at byte 0 vs longer "Iron Gate".
-		{EntityID: "iron", Surface: "Iron", StartByte: 0, EndByte: 4},
-		{EntityID: "iron-gate", Surface: "Iron Gate", StartByte: 0, EndByte: 9},
-		// Mention inside dialogue.
-		{EntityID: "iron-gate", Surface: "Iron Gate", StartByte: 24, EndByte: 33},
+		makeMention(text, "west-silby", core.NoteTypeLocation, "West Silby", "West Silby", 0),
+		makeMention(text, "old-quarter", core.NoteTypeLocation, "Old Quarter", "Old Quarter", 0),
+		makeMention(text, "iron-gate", core.NoteTypeLocation, "Iron Gate", "Iron Gate", 0),
 	}
 
-	res := TransformParagraph(p, mentions, nil, ModeSkeleton)
-	want := `Iron Gate [~] "Iron Gate" [~].`
+	blur := TransformParagraph(core.Paragraph{PlainText: text}, mentions, nil, ModeBlur)
+	wantBlur := "They crossed the ······ West Silby bridge into the ····· Old Quarter near the Iron Gate."
+	if blur.Text != wantBlur {
+		t.Fatalf("ModeBlur:\n got: %q\nwant: %q", blur.Text, wantBlur)
+	}
+	assertMentionsMatchText(t, blur)
+	assertMaskSpansValid(t, blur, []string{"······", "·····"})
+
+	masked := TransformParagraph(core.Paragraph{PlainText: text}, mentions, nil, ModeMasked)
+	wantMasked := "They crossed the [~] West Silby bridge into the [~] Old Quarter near the Iron Gate."
+	if masked.Text != wantMasked {
+		t.Fatalf("ModeMasked:\n got: %q\nwant: %q", masked.Text, wantMasked)
+	}
+	assertMentionsMatchText(t, masked)
+	assertMaskSpansValid(t, masked, []string{"[~]", "[~]"})
+}
+
+func TestConsecutiveModifiersAndSeparators(t *testing.T) {
+	text := "Rain fell very heavily on the narrow, rain-darkened cobblestones. Slowly, he turned."
+	p := core.Paragraph{PlainText: text}
+
+	blur := TransformParagraph(p, nil, nil, ModeBlur)
+	wantBlur := "Rain fell ···· ······· on the ······, ····-········ cobblestones. ······, he turned."
+	if blur.Text != wantBlur {
+		t.Fatalf("ModeBlur:\n got: %q\nwant: %q", blur.Text, wantBlur)
+	}
+	assertMaskSpansValid(t, blur, []string{
+		"····",          // very
+		"·······",       // heavily
+		"······",        // narrow
+		"····-········", // rain-darkened
+		"······",        // Slowly
+	})
+
+	masked := TransformParagraph(p, nil, nil, ModeMasked)
+	wantMasked := "Rain fell [~] on the [~] cobblestones. [~], he turned."
+	if masked.Text != wantMasked {
+		t.Fatalf("ModeMasked:\n got: %q\nwant: %q", masked.Text, wantMasked)
+	}
+	assertMaskSpansValid(t, masked, []string{"[~]", "[~]", "[~]"})
+}
+
+func TestOverlappingAndInvalidMentions(t *testing.T) {
+	text := `Old Iron Gate stood quietly before "Old Iron Gate" in the bitter mist.`
+	p := core.Paragraph{PlainText: text}
+	mentions := []linker.Mention{
+		{EntityID: "bad1", Surface: "", StartByte: 5, EndByte: 5},
+		{EntityID: "bad2", Surface: "", StartByte: 10, EndByte: 3},
+		{EntityID: "old", Surface: "Old", StartByte: 0, EndByte: 3},
+		{EntityID: "old-iron-gate", Surface: "Old Iron Gate", StartByte: 0, EndByte: 13},
+		makeMention(text, "old-iron-gate", core.NoteTypeLocation, "Old Iron Gate", "Old Iron Gate", 1),
+	}
+
+	res := TransformParagraph(p, mentions, nil, ModeMasked)
+	want := `Old Iron Gate stood [~] before "Old Iron Gate" in the [~] mist.`
 	if res.Text != want {
 		t.Fatalf("got %q, want %q", res.Text, want)
 	}
@@ -369,22 +440,51 @@ func TestOverlappingAndInvalidMentions(t *testing.T) {
 		t.Fatalf("mentions len = %d, want 2 (%+v)", len(res.Mentions), res.Mentions)
 	}
 	assertMentionsMatchText(t, res)
+	assertMaskSpansValid(t, res, []string{"[~]", "[~]"})
+}
+
+func TestMidRuneAndOutOfBoundsMentions(t *testing.T) {
+	text := "Élan entered the quiet café."
+	p := core.Paragraph{PlainText: text}
+	elanEnd := len("Élan")
+	cafeStart := strings.Index(text, "café")
+	mentions := []linker.Mention{
+		// Mid-rune start inside 'É' (byte 1).
+		{EntityID: "bad-start", Surface: "bad", StartByte: 1, EndByte: elanEnd},
+		// Mid-rune end inside 'é' (cafeStart + 4 is second byte of 'é').
+		{EntityID: "bad-end", Surface: "bad", StartByte: cafeStart, EndByte: cafeStart + 4},
+		// Negative start clamped cleanly to valid rune boundary 0.
+		{EntityID: "elan", Title: "Élan", Surface: "Élan", StartByte: -10, EndByte: elanEnd},
+		// Completely past end.
+		{EntityID: "past", Surface: "past", StartByte: len(text) + 5, EndByte: len(text) + 10},
+	}
+
+	res := TransformParagraph(p, mentions, nil, ModeBlur)
+	if !utf8.ValidString(res.Text) {
+		t.Fatalf("result is not valid UTF-8: %q", res.Text)
+	}
+	want := "Élan entered the ····· café."
+	if res.Text != want {
+		t.Fatalf("ModeBlur UTF-8:\n got: %q\nwant: %q", res.Text, want)
+	}
+	if len(res.Mentions) != 1 || res.Mentions[0].EntityID != "elan" {
+		t.Fatalf("Mentions = %+v, want only elan", res.Mentions)
+	}
+	assertMentionsMatchText(t, res)
+	assertMaskSpansValid(t, res, []string{"·····"})
 }
 
 func TestTransformSceneAndCache(t *testing.T) {
 	p0, m0 := sampleParagraphAndMentions()
-	p1 := core.Paragraph{Index: 1, PlainText: "Rain hammered the slate roof. Wind howled."}
+	p1 := core.Paragraph{Index: 1, PlainText: "Cold rain hammered the roof heavily."}
 	paras := []core.Paragraph{p0, p1}
 	mentionsByPara := map[int][]linker.Mention{0: m0}
 
-	direct := TransformScene(paras, mentionsByPara, nil, ModeSkeleton)
+	direct := TransformScene(paras, mentionsByPara, nil, ModeMasked)
 	if len(direct) != 2 {
 		t.Fatalf("TransformScene len = %d, want 2", len(direct))
 	}
-	if direct[0].Text != `Kael [~] Iron Gate. "We're late, Kael," Mara [~] Silver Key.` {
-		t.Fatalf("direct[0] = %q", direct[0].Text)
-	}
-	if direct[1].Text != "[~]. [~]." {
+	if direct[1].Text != "[~] rain hammered the roof [~]." {
 		t.Fatalf("direct[1] = %q", direct[1].Text)
 	}
 
@@ -393,11 +493,11 @@ func TestTransformSceneAndCache(t *testing.T) {
 		t.Fatalf("new cache Len = %d, want 0", cache.Len())
 	}
 
-	r1 := cache.TransformScene(paras, mentionsByPara, ModeSkeleton)
+	r1 := cache.TransformScene(paras, mentionsByPara, ModeMasked)
 	if cache.Len() != 1 {
 		t.Fatalf("cache Len after 1st insert = %d, want 1", cache.Len())
 	}
-	r2 := cache.TransformScene(paras, mentionsByPara, ModeSkeleton)
+	r2 := cache.TransformScene(paras, mentionsByPara, ModeMasked)
 	if cache.Len() != 1 {
 		t.Fatalf("cache Len after cache hit = %d, want 1", cache.Len())
 	}
@@ -413,12 +513,12 @@ func TestTransformSceneAndCache(t *testing.T) {
 
 	// Changing paragraph text invalidates cache key.
 	parasEdited := []core.Paragraph{p0, {Index: 1, PlainText: "Snow drifted silently."}}
-	r3 := cache.TransformScene(parasEdited, mentionsByPara, ModeSkeleton)
+	r3 := cache.TransformScene(parasEdited, mentionsByPara, ModeMasked)
 	if cache.Len() != 3 {
 		t.Fatalf("cache Len after text change = %d, want 3", cache.Len())
 	}
-	if r3[1].Text != "[~]." {
-		t.Fatalf("r3[1] = %q, want %q", r3[1].Text, "[~].")
+	if r3[1].Text != "Snow drifted [~]." {
+		t.Fatalf("r3[1] = %q, want %q", r3[1].Text, "Snow drifted [~].")
 	}
 
 	// Clear resets cache.
@@ -477,50 +577,19 @@ func TestNilCacheSafety(t *testing.T) {
 	cache.Clear() // Must not panic.
 
 	p0, m0 := sampleParagraphAndMentions()
-	res := cache.TransformScene([]core.Paragraph{p0}, map[int][]linker.Mention{0: m0}, ModeSkeleton)
-	if len(res) != 1 || res[0].Text != `Kael [~] Iron Gate. "We're late, Kael," Mara [~] Silver Key.` {
+	res := cache.TransformScene([]core.Paragraph{p0}, map[int][]linker.Mention{0: m0}, ModeMasked)
+	want := `Kael walked [~] down the [~] cobblestones of Old Quarter toward the Iron Gate. ` +
+		`"We're late, Kael," Mara snapped [~], clutching the Silver Key.`
+	if len(res) != 1 || res[0].Text != want {
 		t.Fatalf("nil cache TransformScene = %+v", res)
 	}
-}
-
-func TestMidRuneAndOutOfBoundsMentions(t *testing.T) {
-	// "café" has UTF-8 bytes: 'c'(0), 'a'(1), 'f'(2), 0xc3(3), 0xa9(4).
-	text := "Élan visited the café."
-	p := core.Paragraph{PlainText: text}
-	elanEnd := len("Élan") // 5 bytes ('É' is 2 bytes)
-	cafeStart := strings.Index(text, "café")
-	mentions := []linker.Mention{
-		// Mid-rune start inside 'É' (byte 1).
-		{EntityID: "bad-start", Surface: "bad", StartByte: 1, EndByte: elanEnd},
-		// Mid-rune end inside 'é' (cafeStart + 4 is second byte of 'é').
-		{EntityID: "bad-end", Surface: "bad", StartByte: cafeStart, EndByte: cafeStart + 4},
-		// Negative start and past-end bounds clamped cleanly to valid rune boundaries.
-		{EntityID: "elan", Title: "Élan", Surface: "Élan", StartByte: -10, EndByte: elanEnd},
-		// Completely past end.
-		{EntityID: "past", Surface: "past", StartByte: len(text) + 5, EndByte: len(text) + 10},
-	}
-
-	res := TransformParagraph(p, mentions, nil, ModeBlur)
-	if !utf8.ValidString(res.Text) {
-		t.Fatalf("result is not valid UTF-8: %q", res.Text)
-	}
-	// "Élan" is protected; "visited" (7), "the" (3), "café" (4 runes) are blurred.
-	want := "Élan ······· ··· ····."
-	if res.Text != want {
-		t.Fatalf("ModeBlur UTF-8:\n got: %q\nwant: %q", res.Text, want)
-	}
-	if len(res.Mentions) != 1 || res.Mentions[0].EntityID != "elan" {
-		t.Fatalf("Mentions = %+v, want only elan", res.Mentions)
-	}
-	assertMentionsMatchText(t, res)
-	assertMaskSpansValid(t, res, []string{"·······", "···", "····"})
 }
 
 func TestCacheConcurrentAccess(t *testing.T) {
 	p0, m0 := sampleParagraphAndMentions()
 	paras := []core.Paragraph{p0}
 	mentionsByPara := map[int][]linker.Mention{0: m0}
-	modes := []Mode{ModeFull, ModeBlur, ModeSkeleton, ModeDialogue}
+	modes := []Mode{ModeFull, ModeBlur, ModeMasked}
 
 	cache := NewCache()
 	var wg sync.WaitGroup
@@ -536,6 +605,27 @@ func TestCacheConcurrentAccess(t *testing.T) {
 				}
 				if i%10 == 0 {
 					_ = cache.Len()
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func TestTransformParagraphConcurrentAccess(t *testing.T) {
+	p0, m0 := sampleParagraphAndMentions()
+	modes := []Mode{ModeBlur, ModeMasked}
+
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := range 5 {
+				mode := modes[(worker+i)%len(modes)]
+				res := TransformParagraph(p0, m0, nil, mode)
+				if res.Text == "" {
+					t.Errorf("unexpected empty result for mode %q", mode)
 				}
 			}
 		}(g)

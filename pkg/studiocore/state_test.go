@@ -39,7 +39,7 @@ func TestFocusStateRefFilterRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	want := studiocore.FocusState{
 		View:      studiocore.ViewReference,
-		RefFilter: lofi.ModeSkeleton,
+		RefFilter: lofi.ModeMasked,
 	}
 	if err := studiocore.SaveState(dir, want); err != nil {
 		t.Fatalf("SaveState returned unexpected error: %v", err)
@@ -52,8 +52,8 @@ func TestFocusStateRefFilterRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatal("LoadState reported state missing after SaveState")
 	}
-	if got.RefFilter != lofi.ModeSkeleton {
-		t.Fatalf("LoadState RefFilter = %q, want %q", got.RefFilter, lofi.ModeSkeleton)
+	if got.RefFilter != lofi.ModeMasked {
+		t.Fatalf("LoadState RefFilter = %q, want %q", got.RefFilter, lofi.ModeMasked)
 	}
 
 	emptyDir := t.TempDir()

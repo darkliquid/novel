@@ -639,7 +639,7 @@ func rewriteActions() []ActionSpec {
 		},
 		{
 			ID: actionCycleRefFilter, Category: catRewrite, Title: "Cycle Reference Prose Filter",
-			Keywords: actionKeywords("filter lofi blur skeleton dialogue mask degrade rewrite"), Command: ":filter",
+			Keywords: actionKeywords("filter lofi blur masked compact mask degrade rewrite"), Command: ":filter",
 			ModalDefault: []string{"<leader> r f"}, ClassicDef: []string{},
 		},
 		{
