@@ -217,3 +217,86 @@ func TestIsPredicateAdjective(t *testing.T) {
 		t.Fatal("expected out-of-range / index-0 calls to return false")
 	}
 }
+
+func TestExtractProperNounPhrases(t *testing.T) {
+	tagger := nlp.NewTagger()
+
+	if got := tagger.ExtractProperNounPhrases("   "); len(got) != 0 {
+		t.Fatalf("expected empty phrases for whitespace, got %+v", got)
+	}
+
+	text := `"STOP! NO! WAIT!" Vesper shouted across West Silby while Mara watched.`
+	got := tagger.ExtractProperNounPhrases(text)
+
+	var foundVesper, foundWestSilby, foundMara bool
+	for _, ph := range got {
+		switch ph {
+		case "Vesper":
+			foundVesper = true
+		case "West Silby":
+			foundWestSilby = true
+		case "Mara":
+			foundMara = true
+		case "STOP", "NO", "WAIT":
+			t.Fatalf("expected ALL-CAPS shouted word %q to be suppressed, got %+v", ph, got)
+		}
+	}
+	if !foundVesper || !foundWestSilby || !foundMara {
+		t.Fatalf("expected Vesper, West Silby, and Mara in %+v", got)
+	}
+
+	var nilTagger *nlp.Tagger
+	if nilGot := nilTagger.ExtractProperNounPhrases("Vesper walked home."); len(nilGot) == 0 {
+		t.Fatal("expected nil receiver ExtractProperNounPhrases to work")
+	}
+}
+
+func TestExtractEntitiesAndConcurrency(t *testing.T) {
+	tagger := nlp.NewTagger()
+
+	if got := tagger.ExtractEntities("   "); len(got) != 0 {
+		t.Fatalf("expected empty entities for whitespace, got %+v", got)
+	}
+
+	sample := "John Smith met Mary Jones in London before joining the United Nations."
+	ents := tagger.ExtractEntities(sample)
+	if len(ents) == 0 {
+		t.Fatalf("expected non-empty entities for %q", sample)
+	}
+
+	labels := make(map[string]string, len(ents))
+	for _, e := range ents {
+		labels[e.Text] = e.Label
+	}
+	if labels["London"] != "GPE" && labels["London"] != "LOC" {
+		t.Fatalf("expected London to be tagged GPE/LOC, got %+v", ents)
+	}
+	if labels["John Smith"] != "PERSON" && labels["Mary Jones"] != "PERSON" {
+		t.Fatalf("expected a PERSON entity in %+v", ents)
+	}
+	if labels["United Nations"] != "ORGANIZATION" && labels["United Nations"] != "ORG" {
+		t.Fatalf("expected United Nations to be tagged ORGANIZATION/ORG, got %+v", ents)
+	}
+
+	var nilTagger *nlp.Tagger
+	if nilEnts := nilTagger.ExtractEntities(sample); len(nilEnts) == 0 {
+		t.Fatal("expected nil receiver ExtractEntities to return entities")
+	}
+
+	const goroutines = 6
+	const iterations = 5
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for range goroutines {
+		go func() {
+			defer wg.Done()
+			for range iterations {
+				got := tagger.ExtractEntities(sample)
+				if len(got) == 0 {
+					t.Errorf("concurrent ExtractEntities returned 0 entities")
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}

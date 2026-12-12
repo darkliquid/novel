@@ -214,6 +214,7 @@ var (
 	deriveMinMentions    int
 	deriveLinkProse      bool
 	derivePopulateSheets bool
+	deriveUseNER         bool
 )
 
 var noteDeriveCmd = &cobra.Command{
@@ -228,6 +229,7 @@ var noteDeriveCmd = &cobra.Command{
 			MinMentions:    deriveMinMentions,
 			AutoLinkProse:  deriveLinkProse,
 			PopulateSheets: derivePopulateSheets,
+			UseNER:         deriveUseNER,
 		})
 		if err != nil {
 			return err
@@ -374,6 +376,8 @@ func init() {
 		BoolVar(&deriveLinkProse, "link-prose", false, "Wrap first mention per scene with <span data-entity=...>")
 	noteDeriveCmd.Flags().
 		BoolVar(&derivePopulateSheets, "populate-sheets", true, "Populate derived cast, POV, and location on scene sheets")
+	noteDeriveCmd.Flags().
+		BoolVar(&deriveUseNER, "ner", false, "Use pure-Go NER to assist entity discovery and archetype classification")
 	noteAliasCmd.AddCommand(noteAliasAddCmd, noteAliasRemoveCmd)
 	noteCmd.AddCommand(noteListCmd, noteUpsertCmd, noteDeriveCmd, noteAliasCmd)
 

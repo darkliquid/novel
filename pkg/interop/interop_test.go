@@ -697,3 +697,71 @@ func writeTestEPUB(t *testing.T, epubPath string) {
 		t.Fatal(err)
 	}
 }
+
+func TestDeriveBibleWithNER(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	proj, err := storage.InitProject(filepath.Join(dir, "ner-book"), "NER Test", "Tester", core.ProseFormatNEOHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chID := proj.Manifest.ChapterOrder[0]
+	if _, err := proj.SaveChapter(chID, []core.Scene{
+		{
+			ID:        chID + "#s1",
+			GlobalNum: 1,
+			Paragraphs: []core.Paragraph{
+				{
+					HTML:      `<p>John Smith arrived in London for an urgent meeting with the United Nations.</p>`,
+					PlainText: `John Smith arrived in London for an urgent meeting with the United Nations.`,
+				},
+				{
+					HTML:      `<p>London was cold, and the United Nations had already briefed John Smith.</p>`,
+					PlainText: `London was cold, and the United Nations had already briefed John Smith.`,
+				},
+			},
+		},
+		{
+			ID:        chID + "#s2",
+			GlobalNum: 2,
+			Paragraphs: []core.Paragraph{
+				{
+					HTML:      `<p>John Smith left London before the United Nations issued the statement.</p>`,
+					PlainText: `John Smith left London before the United Nations issued the statement.`,
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := interop.DeriveBibleAndLinks(proj, interop.DeriveOptions{
+		MinMentions: 2,
+		UseNER:      true,
+	})
+	if err != nil {
+		t.Fatalf("DeriveBibleAndLinks(UseNER: true) failed: %v", err)
+	}
+	if res.NotesCreated < 3 {
+		t.Fatalf("expected at least 3 derived notes, got %+v", res)
+	}
+
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	john, ok := bible.ResolveNote(g, "John Smith")
+	if !ok || john.Type != core.NoteTypeCharacter {
+		t.Fatalf("expected John Smith as character, got ok=%v note=%+v", ok, john)
+	}
+	london, ok := bible.ResolveNote(g, "London")
+	if !ok || london.Type != core.NoteTypeLocation {
+		t.Fatalf("expected London as location, got ok=%v note=%+v", ok, london)
+	}
+	un, ok := bible.ResolveNote(g, "United Nations")
+	if !ok || un.Type != core.NoteTypeFaction {
+		t.Fatalf("expected United Nations as faction, got ok=%v note=%+v", ok, un)
+	}
+}

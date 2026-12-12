@@ -34,10 +34,11 @@ type TaggedParagraph struct {
 	Tokens        []Token
 }
 
-// Tagger lazily initializes and reuses a tagging-only prose/v2 model safely across goroutines.
+// Tagger lazily initializes and reuses prose/v2 models safely across goroutines.
 type Tagger struct {
-	mu    sync.Mutex
-	model *prose.Model
+	mu       sync.Mutex
+	model    *prose.Model
+	nerModel *prose.Model
 }
 
 // NewTagger creates a reusable Tagger whose underlying prose/v2 model is loaded lazily on first use.
