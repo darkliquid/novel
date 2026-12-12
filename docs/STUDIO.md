@@ -155,7 +155,7 @@ Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jum
 
 - **Navigation & Review Jumps:** `start`, `end`, `ch2` (or `c2`), `2.1` (chapter.scene), `#5` (or `5` / `s5`), `act2` (or `a2`), `p8` (or `¶8`, `:8`), `tag` / `next-tag` / `review` (next tagged ¶), `prev-tag`, `slow`, `confusing`, `clunky`.
 - **Views & Layout Commands:** `:manuscript`, `:bible`, `:outline`, `:stats`, `:search`, `:reference` (or `:ref`), `:corkboard`, `:entities`, `:attribution`, `:comments`, `:tags`, `:lint`, `:zen`, `:spine` (or `:toc`), `:width`, `:follow`.
-- **Rewrite & Reference Commands:** `:split`, `:nosplit`, `:rewrite`, `:clean`, `:diff`, `:sync`, `:baseline`, `:compare <auto|pre-edit|latest|<snapshot>>`, `:darling`, `:w` (save active draft), `:q!` (discard unsaved rewrite draft).
+- **Rewrite & Reference Commands:** `:split`, `:nosplit`, `:rewrite`, `:clean`, `:diff`, `:sync`, `:baseline`, `:compare <auto|pre-edit|latest|<snapshot>>`, `:filter [full|blur|masked|beats]`, `:darling`, `:w` (save active draft), `:q!` (discard unsaved rewrite draft).
 - **Actions & Themes:** `:inspect`, `:comment`, `:resolve`, `:new-scene`, `:new-note`, `:link-asset`, `:asset`, `:open-asset`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
 
 ### 5. `INSERT` & `REVIEW` Mode Shortcuts
@@ -198,6 +198,7 @@ When revising a chapter, `novel studio` lets you compare a baseline draft side-b
   - **`2·Feedback`:** Lists open comments and review feedback for the current scene; navigate with `j`/`k` and resolve directly with `r`.
   - **`3·Context`:** Displays the scene's dramaturgy sheet, **`ASSETS · THIS SCENE (N)`** linked to the scene, and **Curated Darlings** archived for the chapter (and other chapters).
 - **Word-Level Diff (`Space r d` / `:diff` / `--diff`):** Toggles inline word-level diffing (`[DIFF]`) between the baseline scene and your live prose (including live unsaved rewrite text) while preserving the `▌ ` active-paragraph marker.
+- **Lo-Fi Reference Prose Filters (`Space r f` / `:filter [full|blur|masked|beats]` / `--filter <full|blur|masked|beats>`):** Uses pure-Go `prose/v2` POS tagging in `1·Prose` to degrade reference prose while preserving Story Bible entities and quoted dialogue so you can rewrite from scratch without clinging to old phrasing: `Full` (off), `Blur` (`[BLUR]` — replaces descriptive modifiers with proportional muted `·` glyphs to preserve sentence cadence), `Masked` (`[MASKED]` — collapses descriptive modifier runs into compact muted `[~]` placeholders), and `Beats` (`[BEATS]` — extracts POS-chunked SVO action beats, predicate states, Story Bible anchors, and verbatim dialogue into a muted-bullet list). Persists in `.novel/studio-state.json` and syncs across Follow-mode `reference` panes; inline `[DIFF]` strikethrough pauses while a filter is active (word-count deltas remain visible) and resumes on `Full`.
 - **Semantic Paragraph Alignment (`Space r y` / `:sync`):** Keeps the Reference Pane's `▌ ` active-paragraph highlight and vertically centered scroll aligned live with your active paragraph (`[SYNC]`) both while browsing and while editing in **Full-Scene** (`Space r w`) or **Clean-Sheet** (`Space r c`) rewrites. Manual scrolling or paragraph stepping pauses alignment until you toggle sync or change scenes.
 - **Baseline Pinning (`Space r b` / `:baseline` / `:compare <ref>` / `--compare <ref>`):** Cycle through project snapshots (newest first) and `pre-edit` with `Space r b` (or `[` / `]` in the Reference Pane), pin a specific target with `:compare auto|pre-edit|latest|<snapshot>`, or search `Compare Snapshot: <name>` in the `Ctrl+P` Command Palette.
 - **Curated Darlings Archival (`Space r k` / `:darling`):** Stashes the active paragraph into `darlings.json` with chapter metadata so cut passages remain browsable under `3·Context`.
@@ -231,6 +232,8 @@ Run the Reference Pane as its own independent Unix pane alongside `novel studio 
 novel studio reference --compare auto --diff
 novel studio reference --compare pre-edit
 novel studio reference --compare <snapshot>
+novel studio reference --filter masked
+novel studio reference --filter beats
 ```
 
 You can also switch any running `novel studio` window to the standalone Reference view via `Space v r`, `:reference` (`:ref`), clicking `6:Ref`, or `novel studio focus --view reference`.

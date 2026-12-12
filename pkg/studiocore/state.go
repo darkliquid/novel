@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/darkliquid/novel/pkg/lofi"
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
@@ -52,6 +53,7 @@ type FocusState struct {
 	Layers        []DisplayLayer `json:"layers,omitempty"`
 	QuickReview   bool           `json:"quickReview,omitempty"`
 	ZenMode       bool           `json:"zenMode,omitempty"`
+	RefFilter     lofi.Mode      `json:"refFilter,omitempty"`
 	HighlightText string         `json:"highlightText,omitempty"`
 	Source        string         `json:"source,omitempty"`
 	UpdatedAt     string         `json:"updatedAt"`

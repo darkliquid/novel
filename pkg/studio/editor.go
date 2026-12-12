@@ -504,6 +504,7 @@ func (m *Model) refreshRefBaseline() {
 		m.state.RefResolved = ResolvedBaseline{}
 		m.state.RefMentionsByPara = nil
 		m.state.RefMentionsLoaded = false
+		m.state.RefFiltered = nil
 		return
 	}
 	if m.snapCache == nil {
@@ -518,6 +519,7 @@ func (m *Model) refreshRefBaseline() {
 		m.snapCache,
 	)
 	m.refreshRefMentions()
+	m.refreshRefFiltered()
 }
 
 func serializeSceneMarkdown(sc core.Scene) string {
@@ -1494,5 +1496,6 @@ func (m *Model) forceReloadSnapshot() {
 	m.state.NoteIdx = clampIndex(m.state.NoteIdx, len(fresh.Notes))
 	if m.state.View == ViewReference || m.state.SplitOpen {
 		m.refreshRefMentions()
+		m.refreshRefFiltered()
 	}
 }

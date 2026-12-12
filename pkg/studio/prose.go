@@ -1,6 +1,7 @@
 package studio
 
 import (
+	"slices"
 	"strings"
 
 	lipgloss "charm.land/lipgloss/v2"
@@ -8,6 +9,7 @@ import (
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/lofi"
 )
 
 type paraLineSpan struct {
@@ -22,6 +24,7 @@ type proseBuildOpts struct {
 	ProseWidth int
 	// MentionsByPara maps 0-based paragraph slice indices to resolved entity mentions.
 	MentionsByPara   map[int][]linker.Mention
+	MaskSpansByPara  map[int][]lofi.ByteSpan
 	HighlightText    string
 	DiffTokensByPara [][]DiffToken
 	RemovedStyle     lipgloss.Style
@@ -32,6 +35,7 @@ type proseBlockOpts struct {
 	Active        bool
 	ProseWidth    int
 	Mentions      []linker.Mention
+	MaskSpans     []lofi.ByteSpan
 	HighlightText string
 	UseDiff       bool
 	DiffTokens    []DiffToken
@@ -90,7 +94,12 @@ func renderProseParagraphBlock(pal studioPalette, opts proseBlockOpts) []string 
 		wrapped := wrapStyledDiffTokens(opts.DiffTokens, proseStyle, opts.RemovedStyle, "", w)
 		body = strings.Join(wrapped, "\n")
 	} else {
-		renderedText := renderStyledParagraphText(pal, proseStyle, opts.Paragraph, opts.Mentions)
+		var renderedText string
+		if len(opts.MaskSpans) > 0 {
+			renderedText = renderFilteredParagraphText(pal, opts.Paragraph.PlainText, opts.Mentions, opts.MaskSpans)
+		} else {
+			renderedText = renderStyledParagraphText(pal, proseStyle, opts.Paragraph, opts.Mentions)
+		}
 		if opts.HighlightText != "" &&
 			strings.Contains(strings.ToLower(opts.Paragraph.PlainText), strings.ToLower(opts.HighlightText)) {
 			renderedText = pal.selectedRow.Render("★ ") + renderedText
@@ -122,6 +131,7 @@ func buildProseParagraphLines(pal studioPalette, opts proseBuildOpts) ([]string,
 			Active:        opts.ActiveIdx >= 0 && i == opts.ActiveIdx,
 			ProseWidth:    opts.ProseWidth,
 			Mentions:      opts.MentionsByPara[i],
+			MaskSpans:     opts.MaskSpansByPara[i],
 			HighlightText: opts.HighlightText,
 			UseDiff:       useDiff,
 			DiffTokens:    diffTokens,
@@ -135,4 +145,96 @@ func buildProseParagraphLines(pal studioPalette, opts proseBuildOpts) ([]string,
 		})
 	}
 	return allLines, spans
+}
+
+type filteredSpan struct {
+	start    int
+	end      int
+	isMask   bool
+	noteType core.NoteType
+}
+
+func renderFilteredParagraphText(
+	pal studioPalette,
+	plain string,
+	mentions []linker.Mention,
+	maskSpans []lofi.ByteSpan,
+) string {
+	n := len(plain)
+	if n == 0 {
+		return ""
+	}
+	spans := collectFilteredSpans(n, mentions, maskSpans)
+	if len(spans) == 0 {
+		return plain
+	}
+	var sb strings.Builder
+	cursor := 0
+	for _, sp := range spans {
+		if sp.start < cursor || sp.end > n || sp.start >= sp.end {
+			continue
+		}
+		if sp.start > cursor {
+			sb.WriteString(plain[cursor:sp.start])
+		}
+		seg := plain[sp.start:sp.end]
+		if sp.isMask {
+			sb.WriteString(pal.muted.Render(seg))
+		} else {
+			sb.WriteString(styleMentionSurface(pal, seg, sp.noteType, false, false))
+		}
+		cursor = sp.end
+	}
+	if cursor < n {
+		sb.WriteString(plain[cursor:])
+	}
+	return sb.String()
+}
+
+func collectFilteredSpans(
+	textLen int,
+	mentions []linker.Mention,
+	maskSpans []lofi.ByteSpan,
+) []filteredSpan {
+	spans := make([]filteredSpan, 0, len(mentions)+len(maskSpans))
+	mentionRanges := make([]lofi.ByteSpan, 0, len(mentions))
+	for _, m := range mentions {
+		start := max(0, m.StartByte)
+		end := min(textLen, m.EndByte)
+		if start >= end {
+			continue
+		}
+		spans = append(spans, filteredSpan{start: start, end: end, noteType: m.NoteType})
+		mentionRanges = append(mentionRanges, lofi.ByteSpan{Start: start, End: end})
+	}
+	for _, ms := range maskSpans {
+		start := max(0, ms.Start)
+		end := min(textLen, ms.End)
+		if start >= end || overlapsByteSpans(start, end, mentionRanges) {
+			continue
+		}
+		spans = append(spans, filteredSpan{start: start, end: end, isMask: true})
+	}
+	slices.SortFunc(spans, func(a, b filteredSpan) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		if a.isMask != b.isMask {
+			if !a.isMask {
+				return -1
+			}
+			return 1
+		}
+		return a.end - b.end
+	})
+	return spans
+}
+
+func overlapsByteSpans(start, end int, ranges []lofi.ByteSpan) bool {
+	for _, r := range ranges {
+		if start < r.End && end > r.Start {
+			return true
+		}
+	}
+	return false
 }

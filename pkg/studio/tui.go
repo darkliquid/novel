@@ -19,6 +19,7 @@ import (
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/lofi"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -53,6 +54,7 @@ type Options struct {
 	ImagePreview string
 	Compare      string
 	Diff         bool
+	Filter       RefFilter
 	Interactive  bool
 	Width        int
 	Height       int
@@ -83,6 +85,7 @@ type Model struct {
 	snapCache             map[string][]core.Scene
 	baselineGazetteer     *linker.Gazetteer
 	baselineMentionsCache map[string]map[int][]linker.Mention
+	lofiCache             *lofi.Cache
 	lastSnapNames         []string
 	bibleForm             *bibleFormState
 	sceneSheetForm        *sceneSheetFormState
@@ -127,6 +130,23 @@ func resolveModelImagePreviewMode(snap *DataSnapshot, opts Options) ImagePreview
 		spec = strings.TrimSpace(snap.Project.Config.Studio.ImagePreview)
 	}
 	return DetectImagePreviewMode(spec, opts.Interactive, os.Getenv)
+}
+
+func resolveInitialRefFilter(snap *DataSnapshot, opts Options) RefFilter {
+	if strings.TrimSpace(string(opts.Filter)) != "" {
+		if parsed, err := ParseRefFilter(string(opts.Filter)); err == nil {
+			return parsed
+		}
+		return RefFilterFull
+	}
+	if snap != nil && snap.Project != nil {
+		if st, ok, err := LoadState(snap.Project.Root); err == nil && ok && st.RefFilter != "" {
+			if parsed, pErr := ParseRefFilter(string(st.RefFilter)); pErr == nil {
+				return parsed
+			}
+		}
+	}
+	return RefFilterFull
 }
 
 func paletteInputWidth(termWidth int) int {
@@ -197,6 +217,7 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 		bibleFilterInput: bf,
 		paletteInput:     pi,
 		keys:             km,
+		lofiCache:        lofi.NewCache(),
 		media:            newMediaCache(os.Getenv("TMUX") != ""),
 		state: ViewState{
 			View:              view,
@@ -204,6 +225,7 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 			KeymapPreset:      preset,
 			ShowOnboardingTip: opts.Interactive && preset == KeymapPresetModal,
 			ParaIdx:           opts.ParaIdx,
+			RefFilter:         resolveInitialRefFilter(snap, opts),
 			RefAutoSync:       true,
 			RefDiff:           opts.Diff,
 			Layers:            layers,
@@ -253,6 +275,9 @@ func (m *Model) applyInitialFocus(snap *DataSnapshot, opts Options) {
 	if opts.Follow && opts.Scene == "" && opts.Note == "" {
 		if st, ok, err := LoadState(m.projectRoot); err == nil && ok {
 			m.ApplyFocus(st, false)
+			if strings.TrimSpace(string(opts.Filter)) != "" {
+				m.state.RefFilter = resolveInitialRefFilter(snap, opts)
+			}
 			m.lastStateHash = focusFingerprint(st)
 			m.lastStateMtime = stateFileModTime(m.projectRoot)
 		}
@@ -449,7 +474,7 @@ func isSafeDuringEdit(actionID string, editMode EditKind) bool {
 		actionToggleTags, actionToggleLint,
 		actionCycleWidth, actionWidenCol, actionNarrowCol,
 		actionToggleFollow, actionHelp,
-		actionToggleRefDiff, actionToggleRefSync, actionCycleRefBaseline,
+		actionToggleRefDiff, actionToggleRefSync, actionCycleRefBaseline, actionCycleRefFilter,
 		actionRefTabProse, actionRefTabFeedback, actionRefTabContext:
 		return true
 	case actionToggleZen, actionToggleSpine:
@@ -826,6 +851,8 @@ func (m *Model) executeRewriteAction(id string) (tea.Cmd, bool) {
 		m.toggleRefAutoSync()
 	case actionCycleRefBaseline:
 		m.cycleRefBaseline(1)
+	case actionCycleRefFilter:
+		m.cycleRefFilter()
 	case actionArchiveDarling:
 		m.archiveActiveParagraphDarling()
 	case actionRefTabProse:
@@ -1061,8 +1088,10 @@ func (m *Model) setView(v ViewMode) {
 	if v == ViewReference {
 		m.refreshRefPaneState(true)
 	}
-	if v == ViewManuscript && m.state.SplitOpen && !m.state.RefMentionsLoaded {
+	if v == ViewManuscript && m.state.SplitOpen &&
+		(!m.state.RefMentionsLoaded || (m.state.RefFilter.Active() && len(m.state.RefFiltered) == 0)) {
 		m.refreshRefMentions()
+		m.refreshRefFiltered()
 	}
 	m.syncMode()
 }
@@ -1094,6 +1123,7 @@ func (m *Model) toggleDisplayLayer(layer DisplayLayer) {
 	}
 	if layer == LayerEntities {
 		m.refreshRefMentions()
+		m.refreshRefFiltered()
 	}
 	m.keepManuscriptCursorVisible()
 	m.broadcastFocus()
@@ -1415,6 +1445,7 @@ func (m *Model) toggleLayerKey(msg tea.KeyPressMsg) {
 	case key.Matches(msg, m.keys.ToggleEntity):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerEntities)
 		m.refreshRefMentions()
+		m.refreshRefFiltered()
 	case key.Matches(msg, m.keys.ToggleAttr):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerAttribution)
 	case key.Matches(msg, m.keys.ToggleComment):
@@ -1836,6 +1867,8 @@ func colonRewriteActionID(q string) (string, bool) {
 		return actionToggleRefSync, true
 	case "baseline":
 		return actionCycleRefBaseline, true
+	case "filter":
+		return actionCycleRefFilter, true
 	case "darling":
 		return actionArchiveDarling, true
 	case "w":
@@ -1872,6 +1905,10 @@ func (m *Model) applyJumpQuery(raw string) (tea.Cmd, bool) {
 	}
 	if strings.HasPrefix(q, "compare ") {
 		m.executeCompareRef(strings.TrimSpace(rawTrim[len("compare"):]))
+		return nil, true
+	}
+	if strings.HasPrefix(q, "filter ") {
+		m.setRefFilterFromQuery(strings.TrimSpace(rawTrim[len("filter"):]))
 		return nil, true
 	}
 	if rest, ok := strings.CutPrefix(q, "theme:"); ok {
@@ -2303,6 +2340,11 @@ func (m *Model) applyNoteAndOverlayFocus(st FocusState) {
 		m.state.QuickReview = false
 	}
 	m.state.HighlightText = st.HighlightText
+	if st.RefFilter != "" {
+		if parsed, err := ParseRefFilter(string(st.RefFilter)); err == nil {
+			m.state.RefFilter = parsed
+		}
+	}
 	if st.SearchQuery != "" {
 		m.state.SearchQuery = st.SearchQuery
 	}
@@ -2448,6 +2490,8 @@ func focusFingerprint(st FocusState) string {
 	b.WriteString(st.NoteID)
 	b.WriteByte('|')
 	b.WriteString(st.HoveredEntity)
+	b.WriteByte('|')
+	b.WriteString(string(st.RefFilter))
 	return b.String()
 }
 
@@ -2496,12 +2540,15 @@ func (m *Model) invalidateBaselineMentions(resetGazetteer bool) {
 	clear(m.baselineMentionsCache)
 	m.state.RefMentionsByPara = nil
 	m.state.RefMentionsLoaded = false
+	m.state.RefFiltered = nil
+	m.lofiCache.Clear()
 }
 
 func (m *Model) refreshRefMentions() {
-	if (m.state.View != ViewReference && !m.state.SplitOpen) ||
-		m.state.RefTab != RefTabProse || !HasLayer(m.state.Layers, LayerEntities) ||
-		m.state.RefDiff || !m.state.RefResolved.HasScene {
+	needMentions := (m.state.View == ViewReference || m.state.SplitOpen) &&
+		m.state.RefTab == RefTabProse && m.state.RefResolved.HasScene &&
+		(m.state.RefFilter.Active() || (!m.state.RefDiff && HasLayer(m.state.Layers, LayerEntities)))
+	if !needMentions {
 		m.state.RefMentionsByPara = nil
 		m.state.RefMentionsLoaded = false
 		return
@@ -2529,11 +2576,29 @@ func (m *Model) refreshRefMentions() {
 	m.state.RefMentionsLoaded = true
 }
 
+func (m *Model) refreshRefFiltered() {
+	if (m.state.View != ViewReference && !m.state.SplitOpen) ||
+		m.state.RefTab != RefTabProse || !m.state.RefFilter.Active() ||
+		!m.state.RefResolved.HasScene {
+		m.state.RefFiltered = nil
+		return
+	}
+	if m.lofiCache == nil {
+		m.lofiCache = lofi.NewCache()
+	}
+	m.state.RefFiltered = m.lofiCache.TransformScene(
+		m.state.RefResolved.Scene.Paragraphs,
+		m.state.RefMentionsByPara,
+		m.state.RefFilter,
+	)
+}
+
 func (m *Model) refreshRefPaneState(resetManual bool) {
 	if m.state.View != ViewReference && !m.state.SplitOpen {
 		return
 	}
 	m.refreshRefBaseline()
+	m.refreshRefFiltered()
 	if m.snap != nil && len(m.snap.Scenes) > 0 && m.snap.Project != nil {
 		sv := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
 		m.state.RefActiveDarlings, m.state.RefOtherDarlings = LoadChapterDarlings(m.snap.Project, sv.ChapterID)
@@ -2918,12 +2983,46 @@ func (m *Model) closeSplitPane() {
 func (m *Model) toggleRefDiff() {
 	m.state.RefDiff = !m.state.RefDiff
 	m.refreshRefMentions()
+	m.refreshRefFiltered()
 	m.realignOrClampRefScroll()
 	if m.state.RefDiff {
 		m.state.StatusBanner = "reference word diff ON"
 		return
 	}
 	m.state.StatusBanner = "reference word diff OFF"
+}
+
+func (m *Model) cycleRefFilter() {
+	m.setRefFilter(CycleRefFilter(m.state.RefFilter))
+}
+
+func (m *Model) setRefFilterFromQuery(raw string) {
+	mode, err := ParseRefFilter(raw)
+	if err != nil {
+		m.state.StatusBanner = err.Error()
+		return
+	}
+	m.setRefFilter(mode)
+}
+
+func (m *Model) setRefFilter(mode RefFilter) {
+	if mode == "" {
+		mode = RefFilterFull
+	}
+	m.state.RefFilter = mode
+	m.refreshRefMentions()
+	m.refreshRefFiltered()
+	m.realignOrClampRefScroll()
+	m.state.StatusBanner = "reference filter: " + string(mode)
+	if m.projectRoot != "" {
+		st, err := UpdateState(m.projectRoot, func(f *FocusState) {
+			f.RefFilter = mode
+		})
+		if err == nil {
+			m.lastStateHash = focusFingerprint(st)
+			m.lastStateMtime = stateFileModTime(m.projectRoot)
+		}
+	}
 }
 
 func (m *Model) toggleRefAutoSync() {

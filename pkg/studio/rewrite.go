@@ -19,6 +19,7 @@ import (
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/lofi"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -129,6 +130,8 @@ type RefPaneRenderOpts struct {
 	ActiveDarlings []core.Darling
 	OtherDarlings  []core.Darling
 	ZenMode        bool
+	Filter         lofi.Mode
+	Filtered       []lofi.Result
 }
 
 // SplitRewriteWidths computes left and right pane widths for dual-pane rewrite mode.
@@ -409,7 +412,7 @@ func measureReferencePane(
 	}
 
 	var diffRes DiffResult
-	if opts.Resolved.HasScene && opts.DiffEnabled {
+	if opts.Resolved.HasScene && opts.DiffEnabled && !opts.Filter.Active() {
 		diffRes = DiffWords(sceneBaselinePlain(opts.Resolved.Scene), opts.LivePlain)
 	}
 	colW := min(width, resolveColumnWidth(width, opts.ColumnWidth))
@@ -494,16 +497,49 @@ func buildRefProseContent(
 		ActiveIdx:  activePara,
 		ProseWidth: proseWidth,
 	}
-	if opts.DiffEnabled {
+	switch {
+	case opts.Filter.Active():
+		applyRefFilterBuildOpts(opts, paras, &buildOpts)
+	case opts.DiffEnabled:
 		buildOpts.DiffTokensByPara = partitionDiffTokensByParagraph(opts.Resolved.Scene, diffRes, opts.LivePlain)
 		buildOpts.RemovedStyle = lipgloss.NewStyle().
 			Foreground(lipgloss.Color(pal.colors.Danger)).
 			Strikethrough(true)
-	} else if HasLayer(opts.Layers, LayerEntities) {
+	case HasLayer(opts.Layers, LayerEntities):
 		buildOpts.MentionsByPara = opts.MentionsByPara
 	}
 	lines, spans := buildProseParagraphLines(pal, buildOpts)
 	return lines, spans, activePara, len(paras)
+}
+
+func applyRefFilterBuildOpts(opts RefPaneRenderOpts, paras []core.Paragraph, buildOpts *proseBuildOpts) {
+	filtered := opts.Filtered
+	if len(filtered) != len(paras) {
+		filtered = lofi.TransformScene(paras, opts.MentionsByPara, nil, opts.Filter)
+	}
+	filteredParas := make([]core.Paragraph, len(paras))
+	maskSpansByPara := make(map[int][]lofi.ByteSpan, len(paras))
+	var filteredMentionsByPara map[int][]linker.Mention
+	showEntities := HasLayer(opts.Layers, LayerEntities)
+	if showEntities {
+		filteredMentionsByPara = make(map[int][]linker.Mention, len(paras))
+	}
+	for i, p := range paras {
+		res := filtered[i]
+		filteredParas[i] = core.Paragraph{
+			Index:     p.Index,
+			PlainText: res.Text,
+		}
+		if len(res.MaskSpans) > 0 {
+			maskSpansByPara[i] = res.MaskSpans
+		}
+		if showEntities && len(res.Mentions) > 0 {
+			filteredMentionsByPara[i] = res.Mentions
+		}
+	}
+	buildOpts.Paragraphs = filteredParas
+	buildOpts.MaskSpansByPara = maskSpansByPara
+	buildOpts.MentionsByPara = filteredMentionsByPara
 }
 
 func renderRefPanelBody(
@@ -891,8 +927,15 @@ func renderRefSubheader(pal studioPalette, opts RefPaneRenderOpts, diffRes DiffR
 	}
 
 	var rightParts []string
+	if opts.Filter.Active() {
+		rightParts = append(rightParts, pal.layerOn.Render("["+opts.Filter.Label()+"]"))
+	}
 	if opts.DiffEnabled {
-		rightParts = append(rightParts, pal.layerOn.Render("[DIFF]"))
+		diffStyle := pal.layerOn
+		if opts.Filter.Active() {
+			diffStyle = pal.layerOff
+		}
+		rightParts = append(rightParts, diffStyle.Render("[DIFF]"))
 	}
 	if opts.AutoSync {
 		rightParts = append(rightParts, pal.followOn.Render("[SYNC]"))

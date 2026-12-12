@@ -2923,3 +2923,365 @@ func TestAssetMouseClicksAndLightboxDismiss(t *testing.T) {
 		t.Fatalf("expected ViewBible to remain active, got %v", m.State().View)
 	}
 }
+
+func TestRenderReferencePaneLoFiFilters(t *testing.T) {
+	t.Parallel()
+
+	pal := newPalette(100, core.StudioThemeConfig{})
+	baseScene := makeTestScene("ch-1", 1, 1, "Arrival", []string{
+		`Clara walked quietly past Blackwood Station onto the narrow, bitter platform. "Stay close."`,
+		"The iron lantern was bright in the cold wind.",
+		`"We leave at dawn," Clara answered bitterly.`,
+	})
+	livePlain := "Clara crossed the platform and said, \"Stay close.\"\n\n" +
+		"The lantern burned steady.\n\n" +
+		"\"We leave at dawn,\" Clara whispered."
+
+	g := &bible.Graph{
+		Notes: map[string]core.Note{
+			"char-clara": {
+				ID:    "char-clara",
+				Type:  core.NoteTypeCharacter,
+				Title: "Clara",
+			},
+			"loc-station": {
+				ID:    "loc-station",
+				Type:  core.NoteTypeLocation,
+				Title: "Blackwood Station",
+			},
+		},
+	}
+	mentionsByPara := resolveBaselineMentions(g, nil, baseScene.Paragraphs)
+
+	sv := SceneViewData{
+		ChapterID:  "ch-1",
+		ChapterNum: 1,
+		Scene:      baseScene,
+	}
+	snap := &DataSnapshot{Scenes: []SceneViewData{sv}}
+	resolved := ResolvedBaseline{
+		Mode:         BaselineSnapshot,
+		Label:        "snap: 20261201 (draft1)",
+		SnapshotName: "20261201T100000Z-draft1-1-30-abcd",
+		Scene:        baseScene,
+		HasScene:     true,
+	}
+
+	const (
+		paneW = 84
+		paneH = 22
+	)
+
+	t.Run("blur filter", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:            RefTabProse,
+			Resolved:       resolved,
+			LivePlain:      livePlain,
+			AutoSync:       true,
+			Layers:         DefaultLayers(),
+			MentionsByPara: mentionsByPara,
+			Focused:        true,
+			SceneIdx:       0,
+			Filter:         RefFilterBlur,
+		}
+		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		if len(spans) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
+		}
+		lines := strings.Split(out, "\n")
+		subPlain := ansi.Strip(lines[1])
+		if !strings.Contains(subPlain, "[BLUR]") {
+			t.Fatalf("subheader missing [BLUR]: %q", subPlain)
+		}
+		bodyPlain := ansi.Strip(strings.Join(lines[2:], "\n"))
+		for _, want := range []string{
+			"Clara", "Blackwood Station", `"Stay close."`, `"We leave at dawn,"`,
+			"walked", "platform", "lantern", "was bright", "·",
+		} {
+			if !strings.Contains(bodyPlain, want) {
+				t.Fatalf("blur body missing %q in:\n%s", want, bodyPlain)
+			}
+		}
+		for _, forbidden := range []string{"quietly", "narrow", "bitter", "cold", "bitterly"} {
+			if strings.Contains(bodyPlain, forbidden) {
+				t.Fatalf("blur body should mask modifier %q:\n%s", forbidden, bodyPlain)
+			}
+		}
+	})
+
+	t.Run("masked filter", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:            RefTabProse,
+			Resolved:       resolved,
+			LivePlain:      livePlain,
+			AutoSync:       true,
+			Layers:         DefaultLayers(),
+			MentionsByPara: mentionsByPara,
+			Focused:        true,
+			SceneIdx:       0,
+			Filter:         RefFilterMasked,
+		}
+		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		if len(spans) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
+		}
+		lines := strings.Split(out, "\n")
+		subPlain := ansi.Strip(lines[1])
+		if !strings.Contains(subPlain, "[MASKED]") {
+			t.Fatalf("subheader missing [MASKED]: %q", subPlain)
+		}
+		bodyPlain := ansi.Strip(strings.Join(lines[2:], "\n"))
+		for _, want := range []string{
+			"[~]", "Clara", "Blackwood Station", `"Stay close."`, `"We leave at dawn,"`,
+			"walked", "platform", "was bright",
+		} {
+			if !strings.Contains(bodyPlain, want) {
+				t.Fatalf("masked body missing %q in:\n%s", want, bodyPlain)
+			}
+		}
+		for _, forbidden := range []string{"quietly", "narrow", "bitter", "cold", "bitterly"} {
+			if strings.Contains(bodyPlain, forbidden) {
+				t.Fatalf("masked body should collapse modifier %q:\n%s", forbidden, bodyPlain)
+			}
+		}
+	})
+
+	t.Run("diff enabled with masked filter suspends inline diff but keeps subheader stats", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:            RefTabProse,
+			Resolved:       resolved,
+			LivePlain:      livePlain,
+			DiffEnabled:    true,
+			AutoSync:       true,
+			Layers:         DefaultLayers(),
+			MentionsByPara: mentionsByPara,
+			Focused:        true,
+			SceneIdx:       0,
+			Filter:         RefFilterMasked,
+		}
+		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		if len(spans) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
+		}
+		lines := strings.Split(out, "\n")
+		subPlain := ansi.Strip(lines[1])
+		for _, want := range []string{"→", "[MASKED]", "[DIFF]", "[SYNC]"} {
+			if !strings.Contains(subPlain, want) {
+				t.Fatalf("subheader missing %q: %q", want, subPlain)
+			}
+		}
+		bodyRaw := strings.Join(lines[2:], "\n")
+		hasStrike := strings.Contains(bodyRaw, ";9m") ||
+			strings.Contains(bodyRaw, "\x1b[9;") ||
+			strings.Contains(bodyRaw, ";9;")
+		if hasStrike {
+			t.Fatalf("filtered body must suspend inline diff strikethrough")
+		}
+		bodyPlain := ansi.Strip(bodyRaw)
+		if !strings.Contains(bodyPlain, "[~]") {
+			t.Fatalf("expected masked body with [~], got:\n%s", bodyPlain)
+		}
+		if strings.Contains(bodyPlain, "quietly") || strings.Contains(bodyPlain, "cold") {
+			t.Fatalf("expected filtered masked body instead of raw baseline diff:\n%s", bodyPlain)
+		}
+	})
+
+	t.Run("beats filter emits bullets and preserves 1:1 paraLineSpan across multi-line paragraphs", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:            RefTabProse,
+			Resolved:       resolved,
+			LivePlain:      livePlain,
+			AutoSync:       true,
+			Layers:         DefaultLayers(),
+			MentionsByPara: mentionsByPara,
+			Focused:        true,
+			SceneIdx:       0,
+			Filter:         RefFilterBeats,
+		}
+		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		if len(spans) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
+		}
+		if spans[0].EndLine-spans[0].StartLine < 2 {
+			t.Fatalf("expected multi-bullet paragraph 0 to span >=2 lines, got %+v", spans[0])
+		}
+		for i, sp := range spans {
+			if sp.ParaIdx != i || sp.EndLine <= sp.StartLine {
+				t.Fatalf("invalid beats span[%d]: %+v", i, sp)
+			}
+			if i > 0 && sp.StartLine <= spans[i-1].EndLine {
+				t.Fatalf("beats spans not strictly separated: %+v", spans)
+			}
+		}
+		lines := strings.Split(out, "\n")
+		subPlain := ansi.Strip(lines[1])
+		if !strings.Contains(subPlain, "[BEATS]") {
+			t.Fatalf("subheader missing [BEATS]: %q", subPlain)
+		}
+		bodyPlain := ansi.Strip(strings.Join(lines[2:], "\n"))
+		for _, want := range []string{
+			"• ", "Clara", "Blackwood Station", `"Stay close."`, `"We leave at dawn,"`,
+			"— Clara answered", "was bright",
+		} {
+			if !strings.Contains(bodyPlain, want) {
+				t.Fatalf("beats body missing %q in:\n%s", want, bodyPlain)
+			}
+		}
+		for _, forbidden := range []string{"quietly", "narrow", "bitter", "cold", "bitterly"} {
+			if strings.Contains(bodyPlain, forbidden) {
+				t.Fatalf("beats body should strip modifier %q:\n%s", forbidden, bodyPlain)
+			}
+		}
+	})
+}
+
+func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	if _, err := proj.SaveChapter(ch1, []core.Scene{
+		makeTestScene(ch1, 1, 1, "Arrival", []string{
+			`Clara stepped quietly onto the cold platform. "Stay close."`,
+			"The lantern was bright in the bitter gale.",
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "draft1"); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewModel(snap, Options{
+		View:    ViewManuscript,
+		Compare: "auto",
+		Width:   130,
+		Height:  36,
+	})
+	if m.State().RefFilter != RefFilterFull {
+		t.Fatalf("initial RefFilter = %q, want %q", m.State().RefFilter, RefFilterFull)
+	}
+
+	sendLeaderRF := func(mod *Model) {
+		mod.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+		mod.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+		mod.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	}
+
+	// 1. <leader> r f cycles Full -> Blur -> Masked -> Beats -> Full and persists to .novel/studio-state.json.
+	wantCycle := []RefFilter{RefFilterBlur, RefFilterMasked, RefFilterBeats, RefFilterFull}
+	for _, want := range wantCycle {
+		sendLeaderRF(m)
+		if got := m.State().RefFilter; got != want {
+			t.Fatalf("after <leader> r f: RefFilter = %q, want %q", got, want)
+		}
+		persisted, ok, loadErr := LoadState(proj.Root)
+		if loadErr != nil || !ok {
+			t.Fatalf("LoadState after cycling to %q: ok=%v err=%v", want, ok, loadErr)
+		}
+		if persisted.RefFilter != want {
+			t.Fatalf("persisted RefFilter = %q, want %q", persisted.RefFilter, want)
+		}
+	}
+
+	// 2. :filter masked sets RefFilterMasked and populates RefFiltered; :filter invalid errors without changing it.
+	if _, ok := m.applyJumpQuery(":filter masked"); !ok {
+		t.Fatal("expected :filter masked to be handled")
+	}
+	if m.State().RefFilter != RefFilterMasked {
+		t.Fatalf("after :filter masked: RefFilter = %q, want %q", m.State().RefFilter, RefFilterMasked)
+	}
+	if len(m.State().RefFiltered) != 2 {
+		t.Fatalf("after :filter masked: len(RefFiltered) = %d, want 2", len(m.State().RefFiltered))
+	}
+	if _, ok := m.applyJumpQuery(":filter invalid"); !ok {
+		t.Fatal("expected :filter invalid to be handled")
+	}
+	if m.State().RefFilter != RefFilterMasked {
+		t.Fatalf("after :filter invalid: RefFilter changed to %q, want %q", m.State().RefFilter, RefFilterMasked)
+	}
+	if !strings.Contains(strings.ToLower(m.State().StatusBanner), "unknown") &&
+		!strings.Contains(strings.ToLower(m.State().StatusBanner), "invalid") &&
+		!strings.Contains(strings.ToLower(m.State().StatusBanner), "filter") {
+		t.Fatalf("expected error status banner for :filter invalid, got %q", m.State().StatusBanner)
+	}
+
+	// 3. Entering :clean keeps the current RefFilter unchanged (sticky/manual).
+	if _, ok := m.applyJumpQuery(":clean"); !ok {
+		t.Fatal("expected :clean to be handled")
+	}
+	if m.State().EditMode != EditSceneClean {
+		t.Fatalf("expected EditSceneClean after :clean, got %v", m.State().EditMode)
+	}
+	if m.State().RefFilter != RefFilterMasked {
+		t.Fatalf("entering :clean altered RefFilter to %q, want %q", m.State().RefFilter, RefFilterMasked)
+	}
+	m.releaseEditLease()
+
+	// 4. ApplyFocus updates a standalone ViewReference model's filter.
+	mRef := NewModel(snap, Options{
+		View:   ViewReference,
+		Width:  100,
+		Height: 32,
+	})
+	mRef.ApplyFocus(FocusState{RefFilter: RefFilterMasked}, false)
+	if mRef.State().RefFilter != RefFilterMasked {
+		t.Fatalf("after ApplyFocus(Masked): RefFilter = %q, want %q", mRef.State().RefFilter, RefFilterMasked)
+	}
+	if len(mRef.State().RefFiltered) != 2 {
+		t.Fatalf("after ApplyFocus(Masked): len(RefFiltered) = %d, want 2", len(mRef.State().RefFiltered))
+	}
+	mRef.ApplyFocus(FocusState{RefFilter: RefFilterFull}, false)
+	if mRef.State().RefFilter != RefFilterFull {
+		t.Fatalf("after ApplyFocus(Full): RefFilter = %q, want %q", mRef.State().RefFilter, RefFilterFull)
+	}
+	if len(mRef.State().RefFiltered) != 0 {
+		t.Fatalf("after ApplyFocus(Full): len(RefFiltered) = %d, want 0", len(mRef.State().RefFiltered))
+	}
+
+	// 5. Options{Filter: RefFilterBlur} sets initial filter without overwriting .novel/studio-state.json,
+	//    and Options{Filter: ""} restores the persisted filter (masked) from .novel/studio-state.json.
+	mOverride := NewModel(snap, Options{
+		View:   ViewReference,
+		Filter: RefFilterBlur,
+		Width:  100,
+		Height: 32,
+	})
+	if mOverride.State().RefFilter != RefFilterBlur {
+		t.Fatalf("Options{Filter: Blur} RefFilter = %q, want %q", mOverride.State().RefFilter, RefFilterBlur)
+	}
+	persisted, ok, loadErr := LoadState(proj.Root)
+	if loadErr != nil || !ok {
+		t.Fatalf("LoadState after Options override: ok=%v err=%v", ok, loadErr)
+	}
+	if persisted.RefFilter != RefFilterMasked {
+		t.Fatalf(
+			"Options override overwrote persisted RefFilter to %q, want %q",
+			persisted.RefFilter, RefFilterMasked,
+		)
+	}
+
+	mRestored := NewModel(snap, Options{
+		View:   ViewReference,
+		Width:  100,
+		Height: 32,
+	})
+	if mRestored.State().RefFilter != RefFilterMasked {
+		t.Fatalf("restored RefFilter = %q, want %q", mRestored.State().RefFilter, RefFilterMasked)
+	}
+	if len(mRestored.State().RefFiltered) != 2 {
+		t.Fatalf("restored len(RefFiltered) = %d, want 2", len(mRestored.State().RefFiltered))
+	}
+}

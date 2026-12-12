@@ -37,6 +37,7 @@ var (
 	studioImagePreview      string
 	studioCompare           string
 	studioDiff              bool
+	studioFilter            string
 	studioFocusView         string
 	studioFocusCh           string
 	studioFocusScene        string
@@ -87,6 +88,13 @@ func runStudioRoot(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
+	var refFilter studio.RefFilter
+	if strings.TrimSpace(studioFilter) != "" {
+		refFilter, err = studio.ParseRefFilter(studioFilter)
+		if err != nil {
+			return err
+		}
+	}
 	proj, err := openProj()
 	if err != nil {
 		return err
@@ -103,6 +111,7 @@ func runStudioRoot(cmd *cobra.Command, args []string) error {
 		ImagePreview: imagePreview,
 		Compare:      studioCompare,
 		Diff:         studioDiff,
+		Filter:       refFilter,
 		Interactive:  !studioOnce,
 		Width:        studioWidth,
 		Height:       studioHeight,
@@ -632,6 +641,10 @@ func init() {
 	rootCmd.Flags().BoolVar(
 		&studioDiff, "diff", false,
 		"Enable inline word-level diff on the Reference pane",
+	)
+	rootCmd.Flags().StringVar(
+		&studioFilter, "filter", "",
+		"Reference prose filter: full|blur|masked|beats",
 	)
 
 	studioFocusCmd.Flags().StringVar(
