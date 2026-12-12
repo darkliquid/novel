@@ -9,6 +9,8 @@ import (
 
 	"github.com/darkliquid/novel/pkg/attribution"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/lint/forensic"
+	"github.com/darkliquid/novel/pkg/nlp"
 	"github.com/darkliquid/novel/pkg/outline"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -86,7 +88,25 @@ func ComputeGranularStats(proj *storage.Project, framework string) (GranularStat
 		return GranularStatsReport{}, err
 	}
 	fw := resolveFramework(proj, framework)
-	return computeGranularFromChapters(proj, chapters, fw), nil
+	return computeGranularFromChapters(proj, chapters, fw, nil), nil
+}
+
+// ComputeGranularStatsWithPOS calculates granular stats and populates opt-in POS texture
+// profiles on novel, act, chapter, and scene units using a single reusable tagger.
+func ComputeGranularStatsWithPOS(
+	proj *storage.Project,
+	framework string,
+	tagger *nlp.Tagger,
+) (GranularStatsReport, error) {
+	chapters, err := proj.LoadAllChapters()
+	if err != nil {
+		return GranularStatsReport{}, err
+	}
+	if tagger == nil {
+		tagger = nlp.NewTagger()
+	}
+	fw := resolveFramework(proj, framework)
+	return computeGranularFromChapters(proj, chapters, fw, tagger), nil
 }
 
 func resolveFramework(proj *storage.Project, framework string) string {
@@ -103,6 +123,7 @@ func computeGranularFromChapters(
 	proj *storage.Project,
 	chapters []core.Chapter,
 	framework string,
+	tagger *nlp.Tagger,
 ) GranularStatsReport {
 	var allParts []string
 	totalWords := 0
@@ -115,13 +136,21 @@ func computeGranularFromChapters(
 		}
 	}
 
+	var scenePOS map[string]*posCounts
+	if tagger != nil {
+		scenePOS = computeScenePOSCounts(chapters, tagger)
+	}
+
 	novelUnit := buildUnitStats(
 		GranularityNovel, 1, proj.Manifest.ID, proj.Manifest.Title, "",
 		strings.Join(allParts, "\n\n"), totalWords,
 	)
+	if scenePOS != nil {
+		novelUnit.Stylometrics.POS = mergeAllChapterPOS(chapters, scenePOS)
+	}
 
-	chUnits, scUnits := buildChapterAndSceneUnits(chapters, totalWords)
-	actUnits := buildActUnits(proj, framework, chapters, totalWords)
+	chUnits, scUnits := buildChapterAndSceneUnits(chapters, totalWords, scenePOS)
+	actUnits := buildActUnits(proj, framework, chapters, totalWords, scenePOS)
 	applyVoiceDriftZ(scUnits, chUnits)
 
 	attrIdx, _ := attribution.LoadIndex(proj)
@@ -147,29 +176,44 @@ func computeGranularFromChapters(
 	}
 }
 
-func buildChapterAndSceneUnits(chapters []core.Chapter, totalWords int) ([]UnitStats, []UnitStats) {
+func buildChapterAndSceneUnits(
+	chapters []core.Chapter,
+	totalWords int,
+	scenePOS map[string]*posCounts,
+) ([]UnitStats, []UnitStats) {
 	chUnits := make([]UnitStats, 0, len(chapters))
 	var scUnits []UnitStats
 
 	for chIdx, ch := range chapters {
 		var chParts []string
+		var chPOS posCounts
 		for _, sc := range ch.Scenes {
 			title := sc.Title
 			if title == "" {
 				title = fmt.Sprintf("Scene %d", sc.GlobalNum)
 			}
-			scUnits = append(scUnits, buildUnitStats(
+			scUnit := buildUnitStats(
 				GranularityScene, sc.GlobalNum, sc.ID, title, ch.ID,
 				sc.PlainText, totalWords,
-			))
+			)
+			if scenePOS != nil {
+				scCounts := scenePOS[sc.ID]
+				scUnit.Stylometrics.POS = scCounts.toProfile()
+				chPOS.merge(scCounts)
+			}
+			scUnits = append(scUnits, scUnit)
 			if strings.TrimSpace(sc.PlainText) != "" {
 				chParts = append(chParts, sc.PlainText)
 			}
 		}
-		chUnits = append(chUnits, buildUnitStats(
+		chUnit := buildUnitStats(
 			GranularityChapter, chIdx+1, ch.ID, ch.Title, "",
 			strings.Join(chParts, "\n\n"), totalWords,
-		))
+		)
+		if scenePOS != nil {
+			chUnit.Stylometrics.POS = chPOS.toProfile()
+		}
+		chUnits = append(chUnits, chUnit)
 	}
 	return chUnits, scUnits
 }
@@ -204,6 +248,7 @@ func buildActUnits(
 	framework string,
 	chapters []core.Chapter,
 	totalWords int,
+	scenePOS map[string]*posCounts,
 ) []UnitStats {
 	tpl := outline.Templates()[framework]
 	if len(tpl.Beats) == 0 {
@@ -223,10 +268,10 @@ func buildActUnits(
 	outlinePath := filepath.Join(proj.Root, "outlines", framework+".json")
 	if _, err := os.Stat(outlinePath); err == nil {
 		if out, lErr := outline.LoadOutline(proj, framework); lErr == nil && hasAnyBeatAssignment(out) {
-			return unitsFromOutlineAssignments(out, tpl, sceneTextByID, totalWords)
+			return unitsFromOutlineAssignments(out, tpl, sceneTextByID, totalWords, scenePOS)
 		}
 	}
-	return unitsFromTemplatePct(tpl, orderedScenes, totalWords)
+	return unitsFromTemplatePct(tpl, orderedScenes, totalWords, scenePOS)
 }
 
 func hasAnyBeatAssignment(out outline.Outline) bool {
@@ -243,6 +288,7 @@ func unitsFromOutlineAssignments(
 	tpl outline.FrameworkTemplate,
 	sceneTextByID map[string]string,
 	totalWords int,
+	scenePOS map[string]*posCounts,
 ) []UnitStats {
 	nameByID := make(map[string]string, len(tpl.Beats))
 	for _, b := range tpl.Beats {
@@ -251,19 +297,27 @@ func unitsFromOutlineAssignments(
 	units := make([]UnitStats, 0, len(out.Assignments))
 	for idx, a := range out.Assignments {
 		var parts []string
+		var actPOS posCounts
 		for _, sid := range a.SceneIDs {
 			if txt := strings.TrimSpace(sceneTextByID[sid]); txt != "" {
 				parts = append(parts, txt)
+			}
+			if scenePOS != nil {
+				actPOS.merge(scenePOS[sid])
 			}
 		}
 		name := nameByID[a.BeatID]
 		if name == "" {
 			name = a.BeatID
 		}
-		units = append(units, buildUnitStats(
+		unit := buildUnitStats(
 			GranularityAct, idx+1, a.BeatID, name, out.Framework,
 			strings.Join(parts, "\n\n"), totalWords,
-		))
+		)
+		if scenePOS != nil {
+			unit.Stylometrics.POS = actPOS.toProfile()
+		}
+		units = append(units, unit)
 	}
 	return units
 }
@@ -272,11 +326,13 @@ func unitsFromTemplatePct(
 	tpl outline.FrameworkTemplate,
 	scenes []core.Scene,
 	totalWords int,
+	scenePOS map[string]*posCounts,
 ) []UnitStats {
 	type actRange struct {
 		id    string
 		name  string
 		parts []string
+		pos   posCounts
 	}
 	ranges := make([]actRange, len(tpl.Beats))
 	for i, b := range tpl.Beats {
@@ -295,16 +351,44 @@ func unitsFromTemplatePct(
 		if strings.TrimSpace(sc.PlainText) != "" {
 			ranges[bucket].parts = append(ranges[bucket].parts, sc.PlainText)
 		}
+		if scenePOS != nil {
+			ranges[bucket].pos.merge(scenePOS[sc.ID])
+		}
 	}
 
 	units := make([]UnitStats, 0, len(ranges))
 	for idx, r := range ranges {
-		units = append(units, buildUnitStats(
+		unit := buildUnitStats(
 			GranularityAct, idx+1, r.id, r.name, tpl.ID,
 			strings.Join(r.parts, "\n\n"), totalWords,
-		))
+		)
+		if scenePOS != nil {
+			unit.Stylometrics.POS = r.pos.toProfile()
+		}
+		units = append(units, unit)
 	}
 	return units
+}
+
+func computeScenePOSCounts(chapters []core.Chapter, tagger *nlp.Tagger) map[string]*posCounts {
+	seg := forensic.NewSegmenter(nil, nil)
+	out := make(map[string]*posCounts)
+	for _, ch := range chapters {
+		for _, sc := range ch.Scenes {
+			out[sc.ID] = analyzePOSCounts(sc.PlainText, tagger, seg)
+		}
+	}
+	return out
+}
+
+func mergeAllChapterPOS(chapters []core.Chapter, scenePOS map[string]*posCounts) *POSProfile {
+	var all posCounts
+	for _, ch := range chapters {
+		for _, sc := range ch.Scenes {
+			all.merge(scenePOS[sc.ID])
+		}
+	}
+	return all.toProfile()
 }
 
 func pickBeatBucket(beats []outline.BeatTemplate, pct float64) int {

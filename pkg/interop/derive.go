@@ -13,6 +13,7 @@ import (
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/nlp"
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
@@ -24,6 +25,7 @@ const (
 	weightHonorific          = 3
 	weightHeadNoun           = 4
 	weightContextCue         = 2
+	weightNER                = 4
 	leftContextBytes         = 36
 	rightContextBytes        = 40
 	minEdgeEntities          = 2
@@ -45,6 +47,7 @@ type DeriveOptions struct {
 	MinMentions    int  `json:"minMentions"`
 	AutoLinkProse  bool `json:"autoLinkProse"`
 	PopulateSheets bool `json:"populateSheets"`
+	UseNER         bool `json:"useNER,omitempty"`
 }
 
 // DerivedEntity summarizes a single discovered Story Bible entity.
@@ -99,7 +102,12 @@ func DeriveBibleAndLinks(proj *storage.Project, opts DeriveOptions) (DeriveResul
 		return DeriveResult{}, err
 	}
 
-	candidates := collectProperNounCandidates(chapters)
+	var tagger *nlp.Tagger
+	if opts.UseNER {
+		tagger = nlp.NewTagger()
+	}
+
+	candidates := collectProperNounCandidates(chapters, tagger)
 	clustered := clusterCandidateAliases(candidates, opts.MinMentions)
 	derived, createdCount, err := upsertDerivedNotes(proj, g, clustered)
 	if err != nil {
@@ -120,25 +128,37 @@ func DeriveBibleAndLinks(proj *storage.Project, opts DeriveOptions) (DeriveResul
 	}, nil
 }
 
-func collectProperNounCandidates(chapters []core.Chapter) map[string]*entityCandidate {
+func collectProperNounCandidates(chapters []core.Chapter, tagger *nlp.Tagger) map[string]*entityCandidate {
 	cands := make(map[string]*entityCandidate)
 	for _, ch := range chapters {
 		for _, sc := range ch.Scenes {
 			for _, p := range sc.Paragraphs {
-				scanParagraphForCandidates(cands, p.PlainText, sc.GlobalNum)
+				scanParagraphForCandidates(cands, p.PlainText, sc.GlobalNum, tagger)
 			}
 		}
 	}
 	return cands
 }
 
-func scanParagraphForCandidates(cands map[string]*entityCandidate, plain string, sceneNum int) {
+func scanParagraphForCandidates(
+	cands map[string]*entityCandidate,
+	plain string,
+	sceneNum int,
+	tagger *nlp.Tagger,
+) {
 	if strings.TrimSpace(plain) == "" {
 		return
+	}
+	var seenInPara map[string]bool
+	if tagger != nil {
+		seenInPara = make(map[string]bool)
 	}
 	for _, m := range honorificPrefix.FindAllStringSubmatchIndex(plain, -1) {
 		phrase := normalizeCandidatePhrase(strings.TrimSpace(plain[m[0]:m[1]]))
 		recordCandidate(cands, phrase, plain, m[0], m[1], sceneNum, core.NoteTypeCharacter, weightHonorific, true)
+		if seenInPara != nil {
+			seenInPara[phrase] = true
+		}
 	}
 	for _, loc := range properPhraseRe.FindAllStringIndex(plain, -1) {
 		raw := strings.TrimSpace(plain[loc[0]:loc[1]])
@@ -153,6 +173,66 @@ func scanParagraphForCandidates(cands map[string]*entityCandidate, plain string,
 		hintType, hintWeight := classifyContext(norm, plain, loc[0], loc[1])
 		mid := !sentenceStartSep.MatchString(before) || strings.HasSuffix(raw, "'s") || strings.HasSuffix(raw, "’s")
 		recordCandidate(cands, norm, plain, loc[0], loc[1], sceneNum, hintType, hintWeight, mid)
+		if seenInPara != nil {
+			seenInPara[norm] = true
+		}
+	}
+	if tagger != nil {
+		applyNERCandidates(cands, plain, sceneNum, tagger, seenInPara)
+	}
+}
+
+func applyNERCandidates(
+	cands map[string]*entityCandidate,
+	plain string,
+	sceneNum int,
+	tagger *nlp.Tagger,
+	seenInPara map[string]bool,
+) {
+	for _, ent := range tagger.ExtractEntities(plain) {
+		noteType := nerLabelToNoteType(ent.Label)
+		if noteType == "" {
+			continue
+		}
+		norm := normalizeCandidatePhrase(ent.Text)
+		if norm == "" || isIgnoredProperCandidate(norm, "") {
+			continue
+		}
+		if c, exists := cands[norm]; exists {
+			if !seenInPara[norm] {
+				c.mentions++
+				seenInPara[norm] = true
+			}
+			c.midSentence++
+			c.scenes[sceneNum] = true
+			if sceneNum < c.firstScene {
+				c.firstScene = sceneNum
+			}
+			c.scores[noteType] += weightNER
+			continue
+		}
+		start := strings.Index(plain, ent.Text)
+		end := min(len(plain), len(ent.Text))
+		if start >= 0 {
+			end = start + len(ent.Text)
+		} else {
+			start = 0
+		}
+		recordCandidate(cands, norm, plain, start, end, sceneNum, noteType, weightNER, true)
+		seenInPara[norm] = true
+	}
+}
+
+func nerLabelToNoteType(label string) core.NoteType {
+	switch label {
+	case "PERSON":
+		return core.NoteTypeCharacter
+	case "GPE", "LOC", "LOCATION", "FAC", "FACILITY":
+		return core.NoteTypeLocation
+	case "ORG", "ORGANIZATION":
+		return core.NoteTypeFaction
+	default:
+		return ""
 	}
 }
 

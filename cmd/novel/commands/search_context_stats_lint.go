@@ -127,6 +127,7 @@ var (
 	statsFramework   string
 	statsFormat      string
 	statsOutFile     string
+	statsPOS         bool
 	compareFromRef   string
 	compareToRef     string
 )
@@ -142,7 +143,7 @@ var statsCmd = &cobra.Command{
 		if statsGranularity == "" && statsFormat == "" && statsOutFile == "" {
 			return runLegacyProjectStats(proj)
 		}
-		rep, err := stats.ComputeGranularStats(proj, statsFramework)
+		rep, err := computeGranularForCLI(proj)
 		if err != nil {
 			return err
 		}
@@ -168,7 +169,7 @@ var statsTrajectoryCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		rep, err := stats.ComputeGranularStats(proj, statsFramework)
+		rep, err := computeGranularForCLI(proj)
 		if err != nil {
 			return err
 		}
@@ -193,7 +194,12 @@ var statsCompareCmd = &cobra.Command{
 		if gran == "" {
 			gran = stats.GranularityChapter
 		}
-		cmp, err := stats.CompareVersions(proj, compareFromRef, compareToRef, gran)
+		var cmp stats.SnapshotComparisonReport
+		if statsPOS {
+			cmp, err = stats.CompareVersionsWithPOS(proj, compareFromRef, compareToRef, gran, nlp.NewTagger())
+		} else {
+			cmp, err = stats.CompareVersions(proj, compareFromRef, compareToRef, gran)
+		}
 		if err != nil {
 			return err
 		}
@@ -205,8 +211,25 @@ var statsCompareCmd = &cobra.Command{
 	},
 }
 
+func computeGranularForCLI(proj *storage.Project) (stats.GranularStatsReport, error) {
+	if statsPOS {
+		return stats.ComputeGranularStatsWithPOS(proj, statsFramework, nlp.NewTagger())
+	}
+	return stats.ComputeGranularStats(proj, statsFramework)
+}
+
 func runLegacyProjectStats(proj *storage.Project) error {
-	rep, err := stats.ComputeProjectStats(proj)
+	var rep stats.ProjectStatsReport
+	var err error
+	if statsPOS {
+		var ptr *stats.ProjectStatsReport
+		ptr, err = stats.ComputeProjectStatsWithPOS(proj, nlp.NewTagger())
+		if err == nil && ptr != nil {
+			rep = *ptr
+		}
+	} else {
+		rep, err = stats.ComputeProjectStats(proj)
+	}
 	if err != nil {
 		return err
 	}
@@ -221,6 +244,14 @@ func runLegacyProjectStats(proj *storage.Project) error {
 	fmt.Printf("Voice: AvgSent=%.1fw | Burstiness=%.3f | MATTR-100=%.4f | Dialogue=%.1f%% | EmDash/1k=%.2f\n",
 		rep.Stylometrics.SentenceLength.Avg, rep.Stylometrics.SentenceLength.Burstiness,
 		rep.Stylometrics.MATTR100, rep.Stylometrics.DialogueRatioPct, rep.Stylometrics.EmDashesPer1K)
+	if pos := rep.Stylometrics.POS; pos != nil {
+		fmt.Printf(
+			"POS Texture: Noun=%.1f%% | Verb=%.1f%% | Adj=%.1f%% | Adv=%.1f%% | "+
+				"ModRatio=%.3f | Passive/1k=%.2f | BeVerb=%.1f%%\n",
+			pos.NounPct, pos.VerbPct, pos.AdjPct, pos.AdvPct,
+			pos.ModifierRatio, pos.PassivePer1K, pos.BeVerbPct,
+		)
+	}
 	fmt.Printf("Attribution: human=%d | ai=%d | ai->human=%d (AI=%.1f%%) | contributors=%v\n",
 		rep.Attribution.HumanWords, rep.Attribution.AIWords,
 		rep.Attribution.HumanEditedAIWords, rep.Attribution.AISharePct,
@@ -277,17 +308,26 @@ func emitDeltasOutput(deltas []stats.MetricDelta, cmp *stats.SnapshotComparisonR
 	}
 	fmt.Printf("# %s\n", heading)
 	if cmp != nil {
-		fmt.Printf("Overall: words %+d (%d->%d) | avgSent %+.2f | burst %+.3f | dialogue %+.1f%% | FK %+.2f\n",
+		fmt.Printf("Overall: words %+d (%d->%d) | avgSent %+.2f | burst %+.3f | dialogue %+.1f%% | FK %+.2f%s\n",
 			cmp.Overall.WordCountDelta, cmp.Overall.FromWords, cmp.Overall.ToWords,
 			cmp.Overall.AvgSentLenDelta, cmp.Overall.BurstinessDelta,
-			cmp.Overall.DialogueDeltaPct, cmp.Overall.FKGradeDelta)
+			cmp.Overall.DialogueDeltaPct, cmp.Overall.FKGradeDelta,
+			formatPOSDeltaSuffix(cmp.Overall))
 	}
 	for _, d := range deltas {
-		fmt.Printf("- %s -> %s: words %+d (%d->%d) | avgSent %+.2f | burst %+.3f | dialogue %+.1f%%\n",
+		fmt.Printf("- %s -> %s: words %+d (%d->%d) | avgSent %+.2f | burst %+.3f | dialogue %+.1f%%%s\n",
 			d.FromTitle, d.ToTitle, d.WordCountDelta, d.FromWords, d.ToWords,
-			d.AvgSentLenDelta, d.BurstinessDelta, d.DialogueDeltaPct)
+			d.AvgSentLenDelta, d.BurstinessDelta, d.DialogueDeltaPct,
+			formatPOSDeltaSuffix(d))
 	}
 	return nil
+}
+
+func formatPOSDeltaSuffix(d stats.MetricDelta) string {
+	if !statsPOS && d.ModifierRatioDelta == 0 && d.PassivePer1KDelta == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" | modRatio %+.3f | passive/1k %+.2f", d.ModifierRatioDelta, d.PassivePer1KDelta)
 }
 
 func writeOrPrintStats(body, outFile string) error {
@@ -301,8 +341,17 @@ func writeOrPrintStats(body, outFile string) error {
 func printGranularUnitsText(rep stats.GranularStatsReport, gran stats.Granularity, units []stats.UnitStats) {
 	fmt.Printf("# Stats (%s, gran=%s, framework=%s)\n", rep.ProjectTitle, gran, rep.Framework)
 	for _, u := range units {
+		posSuffix := ""
+		if u.Stylometrics.POS != nil {
+			posSuffix = fmt.Sprintf(
+				" | ModRatio=%.3f | Pass/1k=%.1f",
+				u.Stylometrics.POS.ModifierRatio,
+				u.Stylometrics.POS.PassivePer1K,
+			)
+		}
 		fmt.Printf(
-			"- [%s #%d] %s (%s): %d words (%.1f%%) | FK=%.1f | AvgSent=%.1f | Burst=%.3f | Dial=%.1f%% | DriftZ=%.2f\n",
+			"- [%s #%d] %s (%s): %d words (%.1f%%) | FK=%.1f | AvgSent=%.1f | "+
+				"Burst=%.3f | Dial=%.1f%% | DriftZ=%.2f%s\n",
 			u.Granularity,
 			u.Index,
 			u.Title,
@@ -314,6 +363,7 @@ func printGranularUnitsText(rep stats.GranularStatsReport, gran stats.Granularit
 			u.Stylometrics.SentenceLength.Burstiness,
 			u.Stylometrics.DialogueRatioPct,
 			u.VoiceDriftZ,
+			posSuffix,
 		)
 	}
 }
@@ -554,6 +604,12 @@ func init() {
 		StringVar(&statsFramework, "framework", "", "Outline framework for act grouping (default active/three-act)")
 	statsCmd.PersistentFlags().StringVar(&statsFormat, "format", "", "Output format: text | json | csv | tsv | ndjson")
 	statsCmd.PersistentFlags().StringVar(&statsOutFile, "out", "", "Write stats/export output to a file path")
+	statsCmd.PersistentFlags().BoolVar(
+		&statsPOS,
+		"pos",
+		false,
+		"Include pure-Go POS texture & voice-drift metrics (modifier ratio, passive rate, opener syntax)",
+	)
 
 	statsCompareCmd.Flags().
 		StringVar(&compareFromRef, "from", "earliest", "Base snapshot ref: earliest | latest | <snapshot-name> | working")

@@ -8,6 +8,7 @@ import (
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/nlp"
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
@@ -76,4 +77,73 @@ func FuzzLinker(f *testing.F) {
 		_ = gz.ScanParagraph(core.Paragraph{Index: 0, PlainText: text}, []string{"brandon-lee"})
 		_, _ = linker.ResolveExplicitLinks(g, text)
 	})
+}
+
+func TestAuditManuscriptHygieneWithPOS(t *testing.T) {
+	t.Parallel()
+	g := &bible.Graph{
+		Notes: map[string]core.Note{
+			"brandon-lee": {
+				ID:      "brandon-lee",
+				Type:    core.NoteTypeCharacter,
+				Title:   "Brandon Lee",
+				Aliases: []string{"Brandon"},
+			},
+		},
+	}
+
+	chapters := []core.Chapter{
+		{
+			ID: "ch-01",
+			Scenes: []core.Scene{
+				{
+					ID:        "ch-01#s1",
+					GlobalNum: 1,
+					Paragraphs: []core.Paragraph{
+						{Index: 0, PlainText: `Vesper checked the lock. "STOP!" Brandon shouted.`},
+					},
+				},
+				{
+					ID:        "ch-01#s2",
+					GlobalNum: 2,
+					Paragraphs: []core.Paragraph{
+						{Index: 0, PlainText: `Vesper stepped into the rain. "STOP!" he echoed.`},
+					},
+				},
+				{
+					ID:        "ch-01#s3",
+					GlobalNum: 3,
+					Paragraphs: []core.Paragraph{
+						{Index: 0, PlainText: `Vesper turned back toward the harbor. "STOP!" cried the watchman.`},
+					},
+				},
+			},
+		},
+	}
+
+	// Default regex-only audit misses sentence-initial "Vesper".
+	baseIssues := linker.AuditManuscriptHygiene(g, chapters, 3)
+	for _, is := range baseIssues {
+		if is.Kind == "uncarded_noun" && is.Surface == "Vesper" {
+			t.Fatalf("expected default regex audit not to flag sentence-initial Vesper, got %+v", baseIssues)
+		}
+	}
+
+	// POS-backed audit catches sentence-initial "Vesper" across 3 scenes while ignoring "STOP" and known "Brandon".
+	posIssues := linker.AuditManuscriptHygieneWithPOS(g, chapters, 3, nlp.NewTagger())
+	var foundVesper bool
+	for _, is := range posIssues {
+		if is.Kind != "uncarded_noun" {
+			continue
+		}
+		if is.Surface == "Vesper" {
+			foundVesper = true
+		}
+		if is.Surface == "STOP" || is.Surface == "Brandon" {
+			t.Fatalf("unexpected uncarded_noun false positive %q in %+v", is.Surface, posIssues)
+		}
+	}
+	if !foundVesper {
+		t.Fatalf("expected POS audit to flag sentence-initial uncarded Vesper, got %+v", posIssues)
+	}
 }

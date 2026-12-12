@@ -366,21 +366,49 @@ func ResolveExplicitLinks(g *bible.Graph, text string) (string, []string) {
 	return out, unresolved
 }
 
+// ProperNounExtractor extracts proper-noun phrases from plain text (e.g. *nlp.Tagger).
+type ProperNounExtractor interface {
+	ExtractProperNounPhrases(text string) []string
+}
+
 type hygieneAuditState struct {
 	notes       map[string]core.Note
 	knownTokens map[string]bool
 	metaTitles  []core.Note
 	uncarded    map[string]map[int]bool
 	issues      []HygieneIssue
+	extractor   ProperNounExtractor
 }
 
 // AuditManuscriptHygiene checks chapters for unresolved links, raw pipes,
 // meta-card title leaks, and recurring uncarded capitalized proper nouns.
 func AuditManuscriptHygiene(g *bible.Graph, chapters []core.Chapter, minUncardedScenes int) []HygieneIssue {
+	return auditManuscriptHygiene(g, chapters, minUncardedScenes, nil)
+}
+
+// AuditManuscriptHygieneWithPOS checks chapters like AuditManuscriptHygiene, using
+// a POS-backed ProperNounExtractor (such as *nlp.Tagger) to catch sentence-initial
+// uncarded proper nouns and suppress ALL-CAPS shouting false positives.
+// If extractor is nil, it falls back to the default regex scan.
+func AuditManuscriptHygieneWithPOS(
+	g *bible.Graph,
+	chapters []core.Chapter,
+	minUncardedScenes int,
+	extractor ProperNounExtractor,
+) []HygieneIssue {
+	return auditManuscriptHygiene(g, chapters, minUncardedScenes, extractor)
+}
+
+func auditManuscriptHygiene(
+	g *bible.Graph,
+	chapters []core.Chapter,
+	minUncardedScenes int,
+	extractor ProperNounExtractor,
+) []HygieneIssue {
 	if minUncardedScenes <= 0 {
 		minUncardedScenes = defaultMinUncarded
 	}
-	state := newHygieneAuditState(g)
+	state := newHygieneAuditState(g, extractor)
 	for _, ch := range chapters {
 		state.scanChapter(ch)
 	}
@@ -388,11 +416,12 @@ func AuditManuscriptHygiene(g *bible.Graph, chapters []core.Chapter, minUncarded
 	return state.issues
 }
 
-func newHygieneAuditState(g *bible.Graph) *hygieneAuditState {
+func newHygieneAuditState(g *bible.Graph, extractor ProperNounExtractor) *hygieneAuditState {
 	st := &hygieneAuditState{
 		notes:       g.Notes,
 		knownTokens: make(map[string]bool),
 		uncarded:    make(map[string]map[int]bool),
+		extractor:   extractor,
 	}
 	for _, n := range g.Notes {
 		for tok := range strings.FieldsSeq(n.Title) {
@@ -458,8 +487,14 @@ func (st *hygieneAuditState) scanParagraph(p core.Paragraph, sceneNum int, loc s
 			st.issues = append(st.issues, HygieneIssue{Kind: "meta_leak", Location: loc, Surface: mt.Title})
 		}
 	}
-	for _, m := range midCapPhraseRe.FindAllStringSubmatch(p.PlainText, -1) {
-		st.recordUncardedCandidate(strings.TrimSpace(m[1]), sceneNum)
+	if st.extractor != nil {
+		for _, phrase := range st.extractor.ExtractProperNounPhrases(p.PlainText) {
+			st.recordUncardedCandidate(phrase, sceneNum)
+		}
+	} else {
+		for _, m := range midCapPhraseRe.FindAllStringSubmatch(p.PlainText, -1) {
+			st.recordUncardedCandidate(strings.TrimSpace(m[1]), sceneNum)
+		}
 	}
 }
 

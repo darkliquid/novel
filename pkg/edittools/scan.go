@@ -9,6 +9,7 @@ import (
 
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/nlp"
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
@@ -33,6 +34,8 @@ type ScanOptions struct {
 	Chapters          []string
 	Terms             []string
 	Patterns          []string
+	POSTag            string
+	POSPresets        []string
 	IgnoreCase        bool
 	CheckPunctuation  bool
 	IncludeWordCounts bool
@@ -120,6 +123,11 @@ func Scan(proj *storage.Project, opts ScanOptions) (ScanReport, error) {
 		maxMatches = defaultMaxScanHits
 	}
 
+	posCfg, err := preparePOSScanConfig(opts.POSTag, opts.POSPresets)
+	if err != nil {
+		return ScanReport{}, err
+	}
+
 	matchers, err := compileScanMatchers(opts.Terms, opts.Patterns, opts.IgnoreCase)
 	if err != nil {
 		return ScanReport{}, err
@@ -139,13 +147,14 @@ func Scan(proj *storage.Project, opts ScanOptions) (ScanReport, error) {
 		RuleCounts: make(map[string]int),
 	}
 
-	if len(matchers) > 0 || opts.CheckPunctuation {
+	if len(matchers) > 0 || opts.CheckPunctuation || len(posCfg.presets) > 0 {
 		if err := executeTextScans(
 			proj,
 			chapters,
 			scopes,
 			matchers,
 			opts.CheckPunctuation,
+			posCfg,
 			ctxRunes,
 			maxMatches,
 			&rep,
@@ -210,11 +219,12 @@ func executeTextScans(
 	scopes []Scope,
 	matchers []namedMatcher,
 	checkPunc bool,
+	posCfg posScanConfig,
 	ctxRunes, maxMatches int,
 	rep *ScanReport,
 ) error {
 	if HasScope(scopes, ScopeChapters) {
-		scanChapters(chapters, matchers, checkPunc, ctxRunes, maxMatches, rep)
+		scanChapters(chapters, matchers, checkPunc, posCfg, ctxRunes, maxMatches, rep)
 	}
 	if HasScope(scopes, ScopeNotes) {
 		if err := scanNotes(proj, matchers, ctxRunes, maxMatches, rep); err != nil {
@@ -236,37 +246,63 @@ func scanChapters(
 	chapters []core.Chapter,
 	matchers []namedMatcher,
 	checkPunc bool,
+	posCfg posScanConfig,
 	ctxRunes, maxMatches int,
 	rep *ScanReport,
 ) {
 	for _, ch := range chapters {
 		for _, sc := range ch.Scenes {
 			for pIdx, p := range sc.Paragraphs {
-				loc := fmt.Sprintf("ch%d %s ¶%d", ch.Number, sc.ID, pIdx)
-				for _, nm := range matchers {
-					spans := nm.matcher.FindAll(p.PlainText, 0)
-					for _, sp := range spans {
-						recordScanMatch(rep, maxMatches, ScanMatch{
-							Scope:      ScopeChapters,
-							Location:   loc,
-							ChapterNum: ch.Number,
-							SceneID:    sc.ID,
-							ParaIdx:    pIdx,
-							Rule:       nm.label,
-							Match:      sp.matched,
-							Excerpt:    BuildExcerpt(p.PlainText, sp.start, sp.end, ctxRunes),
-						})
-					}
+				nextPara := ""
+				if pIdx+1 < len(sc.Paragraphs) {
+					nextPara = sc.Paragraphs[pIdx+1].PlainText
 				}
-				if checkPunc {
-					nextPara := ""
-					if pIdx+1 < len(sc.Paragraphs) {
-						nextPara = sc.Paragraphs[pIdx+1].PlainText
-					}
-					scanParagraphPunctuation(ch.Number, sc.ID, pIdx, p.PlainText, nextPara, ctxRunes, maxMatches, rep)
-				}
+				scanChapterParagraph(ch, sc, pIdx, p, nextPara, matchers, checkPunc, posCfg, ctxRunes, maxMatches, rep)
 			}
 		}
+	}
+}
+
+func scanChapterParagraph(
+	ch core.Chapter,
+	sc core.Scene,
+	pIdx int,
+	p core.Paragraph,
+	nextPara string,
+	matchers []namedMatcher,
+	checkPunc bool,
+	posCfg posScanConfig,
+	ctxRunes, maxMatches int,
+	rep *ScanReport,
+) {
+	loc := fmt.Sprintf("ch%d %s ¶%d", ch.Number, sc.ID, pIdx)
+	var plainTokens []nlp.Token
+	if posCfg.posPrefix != "" && len(matchers) > 0 {
+		plainTokens = posCfg.tagger.TagPlain(p.PlainText)
+	}
+	for _, nm := range matchers {
+		for _, sp := range nm.matcher.FindAll(p.PlainText, 0) {
+			if posCfg.posPrefix != "" &&
+				!spanMatchesPOSPrefix(plainTokens, sp.start, sp.end, posCfg.posPrefix) {
+				continue
+			}
+			recordScanMatch(rep, maxMatches, ScanMatch{
+				Scope:      ScopeChapters,
+				Location:   loc,
+				ChapterNum: ch.Number,
+				SceneID:    sc.ID,
+				ParaIdx:    pIdx,
+				Rule:       nm.label,
+				Match:      sp.matched,
+				Excerpt:    BuildExcerpt(p.PlainText, sp.start, sp.end, ctxRunes),
+			})
+		}
+	}
+	if len(posCfg.presets) > 0 {
+		scanParagraphPOSPresets(p, ch, sc, pIdx, posCfg, ctxRunes, maxMatches, rep)
+	}
+	if checkPunc {
+		scanParagraphPunctuation(ch.Number, sc.ID, pIdx, p.PlainText, nextPara, ctxRunes, maxMatches, rep)
 	}
 }
 

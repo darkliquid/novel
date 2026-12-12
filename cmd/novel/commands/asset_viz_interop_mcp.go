@@ -13,6 +13,7 @@ import (
 	"github.com/darkliquid/novel/pkg/interop"
 	"github.com/darkliquid/novel/pkg/linker"
 	novelmcp "github.com/darkliquid/novel/pkg/mcp"
+	"github.com/darkliquid/novel/pkg/nlp"
 	"github.com/darkliquid/novel/pkg/series"
 	"github.com/darkliquid/novel/pkg/storage"
 	"github.com/darkliquid/novel/pkg/viz"
@@ -201,6 +202,7 @@ var (
 	importMinMentions int
 	importLinkProse   bool
 	importPopulateSh  bool
+	importUseNER      bool
 	importSeriesDir   string
 	importBookNum     int
 )
@@ -250,6 +252,7 @@ var importMarkdownCmd = &cobra.Command{
 			MinMentions:    importMinMentions,
 			AutoLinkProse:  importLinkProse,
 			PopulateSheets: importPopulateSh,
+			UseNER:         importUseNER,
 		})
 		if err != nil {
 			return err
@@ -278,6 +281,7 @@ var importEPUBCmd = &cobra.Command{
 			MinMentions:    importMinMentions,
 			AutoLinkProse:  importLinkProse,
 			PopulateSheets: importPopulateSh,
+			UseNER:         importUseNER,
 		})
 		if err != nil {
 			return err
@@ -501,6 +505,8 @@ var exportBibleCmd = &cobra.Command{
 	},
 }
 
+var auditPOS bool
+
 var auditCmd = &cobra.Command{
 	Use:   "audit",
 	Short: "Audit link hygiene, uncarded proper nouns, meta-card leaks, and orphan cards",
@@ -517,7 +523,12 @@ var auditCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		issues := linker.AuditManuscriptHygiene(g, chs, defaultAuditMinMention)
+		var issues []linker.HygieneIssue
+		if auditPOS {
+			issues = linker.AuditManuscriptHygieneWithPOS(g, chs, defaultAuditMinMention, nlp.NewTagger())
+		} else {
+			issues = linker.AuditManuscriptHygiene(g, chs, defaultAuditMinMention)
+		}
 		orphans := bible.OrphanNotes(g)
 		if flagJSON {
 			return printJSON(map[string]any{"issues": issues, "orphans": orphans})
@@ -577,6 +588,8 @@ func init() {
 			BoolVar(&importLinkProse, "link-prose", false, "Insert <span data-entity=...> links on first entity mention per scene")
 		c.Flags().
 			BoolVar(&importPopulateSh, "populate-sheets", true, "Populate derived cast, POV, and location on scene sheets")
+		c.Flags().
+			BoolVar(&importUseNER, "ner", false, "Use pure-Go NER to assist Story Bible derivation")
 	}
 	importCmd.PersistentFlags().
 		StringVar(&importSeriesDir, "series", "", "Attach imported book to a series root directory")
@@ -589,6 +602,13 @@ func init() {
 	exportEPUBCmd.Flags().
 		StringSliceVar(&exportEPUBFlags.books, "books", nil, "Export specific book directories as an omnibus EPUB")
 	exportCmd.AddCommand(exportMarkdownCmd, exportBibleCmd, exportEPUBCmd)
+
+	auditCmd.Flags().BoolVar(
+		&auditPOS,
+		"pos",
+		false,
+		"Use pure-Go POS tagging to catch sentence-initial uncarded proper nouns and reduce false positives",
+	)
 
 	mcpCmd.Flags().StringVar(&mcpPolicy, "policy", "", "Write policy override: ask|comment-only|autonomous")
 	mcpCmd.Flags().StringVar(&mcpAuthor, "author", "", "Author identity attributed to AI contributions from this agent")

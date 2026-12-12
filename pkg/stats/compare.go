@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/nlp"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -18,20 +19,22 @@ const minTrajectoryUnits = 2
 // MetricDelta captures changes between two ordered units (e.g., scene N -> scene N+1)
 // or between two snapshots of the same structural unit.
 type MetricDelta struct {
-	FromID            string  `json:"fromId"`
-	FromTitle         string  `json:"fromTitle"`
-	ToID              string  `json:"toId"`
-	ToTitle           string  `json:"toTitle"`
-	FromWords         int     `json:"fromWords"`
-	ToWords           int     `json:"toWords"`
-	WordCountDelta    int     `json:"wordCountDelta"`
-	AvgSentLenDelta   float64 `json:"avgSentLenDelta"`
-	BurstinessDelta   float64 `json:"burstinessDelta"`
-	MATTRDelta        float64 `json:"mattrDelta"`
-	DialogueDeltaPct  float64 `json:"dialogueDeltaPct"`
-	FleschEaseDelta   float64 `json:"fleschEaseDelta"`
-	FKGradeDelta      float64 `json:"fkGradeDelta"`
-	EmDashesPer1KDiff float64 `json:"emDashesPer1kDelta"`
+	FromID             string  `json:"fromId"`
+	FromTitle          string  `json:"fromTitle"`
+	ToID               string  `json:"toId"`
+	ToTitle            string  `json:"toTitle"`
+	FromWords          int     `json:"fromWords"`
+	ToWords            int     `json:"toWords"`
+	WordCountDelta     int     `json:"wordCountDelta"`
+	AvgSentLenDelta    float64 `json:"avgSentLenDelta"`
+	BurstinessDelta    float64 `json:"burstinessDelta"`
+	MATTRDelta         float64 `json:"mattrDelta"`
+	DialogueDeltaPct   float64 `json:"dialogueDeltaPct"`
+	FleschEaseDelta    float64 `json:"fleschEaseDelta"`
+	FKGradeDelta       float64 `json:"fkGradeDelta"`
+	EmDashesPer1KDiff  float64 `json:"emDashesPer1kDelta"`
+	ModifierRatioDelta float64 `json:"modifierRatioDelta,omitempty"`
+	PassivePer1KDelta  float64 `json:"passivePer1kDelta,omitempty"`
 }
 
 // SnapshotComparisonReport summarizes version-to-version metric evolution at
@@ -60,6 +63,29 @@ func ComputeSequentialTrajectory(units []UnitStats) []MetricDelta {
 // CompareVersions compares two project states (snapshot ref or "working")
 // across the manuscript and matched units at gran.
 func CompareVersions(proj *storage.Project, fromRef, toRef string, gran Granularity) (SnapshotComparisonReport, error) {
+	return compareVersions(proj, fromRef, toRef, gran, nil)
+}
+
+// CompareVersionsWithPOS compares two project states including opt-in POS texture
+// deltas (ModifierRatioDelta, PassivePer1KDelta) using a single reusable tagger.
+func CompareVersionsWithPOS(
+	proj *storage.Project,
+	fromRef, toRef string,
+	gran Granularity,
+	tagger *nlp.Tagger,
+) (SnapshotComparisonReport, error) {
+	if tagger == nil {
+		tagger = nlp.NewTagger()
+	}
+	return compareVersions(proj, fromRef, toRef, gran, tagger)
+}
+
+func compareVersions(
+	proj *storage.Project,
+	fromRef, toRef string,
+	gran Granularity,
+	tagger *nlp.Tagger,
+) (SnapshotComparisonReport, error) {
 	if gran == "" || gran == GranularityAll {
 		gran = GranularityChapter
 	}
@@ -73,8 +99,8 @@ func CompareVersions(proj *storage.Project, fromRef, toRef string, gran Granular
 	}
 
 	fw := resolveFramework(proj, "")
-	fromRep := computeGranularFromChapters(proj, fromChs, fw)
-	toRep := computeGranularFromChapters(proj, toChs, fw)
+	fromRep := computeGranularFromChapters(proj, fromChs, fw, tagger)
+	toRep := computeGranularFromChapters(proj, toChs, fw, tagger)
 
 	overall := diffUnits(fromRep.Novel, toRep.Novel)
 	var unitDeltas []MetricDelta
@@ -234,7 +260,7 @@ func diffUnitLists(fromList, toList []UnitStats) []MetricDelta {
 }
 
 func diffUnits(a, b UnitStats) MetricDelta {
-	return MetricDelta{
+	delta := MetricDelta{
 		FromID:            a.ID,
 		FromTitle:         a.Title,
 		ToID:              b.ID,
@@ -250,4 +276,9 @@ func diffUnits(a, b UnitStats) MetricDelta {
 		FKGradeDelta:      round2(b.Readability.FleschKincaidGrade - a.Readability.FleschKincaidGrade),
 		EmDashesPer1KDiff: round2(b.Stylometrics.EmDashesPer1K - a.Stylometrics.EmDashesPer1K),
 	}
+	if a.Stylometrics.POS != nil && b.Stylometrics.POS != nil {
+		delta.ModifierRatioDelta = round3(b.Stylometrics.POS.ModifierRatio - a.Stylometrics.POS.ModifierRatio)
+		delta.PassivePer1KDelta = round2(b.Stylometrics.POS.PassivePer1K - a.Stylometrics.POS.PassivePer1K)
+	}
+	return delta
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/nlp"
 	"github.com/darkliquid/novel/pkg/storage"
 )
 
@@ -67,6 +68,7 @@ type StylometricsReport struct {
 	QuestionsPer1K       float64        `json:"questionsPer1k"`
 	EllipsesPer1K        float64        `json:"ellipsesPer1k"`
 	NarrPronouns         map[string]int `json:"narrativePronouns"`
+	POS                  *POSProfile    `json:"pos,omitempty"`
 }
 
 // PolarityStreak flags >=3 consecutive scenes with identical polarity.
@@ -384,9 +386,25 @@ func indexSceneSheets(sheets []core.SceneSheet) map[int]core.SceneSheet {
 // ComputeProjectStats aggregates readability, stylometrics, quartile pacing,
 // polarity streaks, and character presence across a full project.
 func ComputeProjectStats(proj *storage.Project) (ProjectStatsReport, error) {
+	rep, _, err := computeProjectStatsWithPlain(proj)
+	return rep, err
+}
+
+// ComputeProjectStatsWithPOS computes full project stats and populates opt-in
+// POS texture metrics on rep.Stylometrics.POS.
+func ComputeProjectStatsWithPOS(proj *storage.Project, tagger *nlp.Tagger) (*ProjectStatsReport, error) {
+	rep, fullPlain, err := computeProjectStatsWithPlain(proj)
+	if err != nil {
+		return nil, err
+	}
+	rep.Stylometrics.POS = AnalyzePOSProfile(fullPlain, tagger)
+	return &rep, nil
+}
+
+func computeProjectStatsWithPlain(proj *storage.Project) (ProjectStatsReport, string, error) {
 	chapters, err := proj.LoadAllChapters()
 	if err != nil {
-		return ProjectStatsReport{}, err
+		return ProjectStatsReport{}, "", err
 	}
 	g, _ := bible.LoadGraph(proj)
 	var gz *linker.Gazetteer
@@ -434,7 +452,7 @@ func ComputeProjectStats(proj *storage.Project) (ProjectStatsReport, error) {
 		PolarityStreaks:   detectPolarityStreaks(polSeq),
 		CharacterPresence: pt.build(g),
 		Attribution:       attrSummary,
-	}, nil
+	}, fullPlain, nil
 }
 
 func computeQuartiles(sceneWords []int) map[string]float64 {

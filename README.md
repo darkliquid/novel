@@ -37,7 +37,7 @@ Built to work cleanly alongside local-first writing apps—and heavily inspired 
   - [12. Multi-Agent Concurrency, Locks, Snapshots & Darlings](#12-multi-agent-concurrency-locks-snapshots--darlings)
   - [13. 2D Attribution (`Author × Human/AI`) & Multi-Author Sync](#13-2d-attribution-author--humanai--multi-author-sync)
   - [14. Shared Settings, Name Registry, Denylists & Compatibility Checking](#14-shared-settings-name-registry-denylists--compatibility-checking)
-- [MCP Tool Reference (53 Tools)](#mcp-tool-reference-53-tools)
+- [MCP Tool Reference (54 Tools)](#mcp-tool-reference-54-tools)
 - [Development](#development)
 
 ---
@@ -395,6 +395,7 @@ Measure readability (**Flesch Reading Ease**, **Flesch-Kincaid Grade**, **Gunnin
 novel stats
 
 # Break down by novel, act, chapter, scene, or all
+novel stats --pos                                     # Add pure-Go POS texture (ModRatio, Passive/1k, OpenerSyntax)
 novel stats --granularity scene --framework three-act
 novel stats --granularity act --format json
 
@@ -559,13 +560,14 @@ novel names exceptions list @aethelgard
 
 ---
 
-## MCP Tool Reference (53 Tools)
+## MCP Tool Reference (54 Tools)
 
 | Tier | Tool Name | Description |
 | :--- | :--- | :--- |
 | **Read** | `project_overview` | Project metadata, active write policy, series link info, chapters/scenes, and counts |
 | **Read** | `read_chapter` | Read full chapter HTML/Markdown, `contentHash` (ETag), and parsed scenes |
 | **Read** | `read_scene` | Read one or more scenes (`"1"`, `"1-3, 5"`, `"2.1"`, ID, or title) |
+| **Read** | `scene_beats` | Extract deterministic SVO + dialogue + Story Bible beats for a scene (zero-LLM summary) |
 | **Read** | `list_notes` | List Story Bible notes (optional archetype filter) |
 | **Read** | `read_note` | Read a note (by ID, title, or alias) and its connected edges |
 | **Read** | `search_hybrid` | Hybrid FTS5 BM25 + vector similarity + 1-hop graph search |
