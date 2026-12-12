@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/darkliquid/novel/pkg/lint"
 	"github.com/darkliquid/novel/pkg/lint/forensic"
 	"github.com/darkliquid/novel/pkg/lock"
+	"github.com/darkliquid/novel/pkg/lofi"
 	"github.com/darkliquid/novel/pkg/outline"
 	"github.com/darkliquid/novel/pkg/rag"
 	"github.com/darkliquid/novel/pkg/series"
@@ -246,6 +248,21 @@ type (
 	}
 	readSceneOut struct {
 		Scenes []core.Scene `json:"scenes"`
+	}
+	sceneBeatsInput struct {
+		Scene string `json:"scene" jsonschema:"Scene global number or scene ID"`
+	}
+	sceneBeatsParagraph struct {
+		ParagraphIndex int      `json:"paragraphIndex"`
+		Beats          []string `json:"beats"`
+		Entities       []string `json:"entities,omitempty"`
+	}
+	sceneBeatsOutput struct {
+		SceneID    string                `json:"sceneId"`
+		GlobalNum  int                   `json:"globalNum"`
+		ChapterID  string                `json:"chapterId"`
+		Title      string                `json:"title,omitempty"`
+		Paragraphs []sceneBeatsParagraph `json:"paragraphs"`
 	}
 	listNotesIn struct {
 		Type string `json:"type,omitempty" jsonschema:"Optional archetype filter: character, location, faction, object, event, rule, secret, plot, theme, idea, question"`
@@ -630,6 +647,11 @@ func (s *Server) registerReadTools() {
 		Description: "List saved NEO-compatible project snapshots.",
 		Annotations: readOnlyAnnotations(),
 	}, s.handleListSnapshots)
+	mcp.AddTool(s.mcpServer, &mcp.Tool{
+		Name:        "scene_beats",
+		Description: "Extract deterministic SVO + dialogue + Story Bible beats for a scene (zero-LLM pacing/rewrite summary)",
+		Annotations: readOnlyAnnotations(),
+	}, s.handleSceneBeats)
 }
 
 func (s *Server) registerSeriesAndStudioTools() {
@@ -967,6 +989,79 @@ func (s *Server) handleReadScene(
 		)
 	}
 	return nil, readSceneOut{Scenes: scenes}, nil
+}
+
+func (s *Server) handleSceneBeats(
+	_ context.Context,
+	_ *mcp.CallToolRequest,
+	in sceneBeatsInput,
+) (*mcp.CallToolResult, sceneBeatsOutput, error) {
+	proj, err := s.openProject()
+	if err != nil {
+		return nil, sceneBeatsOutput{}, err
+	}
+	_, sc, err := proj.ResolveScene(in.Scene)
+	if err != nil {
+		return nil, sceneBeatsOutput{}, err
+	}
+
+	g, err := bible.LoadGraph(proj)
+	if err != nil || g == nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	mentionsByPara := make(map[int][]linker.Mention, len(sc.Paragraphs))
+	if len(g.Notes) > 0 {
+		gz := linker.NewGazetteer(g)
+		for i, p := range sc.Paragraphs {
+			mentionsByPara[i] = gz.ScanParagraph(p, nil)
+		}
+	}
+
+	results := lofi.TransformScene(sc.Paragraphs, mentionsByPara, forensic.NewSegmenter(nil, nil), lofi.ModeBeats)
+	out := sceneBeatsOutput{
+		SceneID:    sc.ID,
+		GlobalNum:  sc.GlobalNum,
+		ChapterID:  sc.ChapterID,
+		Title:      sc.Title,
+		Paragraphs: make([]sceneBeatsParagraph, 0, len(results)),
+	}
+	for i, res := range results {
+		if strings.TrimSpace(res.Text) == "" {
+			continue
+		}
+		rawLines := strings.Split(res.Text, "\n")
+		beats := make([]string, 0, len(rawLines))
+		for _, line := range rawLines {
+			clean := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "•"))
+			if clean != "" {
+				beats = append(beats, clean)
+			}
+		}
+		out.Paragraphs = append(out.Paragraphs, sceneBeatsParagraph{
+			ParagraphIndex: i,
+			Beats:          beats,
+			Entities:       collectBeatEntities(res.Mentions),
+		})
+	}
+	return nil, out, nil
+}
+
+func collectBeatEntities(mentions []linker.Mention) []string {
+	if len(mentions) == 0 {
+		return nil
+	}
+	var entities []string
+	for _, m := range mentions {
+		label := strings.TrimSpace(m.Title)
+		if label == "" {
+			label = strings.TrimSpace(m.Surface)
+		}
+		if label == "" || slices.Contains(entities, label) {
+			continue
+		}
+		entities = append(entities, label)
+	}
+	return entities
 }
 
 func (s *Server) handleListNotes(

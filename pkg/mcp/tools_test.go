@@ -43,10 +43,11 @@ func TestMCPToolAnnotationsCompleteAndValid(t *testing.T) {
 
 	ro := expectedToolHints{readOnly: true, destructive: false, idempotent: true, openWorld: false}
 	expected := map[string]expectedToolHints{
-		// Read-only tools (30).
+		// Read-only tools (31).
 		"project_overview":      ro,
 		"read_chapter":          ro,
 		"read_scene":            ro,
+		"scene_beats":           ro,
 		"list_notes":            ro,
 		"read_note":             ro,
 		"search_hybrid":         ro,
@@ -609,5 +610,62 @@ func mustUnmarshal(t *testing.T, raw string, dst any) {
 	t.Helper()
 	if err := json.Unmarshal([]byte(raw), dst); err != nil {
 		t.Fatalf("json.Unmarshal failed: %v\nraw: %s", err, raw)
+	}
+}
+
+func TestMCPSceneBeats(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "beats-novel")
+	if _, err := storage.InitProject(dir, "Beats Book", "Tester", core.ProseFormatNEOHTML); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	srv, err := novel_mcp.NewServer(dir, "test", core.WritePolicyAutonomous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := connectInMemory(ctx, t, srv.MCPServer())
+	defer cs.Close()
+
+	callToolOK(ctx, t, cs, "upsert_note", map[string]any{
+		"id":    "mara",
+		"type":  "character",
+		"title": "Mara Vance",
+		"aliases": []string{
+			"Mara",
+		},
+		"body": "Investigator at North Pier.",
+	})
+	callToolOK(ctx, t, cs, "write_scene", map[string]any{
+		"scene": "1",
+		"markdown": "Mara Vance stepped onto the wet pier and unlocked the rusted gate.\n\n" +
+			"\"Stay behind me,\" Mara whispered.",
+		"mode": "replace",
+	})
+
+	raw := callToolOK(ctx, t, cs, "scene_beats", map[string]any{"scene": "1"})
+	var out struct {
+		SceneID    string `json:"sceneId"`
+		GlobalNum  int    `json:"globalNum"`
+		ChapterID  string `json:"chapterId"`
+		Paragraphs []struct {
+			ParagraphIndex int      `json:"paragraphIndex"`
+			Beats          []string `json:"beats"`
+			Entities       []string `json:"entities"`
+		} `json:"paragraphs"`
+	}
+	mustUnmarshal(t, raw, &out)
+	if out.GlobalNum != 1 || out.SceneID == "" || out.ChapterID == "" {
+		t.Fatalf("unexpected scene_beats metadata: %+v", out)
+	}
+	if len(out.Paragraphs) != 2 {
+		t.Fatalf("expected 2 beat paragraphs, got %d (%+v)", len(out.Paragraphs), out.Paragraphs)
+	}
+	if len(out.Paragraphs[0].Beats) == 0 || len(out.Paragraphs[1].Beats) == 0 {
+		t.Fatalf("expected non-empty beats in both paragraphs: %+v", out.Paragraphs)
+	}
+	if len(out.Paragraphs[0].Entities) == 0 || out.Paragraphs[0].Entities[0] != "Mara Vance" {
+		t.Fatalf("expected Mara Vance entity in paragraph 0, got %+v", out.Paragraphs[0].Entities)
 	}
 }

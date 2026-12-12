@@ -166,3 +166,70 @@ func TestEditToolsCLIScanRenameReplaceSyncAndTriage(t *testing.T) {
 		t.Fatalf("unexpected triage text output:\n%s", triageBuf.String())
 	}
 }
+
+func TestEditToolsCLIPOSAndSceneBeats(t *testing.T) {
+	origProj := flagProject
+	origJSON := flagJSON
+	t.Cleanup(func() {
+		flagProject = origProj
+		flagJSON = origJSON
+	})
+
+	proj := setupEditToolsCLIProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	scenes, err := storage.ParseNEOHTML(
+		ch1,
+		1,
+		`<p>The lock was broken before Callum arrived. Walking down the pier, Tasha paused.</p>`+
+			`<p>"Stay back," Callum whispered softly.</p>`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proj.SaveChapter(ch1, scenes); err != nil {
+		t.Fatal(err)
+	}
+	flagProject = proj.Root
+
+	// POS preset scan via CLI.
+	flagJSON = true
+	var posBuf bytes.Buffer
+	if err := runEditScan(&posBuf, scanCLIFlags{
+		posPresets: []string{"passive", "vbg-opener", "adverb-tag"},
+	}); err != nil {
+		t.Fatalf("runEditScan pos-preset: %v", err)
+	}
+	var posRep edittools.ScanReport
+	if err := json.Unmarshal(posBuf.Bytes(), &posRep); err != nil {
+		t.Fatalf("unmarshal pos scan JSON: %v\n%s", err, posBuf.String())
+	}
+	if posRep.RuleCounts["pos:passive"] != 1 ||
+		posRep.RuleCounts["pos:vbg-opener"] != 1 ||
+		posRep.RuleCounts["pos:adverb-tag"] != 1 {
+		t.Fatalf("unexpected pos rule counts: %+v", posRep.RuleCounts)
+	}
+
+	// scene beats JSON output.
+	var beatsJSONBuf bytes.Buffer
+	if err := runSceneBeats(&beatsJSONBuf, "1"); err != nil {
+		t.Fatalf("runSceneBeats JSON: %v", err)
+	}
+	var beatsOut sceneBeatsOutput
+	if err := json.Unmarshal(beatsJSONBuf.Bytes(), &beatsOut); err != nil {
+		t.Fatalf("unmarshal scene beats JSON: %v\n%s", err, beatsJSONBuf.String())
+	}
+	if beatsOut.GlobalNum != 1 || len(beatsOut.Paragraphs) != 2 {
+		t.Fatalf("unexpected scene beats output: %+v", beatsOut)
+	}
+
+	// scene beats plain text output.
+	flagJSON = false
+	var beatsTextBuf bytes.Buffer
+	if err := runSceneBeats(&beatsTextBuf, "1"); err != nil {
+		t.Fatalf("runSceneBeats text: %v", err)
+	}
+	if !strings.Contains(beatsTextBuf.String(), "# Beats — Scene #1") ||
+		!strings.Contains(beatsTextBuf.String(), "• ") {
+		t.Fatalf("unexpected scene beats text output:\n%s", beatsTextBuf.String())
+	}
+}
