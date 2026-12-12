@@ -2,6 +2,7 @@ package studio
 
 import (
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/lofi"
 	"github.com/darkliquid/novel/pkg/storage"
 	"github.com/darkliquid/novel/pkg/studiocore"
 )
@@ -18,6 +19,7 @@ type (
 	DiffKind           = studiocore.DiffKind
 	DiffToken          = studiocore.DiffToken
 	DiffResult         = studiocore.DiffResult
+	RefFilter          = lofi.Mode
 )
 
 // Re-exported view mode, display layer, and diff constants from pkg/studiocore.
@@ -37,6 +39,11 @@ const (
 
 	DiffKept    = studiocore.DiffKept
 	DiffRemoved = studiocore.DiffRemoved
+
+	RefFilterFull     = lofi.ModeFull
+	RefFilterBlur     = lofi.ModeBlur
+	RefFilterSkeleton = lofi.ModeSkeleton
+	RefFilterDialogue = lofi.ModeDialogue
 
 	kindSyncConflict = studiocore.KindSyncConflict
 )
@@ -118,5 +125,11 @@ func DiffWords(baselinePlain, livePlain string) DiffResult {
 func AlignParagraph(baselineParas []string, livePara string, liveIdx, liveTotal int) int {
 	return studiocore.AlignParagraph(baselineParas, livePara, liveIdx, liveTotal)
 }
+
+// ParseRefFilter parses a lo-fi reference filter mode name.
+func ParseRefFilter(s string) (RefFilter, error) { return lofi.ParseMode(s) }
+
+// CycleRefFilter advances to the next lo-fi reference filter mode.
+func CycleRefFilter(cur RefFilter) RefFilter { return lofi.CycleMode(cur) }
 
 func truncateRunes(s string, maxLen int) string { return studiocore.TruncateRunes(s, maxLen) }
