@@ -12,6 +12,7 @@ import (
 	"github.com/darkliquid/novel/pkg/index"
 	"github.com/darkliquid/novel/pkg/lint"
 	"github.com/darkliquid/novel/pkg/lint/forensic"
+	"github.com/darkliquid/novel/pkg/nlp"
 	"github.com/darkliquid/novel/pkg/rag"
 	"github.com/darkliquid/novel/pkg/stats"
 	"github.com/darkliquid/novel/pkg/storage"
@@ -23,6 +24,7 @@ const (
 	defaultContextRAGTopK   = 5
 	statsExportFilePerm     = 0o600
 	defaultForensicHotspots = 15
+	maxPOSCLIExamples       = 3
 )
 
 var (
@@ -322,6 +324,7 @@ var (
 	lintNoVale          bool
 	lintNoSave          bool
 	lintValeConfig      string
+	lintPOS             bool
 
 	forensicLang        string
 	forensicRulesPath   string
@@ -366,6 +369,18 @@ var lintCmd = &cobra.Command{
 			Native:       lint.AnalyzeNative(plain, lintIncludeDialogue),
 			Vale:         valeRep,
 		}
+		if lintPOS {
+			expectedTense := ""
+			if proj.Manifest.Novel != nil {
+				expectedTense = proj.Manifest.Novel.Pitch.Tense
+			}
+			rep.Native.POS = lint.AnalyzePOS(
+				plain,
+				lintIncludeDialogue,
+				expectedTense,
+				nlp.NewTagger(),
+			)
+		}
 		if flagJSON {
 			return printJSON(rep)
 		}
@@ -387,6 +402,9 @@ var lintCmd = &cobra.Command{
 				fmt.Printf("  * %s\n", g)
 			}
 		}
+		if pos := rep.Native.POS; pos != nil {
+			printPOSReportText(pos)
+		}
 		for _, f := range rep.Vale.Findings {
 			fmt.Printf("- L%d [%s] %s (%q): %s\n", f.Line, f.Severity, f.Check, f.Match, f.Message)
 		}
@@ -395,6 +413,43 @@ var lintCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+func printPOSReportText(pos *lint.POSReport) {
+	fmt.Printf(
+		"POS: narrativeWords=%d | adverbs/1k=%.2f | passive/1k=%.2f | progressive/1k=%.2f | adjStacks=%d | advTags=%d\n",
+		pos.NarrativeWords,
+		pos.AdverbsPer1K,
+		pos.PassiveVoicePer1K,
+		pos.ProgressivePer1K,
+		pos.AdjectiveStacks,
+		pos.AdverbDialogueTags,
+	)
+	expectedStr := ""
+	if pos.Tense.Expected != "" {
+		expectedStr = fmt.Sprintf(" expected=%s", pos.Tense.Expected)
+	}
+	fmt.Printf("  Tense: dominant=%s%s | past=%d | present=%d | drift=%d\n",
+		pos.Tense.Dominant, expectedStr, pos.Tense.PastCount, pos.Tense.PresentCount, len(pos.Tense.DriftHits))
+	for i, hit := range pos.Tense.DriftHits {
+		if i >= maxPOSCLIExamples {
+			break
+		}
+		fmt.Printf("  * tense drift [P%d] %q: %s\n", hit.ParagraphIdx, hit.Match, hit.Excerpt)
+	}
+	for i, hit := range pos.PassiveExamples {
+		if i >= maxPOSCLIExamples {
+			break
+		}
+		fmt.Printf("  * passive [P%d] %q: %s\n", hit.ParagraphIdx, hit.Match, hit.Excerpt)
+	}
+	for i, run := range pos.SyntacticOpenerRuns {
+		if i >= maxPOSCLIExamples {
+			break
+		}
+		fmt.Printf("  * opener run: %d consecutive %s openers (ending sentence %d)\n",
+			run.RunLength, run.Pattern, run.EndingSentence)
+	}
 }
 
 func loadLintScenes(proj *storage.Project, sceneSpec string) ([]core.Scene, string, error) {
@@ -511,6 +566,12 @@ func init() {
 	lintCmd.Flags().BoolVar(&lintNoVale, "no-vale", false, "Skip Vale execution and run native diagnostics only")
 	lintCmd.Flags().BoolVar(&lintNoSave, "no-save", false, "Do not persist anchored findings to .novel/lint.json")
 	lintCmd.Flags().StringVar(&lintValeConfig, "vale-config", "", "Custom .vale.ini path")
+	lintCmd.Flags().BoolVar(
+		&lintPOS,
+		"pos",
+		false,
+		"Run pure-Go POS craft & AI-tell checks (tense drift, passive voice, syntactic openers, adverb tags)",
+	)
 
 	lintForensicCmd.Flags().
 		StringVar(&forensicLang, "lang", "", "Rule-pack language code (default: auto or 'en')")

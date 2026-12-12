@@ -116,6 +116,7 @@ type NativeReport struct {
 	AIHits           []AIPatternHit     `json:"aiPatternHits,omitempty"`
 	SpellingDrifts   []SpellingDrift    `json:"spellingDrifts,omitempty"`
 	Fingerprint      *FingerprintReport `json:"fingerprint,omitempty"`
+	POS              *POSReport         `json:"pos,omitempty"`
 }
 
 // AnalyzeNative runs deterministic fiction and AI-tell diagnostics on plain prose.
