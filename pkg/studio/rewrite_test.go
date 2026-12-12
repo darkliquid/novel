@@ -3091,6 +3091,56 @@ func TestRenderReferencePaneLoFiFilters(t *testing.T) {
 			t.Fatalf("expected filtered masked body instead of raw baseline diff:\n%s", bodyPlain)
 		}
 	})
+
+	t.Run("beats filter emits bullets and preserves 1:1 paraLineSpan across multi-line paragraphs", func(t *testing.T) {
+		t.Parallel()
+		opts := RefPaneRenderOpts{
+			Tab:            RefTabProse,
+			Resolved:       resolved,
+			LivePlain:      livePlain,
+			AutoSync:       true,
+			Layers:         DefaultLayers(),
+			MentionsByPara: mentionsByPara,
+			Focused:        true,
+			SceneIdx:       0,
+			Filter:         RefFilterBeats,
+		}
+		out, _, avail, spans := renderReferencePane(pal, snap, opts, paneW, paneH)
+		assertPaneGeometry(t, out, paneW, paneH, avail)
+		if len(spans) != len(baseScene.Paragraphs) {
+			t.Fatalf("len(spans) = %d, want %d", len(spans), len(baseScene.Paragraphs))
+		}
+		if spans[0].EndLine-spans[0].StartLine < 2 {
+			t.Fatalf("expected multi-bullet paragraph 0 to span >=2 lines, got %+v", spans[0])
+		}
+		for i, sp := range spans {
+			if sp.ParaIdx != i || sp.EndLine <= sp.StartLine {
+				t.Fatalf("invalid beats span[%d]: %+v", i, sp)
+			}
+			if i > 0 && sp.StartLine <= spans[i-1].EndLine {
+				t.Fatalf("beats spans not strictly separated: %+v", spans)
+			}
+		}
+		lines := strings.Split(out, "\n")
+		subPlain := ansi.Strip(lines[1])
+		if !strings.Contains(subPlain, "[BEATS]") {
+			t.Fatalf("subheader missing [BEATS]: %q", subPlain)
+		}
+		bodyPlain := ansi.Strip(strings.Join(lines[2:], "\n"))
+		for _, want := range []string{
+			"• ", "Clara", "Blackwood Station", `"Stay close."`, `"We leave at dawn,"`,
+			"— Clara answered", "was bright",
+		} {
+			if !strings.Contains(bodyPlain, want) {
+				t.Fatalf("beats body missing %q in:\n%s", want, bodyPlain)
+			}
+		}
+		for _, forbidden := range []string{"quietly", "narrow", "bitter", "cold", "bitterly"} {
+			if strings.Contains(bodyPlain, forbidden) {
+				t.Fatalf("beats body should strip modifier %q:\n%s", forbidden, bodyPlain)
+			}
+		}
+	})
 }
 
 func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
@@ -3130,8 +3180,8 @@ func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
 		mod.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
 	}
 
-	// 1. <leader> r f cycles Full -> Blur -> Masked -> Full and persists to .novel/studio-state.json.
-	wantCycle := []RefFilter{RefFilterBlur, RefFilterMasked, RefFilterFull}
+	// 1. <leader> r f cycles Full -> Blur -> Masked -> Beats -> Full and persists to .novel/studio-state.json.
+	wantCycle := []RefFilter{RefFilterBlur, RefFilterMasked, RefFilterBeats, RefFilterFull}
 	for _, want := range wantCycle {
 		sendLeaderRF(m)
 		if got := m.State().RefFilter; got != want {

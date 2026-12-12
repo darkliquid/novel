@@ -43,6 +43,7 @@ const (
 	RefFilterFull   = lofi.ModeFull
 	RefFilterBlur   = lofi.ModeBlur
 	RefFilterMasked = lofi.ModeMasked
+	RefFilterBeats  = lofi.ModeBeats
 
 	kindSyncConflict = studiocore.KindSyncConflict
 )

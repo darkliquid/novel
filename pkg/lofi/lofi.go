@@ -24,6 +24,7 @@ const (
 	ModeFull   Mode = "full"
 	ModeBlur   Mode = "blur"
 	ModeMasked Mode = "masked"
+	ModeBeats  Mode = "beats"
 )
 
 const (
@@ -57,12 +58,14 @@ func ParseMode(raw string) (Mode, error) {
 		return ModeBlur, nil
 	case "masked", "compact":
 		return ModeMasked, nil
+	case "beats", "beat", "svo":
+		return ModeBeats, nil
 	default:
-		return "", fmt.Errorf("unknown lo-fi mode %q (expected full|blur|masked)", raw)
+		return "", fmt.Errorf("unknown lo-fi mode %q (expected full|blur|masked|beats)", raw)
 	}
 }
 
-// CycleMode advances to the next lo-fi mode in full -> blur -> masked -> full order.
+// CycleMode advances to the next lo-fi mode in full -> blur -> masked -> beats -> full order.
 func CycleMode(cur Mode) Mode {
 	switch cur {
 	case ModeFull:
@@ -70,6 +73,8 @@ func CycleMode(cur Mode) Mode {
 	case ModeBlur:
 		return ModeMasked
 	case ModeMasked:
+		return ModeBeats
+	case ModeBeats:
 		return ModeFull
 	default:
 		return ModeBlur
@@ -83,6 +88,8 @@ func (m Mode) Label() string {
 		return "BLUR"
 	case ModeMasked:
 		return "MASKED"
+	case ModeBeats:
+		return "BEATS"
 	case ModeFull:
 		return ""
 	default:
@@ -237,14 +244,17 @@ func transformParagraphWithModel(
 	cleanMentions := normalizeMentions(text, mentions)
 	posData := buildPOSInput(text, dialogueSpans)
 	tokens := tagAndMapTokens(text, posData, model)
-	classifyTokens(text, tokens, cleanMentions)
 
 	var reps []replacement
 	switch mode {
 	case ModeBlur:
+		classifyTokens(text, tokens, cleanMentions)
 		reps = buildBlurReplacements(text, tokens)
 	case ModeMasked:
+		classifyTokens(text, tokens, cleanMentions)
 		reps = buildMaskedReplacements(text, tokens, cleanMentions)
+	case ModeBeats:
+		return transformBeats(text, tokens, cleanMentions)
 	case ModeFull:
 		return Result{
 			Text:     text,

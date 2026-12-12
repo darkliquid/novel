@@ -638,9 +638,13 @@ func rewriteActions() []ActionSpec {
 			ModalDefault: []string{"<leader> r b"}, ClassicDef: []string{},
 		},
 		{
-			ID: actionCycleRefFilter, Category: catRewrite, Title: "Cycle Reference Prose Filter",
-			Keywords: actionKeywords("filter lofi blur masked compact mask degrade rewrite"), Command: ":filter",
-			ModalDefault: []string{"<leader> r f"}, ClassicDef: []string{},
+			ID:           actionCycleRefFilter,
+			Category:     catRewrite,
+			Title:        "Cycle Reference Prose Filter",
+			Keywords:     actionKeywords("filter lofi blur masked compact beats svo mask degrade rewrite"),
+			Command:      ":filter",
+			ModalDefault: []string{"<leader> r f"},
+			ClassicDef:   []string{},
 		},
 		{
 			ID: actionArchiveDarling, Category: catRewrite, Title: "Stash Paragraph to Darlings",

@@ -15,7 +15,7 @@ The transformation engine lives in a dedicated `pkg/lofi` package with its own m
 
 ## 2. Filter Modes (`pkg/lofi`)
 
-Three modes forming a progressive degradation ladder:
+Four modes forming a progressive degradation ladder:
 
 1. **`Full` (`""` / `"full"`) — default**
    - Unchanged baseline prose with normal `[DIFF]` and `LayerEntities` behavior.
@@ -29,6 +29,15 @@ Three modes forming a progressive degradation ladder:
    - Example:
      - *Input:* `Kael walked quietly down the narrow, rain-darkened cobblestones of Old Quarter toward the Iron Gate. "We're late, Kael," Mara snapped bitterly, clutching the Silver Key.`
      - *Output:* `Kael walked [~] down the [~] cobblestones of Old Quarter toward the Iron Gate. "We're late, Kael," Mara snapped [~], clutching the Silver Key.`
+4. **`Beats` (`"beats"` / `"beat"` / `"svo"`) — bulleted SVO + dialogue beats (`[BEATS]`)**
+   - Builds a unified stream of dialogue spans, atomic Story Bible entities (preventing multi-word entity truncation), POS-tagged words (with a participial-adjective guard for `DT`/`PRP$`/`JJ*`/`CD` + `VBG`/`VBN` + nominal), and punctuation.
+   - Splits sentences into verb-aware clauses and compresses each clause into a muted-bullet (`• `) beat: verbatim dialogue with minimal ` — <tag>` speech attribution, or compact SVO (`Subject NP` + `Verb Core` + `Object/Predicate` + at most one spatial PP + Story Bible entity rescue).
+   - Example:
+     - *Input:* `He pulled heavy rigger gloves from his rucksack, wedged them on, and climbed the two concrete steps to the front door.`
+     - *Output:*
+       - `• He pulled gloves from rucksack`
+       - `• wedged them on`
+       - `• climbed steps to door`
 
 ---
 
@@ -45,6 +54,7 @@ const (
     ModeFull   Mode = "full"
     ModeBlur   Mode = "blur"
     ModeMasked Mode = "masked"
+    ModeBeats  Mode = "beats"
 )
 
 type ByteSpan struct {
@@ -55,12 +65,12 @@ type ByteSpan struct {
 type Result struct {
     Text      string           // Transformed paragraph plain text
     Mentions  []linker.Mention // Bible mentions remapped to Text byte offsets
-    MaskSpans []ByteSpan       // Byte ranges in Text to render muted ([~] or ····)
+    MaskSpans []ByteSpan       // Byte ranges in Text to render muted ([~], ····, • ,  — )
 }
 
 func ParseMode(raw string) (Mode, error)
 func CycleMode(cur Mode) Mode
-func (m Mode) Label() string   // "", "BLUR", "MASKED"
+func (m Mode) Label() string   // "", "BLUR", "MASKED", "BEATS"
 func (m Mode) Active() bool    // m != "" && m != ModeFull
 
 func TransformParagraph(p core.Paragraph, mentions []linker.Mention, seg *forensic.Segmenter, mode Mode) Result
@@ -99,14 +109,14 @@ For each paragraph when `mode.Active()` is true:
   - `MaskSpans` with `pal.muted`
   - `Mentions` with existing entity archetype colors (when `LayerEntities` is active)
   - Remaining dialogue/punctuation with `proseStyle` (`pal.prose` / `pal.proseActive`)
-- Because each `lofi.Result` corresponds 1:1 to a baseline `core.Paragraph` at the same 0-based `ParaIdx`, `paraLineSpan` tracking, active-paragraph gutter (`▌`), and `[SYNC]` auto-scroll continue working unchanged across all three modes.
+- Because each `lofi.Result` corresponds 1:1 to a baseline `core.Paragraph` at the same 0-based `ParaIdx` (even when `Beats` expands one paragraph into multiple `\n`-delimited bullet lines), `paraLineSpan` tracking, active-paragraph gutter (`▌`), and `[SYNC]` auto-scroll continue working unchanged across all four modes.
 
 ### 4.2 Interaction with `[DIFF]`
 
 - When `Filter.Active()` is true:
   - Word-count and delta telemetry (`340w → 312w (-28w) · 18%`) remain visible in the reference subheader (always computed against the real baseline scene).
   - Inline word-diff strikethrough in the reference body is suspended because degraded spans do not map 1:1 to live draft words.
-  - The subheader renders the active filter badge (`[BLUR]` or `[MASKED]`) in `pal.layerOn` next to `[SYNC]`, and dims `[DIFF]` (`pal.layerOff`) if diff is enabled so the user knows it will resume automatically upon returning to `Full`.
+  - The subheader renders the active filter badge (`[BLUR]`, `[MASKED]`, or `[BEATS]`) in `pal.layerOn` next to `[SYNC]`, and dims `[DIFF]` (`pal.layerOff`) if diff is enabled so the user knows it will resume automatically upon returning to `Full`.
 
 ### 4.3 State Persistence & Stickiness (`pkg/studiocore/state.go`)
 
@@ -122,10 +132,10 @@ For each paragraph when `mode.Active()` is true:
 - **Modal keymap (`pkg/studio/keymap.go`):**
   - Action `actionCycleRefFilter` (`"cycle_ref_filter"`), category `catRewrite`, title `"Cycle Reference Prose Filter"`, default `<leader> r f`, command `:filter`.
 - **Colon commands (`pkg/studio/tui.go`):**
-  - `:filter` — cycles `Full` → `Blur` → `Masked` → `Full`.
-  - `:filter full|blur|masked` — jumps directly to the named mode (with status banner feedback).
+  - `:filter` — cycles `Full` → `Blur` → `Masked` → `Beats` → `Full`.
+  - `:filter full|blur|masked|beats` — jumps directly to the named mode (with status banner feedback).
 - **CLI flag (`cmd/novel-tui/commands/studio.go`):**
-  - `--filter <full|blur|masked>` (forwarded automatically by `novel studio`).
+  - `--filter <full|blur|masked|beats>` (forwarded automatically by `novel studio`).
 
 ---
 
@@ -134,7 +144,7 @@ For each paragraph when `mode.Active()` is true:
 - Empty paragraphs, whitespace-only paragraphs, and bridge-context panes (`IsBridge == true`) pass through safely without panics.
 - Unclosed dialogue quotes (multi-paragraph speech) are handled by `forensic.Segmenter.FindDialogueSpans`, which extends the span to paragraph end.
 - Overlapping or out-of-order `linker.Mention` spans are sorted and clamped safely to `len(p.PlainText)`.
-- Unknown `--filter` or `:filter <arg>` values return a clear error/status banner listing valid modes (`full|blur|masked`).
+- Unknown `--filter` or `:filter <arg>` values return a clear error/status banner listing valid modes (`full|blur|masked|beats`).
 - Invalid `refFilter` strings found in an older/hand-edited `.novel/studio-state.json` fall back safely to `lofi.ModeFull`.
 
 ---
@@ -142,7 +152,7 @@ For each paragraph when `mode.Active()` is true:
 ## 6. Verification Plan
 
 1. **Unit tests (`pkg/lofi/lofi_test.go`):**
-   - All 3 modes (`Full`, `Blur`, `Masked`) on mixed narrative + dialogue + multi-word Bible entities, attributive vs predicate adjectives, and kept vs dropped adverbs.
+   - All 4 modes (`Full`, `Blur`, `Masked`, `Beats`) on mixed narrative + dialogue + multi-word Bible entities, attributive vs predicate adjectives, participial-adjective guard, and kept vs dropped adverbs.
    - Straight quotes, curly quotes, unclosed multi-paragraph quotes, and entities inside dialogue.
    - Exact byte-offset verification for remapped `Mentions` and `MaskSpans`.
    - `ParseMode`, `CycleMode`, and `Cache` hit/invalidation behavior.

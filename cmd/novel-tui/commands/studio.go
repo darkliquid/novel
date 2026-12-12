@@ -644,7 +644,7 @@ func init() {
 	)
 	rootCmd.Flags().StringVar(
 		&studioFilter, "filter", "",
-		"Reference prose filter: full|blur|masked",
+		"Reference prose filter: full|blur|masked|beats",
 	)
 
 	studioFocusCmd.Flags().StringVar(

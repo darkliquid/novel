@@ -108,6 +108,9 @@ func TestParseMode(t *testing.T) {
 		{raw: "masked", want: ModeMasked},
 		{raw: "compact", want: ModeMasked},
 		{raw: "  COMPACT ", want: ModeMasked},
+		{raw: "beats", want: ModeBeats},
+		{raw: "beat", want: ModeBeats},
+		{raw: "  SVO ", want: ModeBeats},
 		{raw: "skeleton", wantErr: true},
 		{raw: "dialogue", wantErr: true},
 		{raw: "bogus", wantErr: true},
@@ -119,7 +122,7 @@ func TestParseMode(t *testing.T) {
 			if err == nil {
 				t.Fatalf("ParseMode(%q) expected error, got %q", tc.raw, got)
 			}
-			for _, token := range []string{"full", "blur", "masked"} {
+			for _, token := range []string{"full", "blur", "masked", "beats"} {
 				if !strings.Contains(err.Error(), token) {
 					t.Fatalf("ParseMode(%q) error %q missing %q", tc.raw, err.Error(), token)
 				}
@@ -145,8 +148,11 @@ func TestCycleModeAndHelpers(t *testing.T) {
 	if got := CycleMode(ModeBlur); got != ModeMasked {
 		t.Fatalf("CycleMode(blur) = %q, want %q", got, ModeMasked)
 	}
-	if got := CycleMode(ModeMasked); got != ModeFull {
-		t.Fatalf("CycleMode(masked) = %q, want %q", got, ModeFull)
+	if got := CycleMode(ModeMasked); got != ModeBeats {
+		t.Fatalf("CycleMode(masked) = %q, want %q", got, ModeBeats)
+	}
+	if got := CycleMode(ModeBeats); got != ModeFull {
+		t.Fatalf("CycleMode(beats) = %q, want %q", got, ModeFull)
 	}
 
 	labelCases := []struct {
@@ -158,6 +164,7 @@ func TestCycleModeAndHelpers(t *testing.T) {
 		{mode: ModeFull, label: "", active: false},
 		{mode: ModeBlur, label: "BLUR", active: true},
 		{mode: ModeMasked, label: "MASKED", active: true},
+		{mode: ModeBeats, label: "BEATS", active: true},
 	}
 	for _, tc := range labelCases {
 		if got := tc.mode.Label(); got != tc.label {
@@ -191,7 +198,7 @@ func TestTransformFullAndEmpty(t *testing.T) {
 
 	// Empty and whitespace-only paragraphs return empty Result across all modes.
 	for _, blank := range []string{"", "   \t\n  "} {
-		for _, mode := range []Mode{"", ModeFull, ModeBlur, ModeMasked} {
+		for _, mode := range []Mode{"", ModeFull, ModeBlur, ModeMasked, ModeBeats} {
 			got := TransformParagraph(core.Paragraph{PlainText: blank}, mentions, nil, mode)
 			if got.Text != "" || len(got.Mentions) != 0 || len(got.MaskSpans) != 0 {
 				t.Fatalf("blank paragraph %q mode %q = %+v, want empty Result", blank, mode, got)
@@ -589,7 +596,7 @@ func TestCacheConcurrentAccess(t *testing.T) {
 	p0, m0 := sampleParagraphAndMentions()
 	paras := []core.Paragraph{p0}
 	mentionsByPara := map[int][]linker.Mention{0: m0}
-	modes := []Mode{ModeFull, ModeBlur, ModeMasked}
+	modes := []Mode{ModeFull, ModeBlur, ModeMasked, ModeBeats}
 
 	cache := NewCache()
 	var wg sync.WaitGroup
@@ -614,7 +621,7 @@ func TestCacheConcurrentAccess(t *testing.T) {
 
 func TestTransformParagraphConcurrentAccess(t *testing.T) {
 	p0, m0 := sampleParagraphAndMentions()
-	modes := []Mode{ModeBlur, ModeMasked}
+	modes := []Mode{ModeBlur, ModeMasked, ModeBeats}
 
 	var wg sync.WaitGroup
 	for g := range 4 {
@@ -631,4 +638,103 @@ func TestTransformParagraphConcurrentAccess(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func TestTransformBeats(t *testing.T) {
+	t.Run("compound action sentence splits into multi-bullet SVO beats", func(t *testing.T) {
+		text := "He pulled heavy rigger gloves from his rucksack, wedged them on, " +
+			"and climbed the two concrete steps to the front door."
+		res := TransformParagraph(core.Paragraph{PlainText: text}, nil, nil, ModeBeats)
+		want := "• He pulled gloves from rucksack\n• wedged them on\n• climbed steps to door"
+		if res.Text != want {
+			t.Fatalf("ModeBeats compound:\n got: %q\nwant: %q", res.Text, want)
+		}
+		assertMaskSpansValid(t, res, []string{"• ", "• ", "• "})
+	})
+
+	t.Run("dialogue with speech tag emits verbatim quote and muted tag separator", func(t *testing.T) {
+		text := "“Christ, Terry,” he muttered."
+		res := TransformParagraph(core.Paragraph{PlainText: text}, nil, nil, ModeBeats)
+		want := "• “Christ, Terry,” — he muttered"
+		if res.Text != want {
+			t.Fatalf("ModeBeats dialogue:\n got: %q\nwant: %q", res.Text, want)
+		}
+		assertMaskSpansValid(t, res, []string{"• ", " — "})
+	})
+
+	t.Run("multi-word Bible entity protection and trailing entity rescue", func(t *testing.T) {
+		text := "They crossed the bitter West Silby bridge into the quiet Old Quarter near the Iron Gate."
+		mentions := []linker.Mention{
+			makeMention(text, "west-silby", core.NoteTypeLocation, "West Silby", "West Silby", 0),
+			makeMention(text, "old-quarter", core.NoteTypeLocation, "Old Quarter", "Old Quarter", 0),
+			makeMention(text, "iron-gate", core.NoteTypeLocation, "Iron Gate", "Iron Gate", 0),
+		}
+		res := TransformParagraph(core.Paragraph{PlainText: text}, mentions, nil, ModeBeats)
+		for _, want := range []string{"West Silby", "Old Quarter", "Iron Gate"} {
+			if !strings.Contains(res.Text, want) {
+				t.Fatalf("ModeBeats lost Bible entity %q in %q", want, res.Text)
+			}
+		}
+		if len(res.Mentions) != len(mentions) {
+			t.Fatalf("ModeBeats Mentions len = %d, want %d (%+v)", len(res.Mentions), len(mentions), res.Mentions)
+		}
+		assertMentionsMatchText(t, res)
+		assertMaskSpansValid(t, res, []string{"• "})
+	})
+
+	t.Run("participial-adjective guard prevents peeling uPVC misread as verb", func(t *testing.T) {
+		text := "He stared at the peeling uPVC."
+		res := TransformParagraph(core.Paragraph{PlainText: text}, nil, nil, ModeBeats)
+		want := "• He stared at uPVC"
+		if res.Text != want {
+			t.Fatalf("ModeBeats participial guard:\n got: %q\nwant: %q", res.Text, want)
+		}
+		assertMaskSpansValid(t, res, []string{"• "})
+	})
+
+	t.Run("predicate state preserved after linking verb", func(t *testing.T) {
+		text := "The door was locked."
+		res := TransformParagraph(core.Paragraph{PlainText: text}, nil, nil, ModeBeats)
+		want := "• door was locked"
+		if res.Text != want {
+			t.Fatalf("ModeBeats predicate state:\n got: %q\nwant: %q", res.Text, want)
+		}
+		assertMaskSpansValid(t, res, []string{"• "})
+	})
+
+	t.Run("non-verb conjunction does not split noun or adjective phrases", func(t *testing.T) {
+		text := "The hallway smelled of salt air and neglect."
+		res := TransformParagraph(core.Paragraph{PlainText: text}, nil, nil, ModeBeats)
+		if strings.Contains(res.Text, "\n") {
+			t.Fatalf("ModeBeats unexpectedly split non-verb conjunction: %q", res.Text)
+		}
+		assertMaskSpansValid(t, res, []string{"• "})
+	})
+
+	t.Run("verbless fragment and punctuation-only fallback", func(t *testing.T) {
+		frag := TransformParagraph(core.Paragraph{PlainText: "Nothing."}, nil, nil, ModeBeats)
+		if frag.Text != "• Nothing" {
+			t.Fatalf("ModeBeats fragment = %q, want %q", frag.Text, "• Nothing")
+		}
+		assertMaskSpansValid(t, frag, []string{"• "})
+
+		punct := TransformParagraph(core.Paragraph{PlainText: "..."}, nil, nil, ModeBeats)
+		if punct.Text != "• [~]" {
+			t.Fatalf("ModeBeats punct fallback = %q, want %q", punct.Text, "• [~]")
+		}
+		assertMaskSpansValid(t, punct, []string{"• ", "[~]"})
+	})
+
+	t.Run("sample paragraph with narrative, dialogue, and inner mentions", func(t *testing.T) {
+		p, mentions := sampleParagraphAndMentions()
+		res := TransformParagraph(p, mentions, nil, ModeBeats)
+		if !strings.Contains(res.Text, `"We're late, Kael," — Mara snapped`) {
+			t.Fatalf("ModeBeats sample missing dialogue + tag in %q", res.Text)
+		}
+		if len(res.Mentions) != len(mentions) {
+			t.Fatalf("ModeBeats sample mentions len = %d, want %d in %q", len(res.Mentions), len(mentions), res.Text)
+		}
+		assertMentionsMatchText(t, res)
+		assertMaskSpansValid(t, res, []string{"• ", "• ", " — "})
+	})
 }
