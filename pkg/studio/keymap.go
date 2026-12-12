@@ -74,6 +74,7 @@ const (
 	actionToggleRefDiff        = "toggle_ref_diff"
 	actionToggleRefSync        = "toggle_ref_sync"
 	actionCycleRefBaseline     = "cycle_ref_baseline"
+	actionCycleRefFilter       = "cycle_ref_filter"
 	actionArchiveDarling       = "archive_darling"
 	actionRefTabProse          = "ref_tab_prose"
 	actionRefTabFeedback       = "ref_tab_feedback"
@@ -635,6 +636,11 @@ func rewriteActions() []ActionSpec {
 			ID: actionCycleRefBaseline, Category: catRewrite, Title: "Cycle Reference Baseline",
 			Keywords: actionKeywords("baseline snapshot pre-edit compare"), Command: ":baseline",
 			ModalDefault: []string{"<leader> r b"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionCycleRefFilter, Category: catRewrite, Title: "Cycle Reference Prose Filter",
+			Keywords: actionKeywords("filter lofi blur skeleton dialogue mask degrade rewrite"), Command: ":filter",
+			ModalDefault: []string{"<leader> r f"}, ClassicDef: []string{},
 		},
 		{
 			ID: actionArchiveDarling, Category: catRewrite, Title: "Stash Paragraph to Darlings",

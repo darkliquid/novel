@@ -17,6 +17,7 @@ import (
 	"github.com/darkliquid/novel/pkg/attribution"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/lofi"
 )
 
 const (
@@ -150,6 +151,8 @@ type ViewState struct {
 	SplitOpen            bool
 	RefTab               RefTab
 	RefBaseline          BaselineRef
+	RefFilter            RefFilter
+	RefFiltered          []lofi.Result
 	RefDiff              bool
 	RefAutoSync          bool
 	RefScrollOffset      int
@@ -591,7 +594,9 @@ func refOptsFromState(snap *DataSnapshot, st ViewState, focused bool) RefPaneRen
 		}
 	}
 	var mentionsByPara map[int][]linker.Mention
-	if st.RefTab == RefTabProse && !st.RefDiff && HasLayer(st.Layers, LayerEntities) && resolved.HasScene {
+	needMentions := st.RefTab == RefTabProse && resolved.HasScene &&
+		(st.RefFilter.Active() || (!st.RefDiff && HasLayer(st.Layers, LayerEntities)))
+	if needMentions {
 		if st.RefMentionsLoaded {
 			mentionsByPara = st.RefMentionsByPara
 		} else if snap != nil {
@@ -611,6 +616,8 @@ func refOptsFromState(snap *DataSnapshot, st ViewState, focused bool) RefPaneRen
 		ColumnWidth:    st.ColumnWidth,
 		Layers:         st.Layers,
 		MentionsByPara: mentionsByPara,
+		Filter:         st.RefFilter,
+		Filtered:       st.RefFiltered,
 		Focused:        focused,
 		SceneIdx:       st.SceneIdx,
 		ActiveDarlings: activeDarlings,

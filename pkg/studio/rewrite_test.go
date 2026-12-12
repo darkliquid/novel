@@ -3126,3 +3126,146 @@ func TestRenderReferencePaneLoFiFilters(t *testing.T) {
 		}
 	})
 }
+
+func TestStudioRefFilterKeybindCommandAndPersistence(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	ch1 := proj.Manifest.ChapterOrder[0]
+	if _, err := proj.SaveChapter(ch1, []core.Scene{
+		makeTestScene(ch1, 1, 1, "Arrival", []string{
+			`Clara stepped onto the frosted platform. "Stay close."`,
+			"The brass lantern flickered twice in the gale.",
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.CreateSnapshot(proj, "draft1"); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := BuildDataSnapshot(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewModel(snap, Options{
+		View:    ViewManuscript,
+		Compare: "auto",
+		Width:   130,
+		Height:  36,
+	})
+	if m.State().RefFilter != RefFilterFull {
+		t.Fatalf("initial RefFilter = %q, want %q", m.State().RefFilter, RefFilterFull)
+	}
+
+	sendLeaderRF := func(mod *Model) {
+		mod.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+		mod.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+		mod.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	}
+
+	// 1. <leader> r f cycles Full -> Blur -> Skeleton -> Dialogue -> Full and persists to .novel/studio-state.json.
+	wantCycle := []RefFilter{RefFilterBlur, RefFilterSkeleton, RefFilterDialogue, RefFilterFull}
+	for _, want := range wantCycle {
+		sendLeaderRF(m)
+		if got := m.State().RefFilter; got != want {
+			t.Fatalf("after <leader> r f: RefFilter = %q, want %q", got, want)
+		}
+		persisted, ok, loadErr := LoadState(proj.Root)
+		if loadErr != nil || !ok {
+			t.Fatalf("LoadState after cycling to %q: ok=%v err=%v", want, ok, loadErr)
+		}
+		if persisted.RefFilter != want {
+			t.Fatalf("persisted RefFilter = %q, want %q", persisted.RefFilter, want)
+		}
+	}
+
+	// 2. :filter skeleton sets RefFilterSkeleton and populates RefFiltered; :filter invalid errors without changing it.
+	if _, ok := m.applyJumpQuery(":filter skeleton"); !ok {
+		t.Fatal("expected :filter skeleton to be handled")
+	}
+	if m.State().RefFilter != RefFilterSkeleton {
+		t.Fatalf("after :filter skeleton: RefFilter = %q, want %q", m.State().RefFilter, RefFilterSkeleton)
+	}
+	if len(m.State().RefFiltered) != 2 {
+		t.Fatalf("after :filter skeleton: len(RefFiltered) = %d, want 2", len(m.State().RefFiltered))
+	}
+	if _, ok := m.applyJumpQuery(":filter invalid"); !ok {
+		t.Fatal("expected :filter invalid to be handled")
+	}
+	if m.State().RefFilter != RefFilterSkeleton {
+		t.Fatalf("after :filter invalid: RefFilter changed to %q, want %q", m.State().RefFilter, RefFilterSkeleton)
+	}
+	if !strings.Contains(strings.ToLower(m.State().StatusBanner), "unknown") &&
+		!strings.Contains(strings.ToLower(m.State().StatusBanner), "invalid") &&
+		!strings.Contains(strings.ToLower(m.State().StatusBanner), "filter") {
+		t.Fatalf("expected error status banner for :filter invalid, got %q", m.State().StatusBanner)
+	}
+
+	// 3. Entering :clean keeps the current RefFilter unchanged (sticky/manual).
+	if _, ok := m.applyJumpQuery(":clean"); !ok {
+		t.Fatal("expected :clean to be handled")
+	}
+	if m.State().EditMode != EditSceneClean {
+		t.Fatalf("expected EditSceneClean after :clean, got %v", m.State().EditMode)
+	}
+	if m.State().RefFilter != RefFilterSkeleton {
+		t.Fatalf("entering :clean altered RefFilter to %q, want %q", m.State().RefFilter, RefFilterSkeleton)
+	}
+	m.releaseEditLease()
+
+	// 4. ApplyFocus updates a standalone ViewReference model's filter.
+	mRef := NewModel(snap, Options{
+		View:   ViewReference,
+		Width:  100,
+		Height: 32,
+	})
+	mRef.ApplyFocus(FocusState{RefFilter: RefFilterDialogue}, false)
+	if mRef.State().RefFilter != RefFilterDialogue {
+		t.Fatalf("after ApplyFocus(Dialogue): RefFilter = %q, want %q", mRef.State().RefFilter, RefFilterDialogue)
+	}
+	if len(mRef.State().RefFiltered) != 2 {
+		t.Fatalf("after ApplyFocus(Dialogue): len(RefFiltered) = %d, want 2", len(mRef.State().RefFiltered))
+	}
+	mRef.ApplyFocus(FocusState{RefFilter: RefFilterFull}, false)
+	if mRef.State().RefFilter != RefFilterFull {
+		t.Fatalf("after ApplyFocus(Full): RefFilter = %q, want %q", mRef.State().RefFilter, RefFilterFull)
+	}
+	if len(mRef.State().RefFiltered) != 0 {
+		t.Fatalf("after ApplyFocus(Full): len(RefFiltered) = %d, want 0", len(mRef.State().RefFiltered))
+	}
+
+	// 5. Options{Filter: RefFilterBlur} sets initial filter without overwriting .novel/studio-state.json,
+	//    and Options{Filter: ""} restores the persisted filter (skeleton) from .novel/studio-state.json.
+	mOverride := NewModel(snap, Options{
+		View:   ViewReference,
+		Filter: RefFilterBlur,
+		Width:  100,
+		Height: 32,
+	})
+	if mOverride.State().RefFilter != RefFilterBlur {
+		t.Fatalf("Options{Filter: Blur} RefFilter = %q, want %q", mOverride.State().RefFilter, RefFilterBlur)
+	}
+	persisted, ok, loadErr := LoadState(proj.Root)
+	if loadErr != nil || !ok {
+		t.Fatalf("LoadState after Options override: ok=%v err=%v", ok, loadErr)
+	}
+	if persisted.RefFilter != RefFilterSkeleton {
+		t.Fatalf(
+			"Options override overwrote persisted RefFilter to %q, want %q",
+			persisted.RefFilter, RefFilterSkeleton,
+		)
+	}
+
+	mRestored := NewModel(snap, Options{
+		View:   ViewReference,
+		Width:  100,
+		Height: 32,
+	})
+	if mRestored.State().RefFilter != RefFilterSkeleton {
+		t.Fatalf("restored RefFilter = %q, want %q", mRestored.State().RefFilter, RefFilterSkeleton)
+	}
+	if len(mRestored.State().RefFiltered) != 2 {
+		t.Fatalf("restored len(RefFiltered) = %d, want 2", len(mRestored.State().RefFiltered))
+	}
+}
