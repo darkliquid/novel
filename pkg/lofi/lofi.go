@@ -7,14 +7,13 @@ import (
 	"strings"
 	"sync"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/cespare/xxhash/v2"
-	"github.com/jdkato/prose/v2"
 
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
 	"github.com/darkliquid/novel/pkg/lint/forensic"
+	"github.com/darkliquid/novel/pkg/nlp"
 )
 
 // Mode identifies a lo-fi prose degradation filter level.
@@ -30,8 +29,6 @@ const (
 const (
 	blurDot         = "·"
 	collapsedMarker = "[~]"
-	quotePrefix     = "Quote"
-	entityRsquo     = "&rsquo;"
 	maxCacheEntries = 64
 )
 
@@ -109,7 +106,7 @@ func TransformParagraph(
 	seg *forensic.Segmenter,
 	mode Mode,
 ) Result {
-	return transformParagraphWithModel(p, mentions, seg, nil, mode)
+	return transformParagraphWithTagger(p, mentions, seg, nil, mode)
 }
 
 // TransformScene applies the requested lo-fi filter to every paragraph in a scene.
@@ -119,18 +116,18 @@ func TransformScene(
 	seg *forensic.Segmenter,
 	mode Mode,
 ) []Result {
-	var model *prose.Model
+	var tagger *nlp.Tagger
 	if mode.Active() && len(paras) > 0 {
-		model = loadTaggerModel()
+		tagger = nlp.NewTagger()
 	}
-	return transformSceneWithModel(paras, mentionsByPara, seg, model, mode)
+	return transformSceneWithTagger(paras, mentionsByPara, seg, tagger, mode)
 }
 
 // Cache memoizes scene-level lo-fi transformations keyed by xxhash64.
 type Cache struct {
 	mu      sync.Mutex
 	seg     *forensic.Segmenter
-	model   *prose.Model
+	tagger  *nlp.Tagger
 	entries map[uint64][]Result
 }
 
@@ -138,6 +135,7 @@ type Cache struct {
 func NewCache() *Cache {
 	return &Cache{
 		seg:     forensic.NewSegmenter(nil, nil),
+		tagger:  nlp.NewTagger(),
 		entries: make(map[uint64][]Result, maxCacheEntries),
 	}
 }
@@ -164,14 +162,14 @@ func (c *Cache) TransformScene(
 	if c.seg == nil {
 		c.seg = forensic.NewSegmenter(nil, nil)
 	}
+	if c.tagger == nil {
+		c.tagger = nlp.NewTagger()
+	}
 	if cached, ok := c.entries[key]; ok {
 		return cloneResults(cached)
 	}
-	if mode.Active() && c.model == nil {
-		c.model = loadTaggerModel()
-	}
 
-	res := transformSceneWithModel(paras, mentionsByPara, c.seg, c.model, mode)
+	res := transformSceneWithTagger(paras, mentionsByPara, c.seg, c.tagger, mode)
 	if len(c.entries) >= maxCacheEntries {
 		clear(c.entries)
 	}
@@ -199,11 +197,11 @@ func (c *Cache) Len() int {
 	return len(c.entries)
 }
 
-func transformSceneWithModel(
+func transformSceneWithTagger(
 	paras []core.Paragraph,
 	mentionsByPara map[int][]linker.Mention,
 	seg *forensic.Segmenter,
-	model *prose.Model,
+	tagger *nlp.Tagger,
 	mode Mode,
 ) []Result {
 	if len(paras) == 0 {
@@ -214,16 +212,16 @@ func transformSceneWithModel(
 	}
 	out := make([]Result, len(paras))
 	for i, p := range paras {
-		out[i] = transformParagraphWithModel(p, lookupMentions(mentionsByPara, i, p), seg, model, mode)
+		out[i] = transformParagraphWithTagger(p, lookupMentions(mentionsByPara, i, p), seg, tagger, mode)
 	}
 	return out
 }
 
-func transformParagraphWithModel(
+func transformParagraphWithTagger(
 	p core.Paragraph,
 	mentions []linker.Mention,
 	seg *forensic.Segmenter,
-	model *prose.Model,
+	tagger *nlp.Tagger,
 	mode Mode,
 ) Result {
 	if strings.TrimSpace(p.PlainText) == "" {
@@ -240,21 +238,19 @@ func transformParagraphWithModel(
 	}
 
 	text := p.PlainText
-	dialogueSpans := seg.FindDialogueSpans(text)
 	cleanMentions := normalizeMentions(text, mentions)
-	posData := buildPOSInput(text, dialogueSpans)
-	tokens := tagAndMapTokens(text, posData, model)
+	tagged := tagger.TagParagraph(text, seg)
 
 	var reps []replacement
 	switch mode {
 	case ModeBlur:
-		classifyTokens(text, tokens, cleanMentions)
-		reps = buildBlurReplacements(text, tokens)
+		dropped := classifyTokens(tagged, cleanMentions)
+		reps = buildBlurReplacements(text, tagged.Tokens, dropped)
 	case ModeMasked:
-		classifyTokens(text, tokens, cleanMentions)
-		reps = buildMaskedReplacements(text, tokens, cleanMentions)
+		dropped := classifyTokens(tagged, cleanMentions)
+		reps = buildMaskedReplacements(text, tagged.Tokens, dropped, cleanMentions)
 	case ModeBeats:
-		return transformBeats(text, tokens, cleanMentions)
+		return transformBeats(tagged, cleanMentions)
 	case ModeFull:
 		return Result{
 			Text:     text,
@@ -270,276 +266,53 @@ func transformParagraphWithModel(
 	return applyReplacements(text, cleanMentions, reps)
 }
 
-func loadTaggerModel() *prose.Model {
-	doc, err := prose.NewDocument("", prose.WithExtraction(false), prose.WithSegmentation(false))
-	if err != nil || doc == nil {
-		return nil
-	}
-	return doc.Model
-}
-
-type placeholderSpan struct {
-	posStart  int
-	posEnd    int
-	origStart int
-	origEnd   int
-}
-
-type posInputData struct {
-	text         string
-	posToOrig    []int
-	placeholders []placeholderSpan
-}
-
-type mappedToken struct {
-	start      int
-	end        int
-	tag        string
-	lower      string
-	isDialogue bool
-	dropped    bool
-}
-
 type replacement struct {
 	start int
 	end   int
 	text  string
 }
 
-func buildPOSInput(text string, dialogueSpans []forensic.ByteSpan) posInputData {
-	var buf strings.Builder
-	buf.Grow(len(text))
-	posToOrig := make([]int, 0, len(text)+1)
-	placeholders := make([]placeholderSpan, 0, len(dialogueSpans))
-
-	cursor := 0
-	for idx, sp := range dialogueSpans {
-		if sp.Start < cursor || sp.Start >= sp.End || sp.End > len(text) {
+func classifyTokens(tagged nlp.TaggedParagraph, mentions []linker.Mention) []bool {
+	dropped := make([]bool, len(tagged.Tokens))
+	for i, tok := range tagged.Tokens {
+		if hasMentionOverlap(mentions, tok.StartByte, tok.EndByte) {
 			continue
 		}
-		if sp.Start > cursor {
-			appendSanitizedSegment(&buf, &posToOrig, text, cursor, sp.Start)
-		}
-		if buf.Len() > 0 && !isASCIIWhitespace(buf.String()[buf.Len()-1]) {
-			buf.WriteByte(' ')
-			posToOrig = append(posToOrig, sp.Start)
-		}
-
-		phStart := buf.Len()
-		ph := quotePrefix + strconv.Itoa(idx)
-		buf.WriteString(ph)
-		for range len(ph) {
-			posToOrig = append(posToOrig, sp.Start)
-		}
-		phEnd := buf.Len()
-		placeholders = append(placeholders, placeholderSpan{
-			posStart:  phStart,
-			posEnd:    phEnd,
-			origStart: sp.Start,
-			origEnd:   sp.End,
-		})
-
-		if sp.End < len(text) && needsTrailingSpace(text[sp.End]) {
-			buf.WriteByte(' ')
-			posToOrig = append(posToOrig, sp.End)
-		}
-		cursor = sp.End
-	}
-	if cursor < len(text) {
-		appendSanitizedSegment(&buf, &posToOrig, text, cursor, len(text))
-	}
-	posToOrig = append(posToOrig, len(text))
-
-	return posInputData{
-		text:         buf.String(),
-		posToOrig:    posToOrig,
-		placeholders: placeholders,
-	}
-}
-
-func appendSanitizedSegment(buf *strings.Builder, posToOrig *[]int, text string, start, end int) {
-	for i := start; i < end; {
-		if strings.HasPrefix(text[i:end], entityRsquo) {
-			buf.WriteByte('\'')
-			*posToOrig = append(*posToOrig, i)
-			i += len(entityRsquo)
+		if nlp.IsPunctTag(tok.Tag, tok.Text) {
 			continue
 		}
-		r, sz := utf8.DecodeRuneInString(text[i:end])
-		switch r {
-		case '\u201c', '\u201d':
-			buf.WriteByte('"')
-			*posToOrig = append(*posToOrig, i)
-		case '\u2018', '\u2019':
-			buf.WriteByte('\'')
-			*posToOrig = append(*posToOrig, i)
-		default:
-			buf.WriteString(text[i : i+sz])
-			for k := range sz {
-				*posToOrig = append(*posToOrig, i+k)
-			}
-		}
-		i += sz
-	}
-}
-
-func isASCIIWhitespace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
-}
-
-func needsTrailingSpace(b byte) bool {
-	if isASCIIWhitespace(b) {
-		return false
-	}
-	switch b {
-	case '.', ',', ';', ':', '!', '?', ')', ']':
-		return false
-	default:
-		return true
-	}
-}
-
-func tagAndMapTokens(orig string, posData posInputData, model *prose.Model) []mappedToken {
-	if strings.TrimSpace(posData.text) == "" {
-		return nil
-	}
-	opts := []prose.DocOpt{
-		prose.WithExtraction(false),
-		prose.WithSegmentation(false),
-	}
-	if model != nil {
-		opts = append(opts, prose.UsingModel(model))
-	}
-	doc, err := prose.NewDocument(posData.text, opts...)
-	if err != nil || doc == nil {
-		return nil
-	}
-
-	rawTokens := doc.Tokens()
-	mapped := make([]mappedToken, 0, len(rawTokens))
-	posCursor := 0
-	phIdx := 0
-
-	for _, tok := range rawTokens {
-		if tok.Text == "" {
-			continue
-		}
-		rel := strings.Index(posData.text[posCursor:], tok.Text)
-		if rel < 0 {
-			continue
-		}
-		matchStart := posCursor + rel
-		matchEnd := matchStart + len(tok.Text)
-		posCursor = matchEnd
-
-		for phIdx < len(posData.placeholders) && posData.placeholders[phIdx].posEnd <= matchStart {
-			phIdx++
-		}
-		if phIdx < len(posData.placeholders) {
-			ph := posData.placeholders[phIdx]
-			if matchStart < ph.posEnd && matchEnd > ph.posStart {
-				mapped = append(mapped, mappedToken{
-					start:      ph.origStart,
-					end:        ph.origEnd,
-					tag:        tok.Tag,
-					isDialogue: true,
-				})
-				continue
-			}
-		}
-
-		origStart := posData.posToOrig[matchStart]
-		origEnd := posData.posToOrig[matchEnd]
-		if origStart >= origEnd || !isRuneBoundary(orig, origStart) || !isRuneBoundary(orig, origEnd) {
-			continue
-		}
-		mapped = append(mapped, mappedToken{
-			start: origStart,
-			end:   origEnd,
-			tag:   tok.Tag,
-			lower: strings.ToLower(tok.Text),
-		})
-	}
-	return mapped
-}
-
-func classifyTokens(text string, tokens []mappedToken, mentions []linker.Mention) {
-	for i := range tokens {
-		tok := &tokens[i]
-		if tok.isDialogue {
-			continue
-		}
-		if hasMentionOverlap(mentions, tok.start, tok.end) {
-			continue
-		}
-		if isPunctOrSpace(text[tok.start:tok.end]) {
-			continue
-		}
-		if strings.HasPrefix(tok.tag, "JJ") {
-			if !isPredicateAdjective(tokens, i) {
-				tok.dropped = true
+		if strings.HasPrefix(tok.Tag, "JJ") {
+			if !isPredicateAdjective(tagged, i) {
+				dropped[i] = true
 			}
 			continue
 		}
-		if strings.HasPrefix(tok.tag, "RB") && !isKeepAdverb(tok.lower) {
-			tok.dropped = true
+		if strings.HasPrefix(tok.Tag, "RB") && !nlp.IsEssentialAdverb(tok.Lower) {
+			dropped[i] = true
 		}
 	}
+	return dropped
 }
 
-func isPredicateAdjective(tokens []mappedToken, idx int) bool {
-	for j := idx - 1; j >= 0; j-- {
-		prev := tokens[j]
-		if prev.isDialogue {
-			return false
-		}
-		if prev.dropped && strings.HasPrefix(prev.tag, "RB") {
-			continue
-		}
-		if !prev.dropped && isKeepAdverb(prev.lower) {
-			continue
-		}
-		return isLinkingVerb(prev.lower)
-	}
-	return false
-}
-
-func isLinkingVerb(lower string) bool {
-	switch lower {
-	case "is", "was", "were", "are", "am", "be", "been", "being",
-		"seem", "seems", "seemed",
-		"feel", "feels", "felt",
-		"look", "looks", "looked",
-		"become", "becomes", "became",
-		"remain", "remains", "remained",
-		"stay", "stays", "stayed",
-		"grow", "grows", "grew",
-		"turn", "turns", "turned",
-		"sound", "sounds", "sounded",
-		"appear", "appears", "appeared",
-		"smell", "smells", "smelled",
-		"taste", "tastes", "tasted":
-		return true
-	default:
+func isPredicateAdjective(tagged nlp.TaggedParagraph, idx int) bool {
+	if !nlp.IsPredicateAdjective(tagged.Tokens, idx) {
 		return false
 	}
-}
-
-func isKeepAdverb(lower string) bool {
-	switch lower {
-	case "not", "n't", "never", "no", "neither", "nor",
-		"up", "down", "in", "out", "off", "away", "back", "on", "over",
-		"through", "around", "forward", "ahead", "aside", "apart", "together",
-		"here", "there", "now", "then", "again", "still", "yet", "already":
+	if len(tagged.DialogueSpans) == 0 {
 		return true
-	default:
+	}
+	verbIdx := idx - 1
+	for verbIdx >= 0 && (strings.HasPrefix(tagged.Tokens[verbIdx].Tag, "RB") ||
+		nlp.IsEssentialAdverb(tagged.Tokens[verbIdx].Lower)) {
+		verbIdx--
+	}
+	if verbIdx < 0 {
 		return false
 	}
-}
-
-func isPunctOrSpace(s string) bool {
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+	verbEnd := tagged.Tokens[verbIdx].EndByte
+	adjStart := tagged.Tokens[idx].StartByte
+	for _, sp := range tagged.DialogueSpans {
+		if sp.Start >= verbEnd && sp.End <= adjStart {
 			return false
 		}
 	}
@@ -558,37 +331,42 @@ func hasMentionOverlap(mentions []linker.Mention, start, end int) bool {
 	return false
 }
 
-func buildBlurReplacements(text string, tokens []mappedToken) []replacement {
+func buildBlurReplacements(text string, tokens []nlp.Token, dropped []bool) []replacement {
 	var reps []replacement
-	for _, tok := range tokens {
-		if !tok.dropped {
+	for i, tok := range tokens {
+		if !dropped[i] {
 			continue
 		}
 		reps = append(reps, replacement{
-			start: tok.start,
-			end:   tok.end,
-			text:  blurWord(text[tok.start:tok.end]),
+			start: tok.StartByte,
+			end:   tok.EndByte,
+			text:  blurWord(text[tok.StartByte:tok.EndByte]),
 		})
 	}
 	return reps
 }
 
-func buildMaskedReplacements(text string, tokens []mappedToken, mentions []linker.Mention) []replacement {
+func buildMaskedReplacements(
+	text string,
+	tokens []nlp.Token,
+	dropped []bool,
+	mentions []linker.Mention,
+) []replacement {
 	var reps []replacement
-	for _, tok := range tokens {
-		if !tok.dropped {
+	for i, tok := range tokens {
+		if !dropped[i] {
 			continue
 		}
 		if len(reps) > 0 {
 			prev := &reps[len(reps)-1]
-			if canMergeMaskedGap(text, prev.end, tok.start, mentions) {
-				prev.end = tok.end
+			if canMergeMaskedGap(text, prev.end, tok.StartByte, mentions) {
+				prev.end = tok.EndByte
 				continue
 			}
 		}
 		reps = append(reps, replacement{
-			start: tok.start,
-			end:   tok.end,
+			start: tok.StartByte,
+			end:   tok.EndByte,
 			text:  collapsedMarker,
 		})
 	}
@@ -715,7 +493,7 @@ func normalizeMentions(text string, mentions []linker.Mention) []linker.Mention 
 	for _, m := range mentions {
 		start := max(0, m.StartByte)
 		end := min(n, m.EndByte)
-		if start >= end || !isRuneBoundary(text, start) || !isRuneBoundary(text, end) {
+		if start >= end || !nlp.IsRuneBoundary(text, start) || !nlp.IsRuneBoundary(text, end) {
 			continue
 		}
 		m.StartByte = start
@@ -739,10 +517,6 @@ func normalizeMentions(text string, mentions []linker.Mention) []linker.Mention 
 		lastEnd = m.EndByte
 	}
 	return out
-}
-
-func isRuneBoundary(s string, pos int) bool {
-	return pos == 0 || pos == len(s) || utf8.RuneStart(s[pos])
 }
 
 func lookupMentions(mentionsByPara map[int][]linker.Mention, idx int, para core.Paragraph) []linker.Mention {

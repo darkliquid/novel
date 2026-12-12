@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/lint/forensic"
+	"github.com/darkliquid/novel/pkg/nlp"
 )
 
 const (
@@ -63,8 +65,8 @@ type beatLine struct {
 	pieces []beatPiece
 }
 
-func transformBeats(text string, tokens []mappedToken, mentions []linker.Mention) Result {
-	units := buildBeatUnits(text, tokens, mentions)
+func transformBeats(tagged nlp.TaggedParagraph, mentions []linker.Mention) Result {
+	units := buildBeatUnits(tagged, mentions)
 	applyParticipialGuard(units)
 
 	sentences := splitBeatSentences(units)
@@ -80,47 +82,47 @@ func transformBeats(text string, tokens []mappedToken, mentions []linker.Mention
 	return formatBeatLines(lines)
 }
 
-func buildBeatUnits(text string, tokens []mappedToken, mentions []linker.Mention) []beatUnit {
-	if len(tokens) == 0 && len(mentions) == 0 {
+func buildBeatUnits(tagged nlp.TaggedParagraph, mentions []linker.Mention) []beatUnit {
+	text := tagged.Text
+	tokens := tagged.Tokens
+	dialogues := validDialogueSpans(text, tagged.DialogueSpans)
+	if len(tokens) == 0 && len(dialogues) == 0 && len(mentions) == 0 {
 		return nil
 	}
-	outerMentions := partitionOuterMentions(tokens, mentions)
-	units := make([]beatUnit, 0, len(tokens))
-	mIdx := 0
+	outerMentions := partitionOuterMentions(dialogues, mentions)
+	units := make([]beatUnit, 0, len(tokens)+len(dialogues))
+	tIdx, dIdx, mIdx := 0, 0, 0
 	emittedEnd := 0
 
-	for _, tok := range tokens {
-		for mIdx < len(outerMentions) && outerMentions[mIdx].EndByte <= tok.start {
-			m := outerMentions[mIdx]
-			units = append(units, makeEntityUnit(text, m))
-			emittedEnd = max(emittedEnd, m.EndByte)
-			mIdx++
-		}
-
-		if tok.isDialogue {
-			units = append(units, makeDialogueUnit(text, tok, mentions))
-			emittedEnd = max(emittedEnd, tok.end)
-			for mIdx < len(outerMentions) && outerMentions[mIdx].StartByte < tok.end {
+	for tIdx < len(tokens) || dIdx < len(dialogues) {
+		if dIdx < len(dialogues) && (tIdx >= len(tokens) || dialogues[dIdx].Start < tokens[tIdx].StartByte) {
+			d := dialogues[dIdx]
+			dIdx++
+			units, mIdx, emittedEnd = emitPrecedingEntities(units, text, outerMentions, mIdx, d.Start, emittedEnd)
+			units = append(units, makeDialogueUnit(text, d, mentions))
+			emittedEnd = max(emittedEnd, d.End)
+			for mIdx < len(outerMentions) && outerMentions[mIdx].StartByte < d.End {
 				mIdx++
 			}
 			continue
 		}
 
-		if tok.start < emittedEnd {
+		tok := tokens[tIdx]
+		tIdx++
+		units, mIdx, emittedEnd = emitPrecedingEntities(units, text, outerMentions, mIdx, tok.StartByte, emittedEnd)
+		if tok.StartByte < emittedEnd {
 			continue
 		}
-
 		if mIdx < len(outerMentions) &&
-			tok.start < outerMentions[mIdx].EndByte &&
-			tok.end > outerMentions[mIdx].StartByte {
+			tok.StartByte < outerMentions[mIdx].EndByte &&
+			tok.EndByte > outerMentions[mIdx].StartByte {
 			m := outerMentions[mIdx]
 			units = append(units, makeEntityUnit(text, m))
 			emittedEnd = m.EndByte
 			mIdx++
 			continue
 		}
-
-		units = append(units, makeWordOrPunctUnit(text, tok))
+		units = append(units, makeWordOrPunctUnit(tok))
 	}
 
 	for mIdx < len(outerMentions) {
@@ -130,51 +132,77 @@ func buildBeatUnits(text string, tokens []mappedToken, mentions []linker.Mention
 	return units
 }
 
-func partitionOuterMentions(tokens []mappedToken, mentions []linker.Mention) []linker.Mention {
-	dialogueRanges := make([]ByteSpan, 0)
-	for _, tok := range tokens {
-		if tok.isDialogue {
-			dialogueRanges = append(dialogueRanges, ByteSpan{Start: tok.start, End: tok.end})
-		}
+func validDialogueSpans(text string, spans []forensic.ByteSpan) []forensic.ByteSpan {
+	if len(spans) == 0 {
+		return nil
 	}
+	out := make([]forensic.ByteSpan, 0, len(spans))
+	cursor := 0
+	for _, sp := range spans {
+		if sp.Start < cursor || sp.Start >= sp.End || sp.End > len(text) {
+			continue
+		}
+		out = append(out, sp)
+		cursor = sp.End
+	}
+	return out
+}
+
+func emitPrecedingEntities(
+	units []beatUnit,
+	text string,
+	outerMentions []linker.Mention,
+	mIdx int,
+	limit int,
+	emittedEnd int,
+) ([]beatUnit, int, int) {
+	for mIdx < len(outerMentions) && outerMentions[mIdx].EndByte <= limit {
+		m := outerMentions[mIdx]
+		units = append(units, makeEntityUnit(text, m))
+		emittedEnd = max(emittedEnd, m.EndByte)
+		mIdx++
+	}
+	return units, mIdx, emittedEnd
+}
+
+func partitionOuterMentions(dialogueSpans []forensic.ByteSpan, mentions []linker.Mention) []linker.Mention {
 	outer := make([]linker.Mention, 0, len(mentions))
 	for _, m := range mentions {
-		if !insideAnySpan(m.StartByte, m.EndByte, dialogueRanges) {
+		if !insideAnySpan(m.StartByte, m.EndByte, dialogueSpans) {
 			outer = append(outer, m)
 		}
 	}
 	return outer
 }
 
-func makeDialogueUnit(text string, tok mappedToken, mentions []linker.Mention) beatUnit {
+func makeDialogueUnit(text string, sp forensic.ByteSpan, mentions []linker.Mention) beatUnit {
 	return beatUnit{
 		kind:          unitDialogue,
-		start:         tok.start,
-		end:           tok.end,
-		text:          text[tok.start:tok.end],
-		innerMentions: innerMentionsFor(tok.start, tok.end, mentions),
+		start:         sp.Start,
+		end:           sp.End,
+		text:          text[sp.Start:sp.End],
+		innerMentions: innerMentionsFor(sp.Start, sp.End, mentions),
 	}
 }
 
-func makeWordOrPunctUnit(text string, tok mappedToken) beatUnit {
-	tokText := text[tok.start:tok.end]
-	if isPunctOrSpace(tokText) {
+func makeWordOrPunctUnit(tok nlp.Token) beatUnit {
+	if nlp.IsPunctTag(tok.Tag, tok.Text) {
 		return beatUnit{
 			kind:  unitPunct,
-			start: tok.start,
-			end:   tok.end,
-			text:  tokText,
-			lower: tokText,
-			tag:   tok.tag,
+			start: tok.StartByte,
+			end:   tok.EndByte,
+			text:  tok.Text,
+			lower: tok.Text,
+			tag:   tok.Tag,
 		}
 	}
 	return beatUnit{
 		kind:  unitWord,
-		start: tok.start,
-		end:   tok.end,
-		text:  tokText,
-		lower: tok.lower,
-		tag:   tok.tag,
+		start: tok.StartByte,
+		end:   tok.EndByte,
+		text:  tok.Text,
+		lower: tok.Lower,
+		tag:   tok.Tag,
 	}
 }
 
@@ -191,7 +219,7 @@ func makeEntityUnit(text string, m linker.Mention) beatUnit {
 	}
 }
 
-func insideAnySpan(start, end int, spans []ByteSpan) bool {
+func insideAnySpan(start, end int, spans []forensic.ByteSpan) bool {
 	for _, sp := range spans {
 		if start >= sp.Start && end <= sp.End {
 			return true
@@ -635,7 +663,7 @@ func isPureAuxiliary(lower string) bool {
 func endsWithLinkingVerb(units []beatUnit) bool {
 	for _, u := range slices.Backward(units) {
 		if u.kind == unitWord && strings.HasPrefix(u.tag, tagPrefixVerb) {
-			return isLinkingVerb(u.lower)
+			return nlp.IsLinkingVerb(u.lower)
 		}
 	}
 	return false
