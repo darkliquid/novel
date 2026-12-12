@@ -18,6 +18,7 @@ type ImportOptions struct {
 	MinMentions    int
 	AutoLinkProse  bool
 	PopulateSheets bool
+	UseNER         bool
 }
 
 type parsedChapterSection struct {
@@ -107,6 +108,7 @@ func populateImportedMarkdownChapters(
 			MinMentions:    opts.MinMentions,
 			AutoLinkProse:  opts.AutoLinkProse,
 			PopulateSheets: opts.PopulateSheets,
+			UseNER:         opts.UseNER,
 		})
 		if dErr != nil {
 			return nil, ImportResult{}, dErr
