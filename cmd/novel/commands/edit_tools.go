@@ -106,6 +106,8 @@ type scanCLIFlags struct {
 	chapters         []string
 	terms            []string
 	patterns         []string
+	posTag           string
+	posPresets       []string
 	ignoreCase       bool
 	checkPunctuation bool
 	wordCounts       bool
@@ -127,9 +129,10 @@ var editScanCmd = &cobra.Command{
 }
 
 func runEditScan(out io.Writer, f scanCLIFlags) error {
-	if len(f.terms) == 0 && len(f.patterns) == 0 && !f.checkPunctuation && !f.wordCounts && !f.openings {
+	if len(f.terms) == 0 && len(f.patterns) == 0 && len(f.posPresets) == 0 &&
+		!f.checkPunctuation && !f.wordCounts && !f.openings {
 		return errors.New(
-			"specify at least one of --term, --pattern, --check-punctuation, --word-counts, or --openings",
+			"specify at least one of --term, --pattern, --pos-preset, --check-punctuation, --word-counts, or --openings",
 		)
 	}
 	scopes, err := edittools.ParseScopes(f.scopes, []edittools.Scope{edittools.ScopeChapters})
@@ -145,6 +148,8 @@ func runEditScan(out io.Writer, f scanCLIFlags) error {
 		Chapters:          f.chapters,
 		Terms:             f.terms,
 		Patterns:          f.patterns,
+		POSTag:            f.posTag,
+		POSPresets:        f.posPresets,
 		IgnoreCase:        f.ignoreCase,
 		CheckPunctuation:  f.checkPunctuation,
 		IncludeWordCounts: f.wordCounts,
@@ -597,6 +602,18 @@ func registerScanFlags() {
 	f.StringSliceVar(&editScanFlags.chapters, "chapters", nil, "Filter chapters (e.g. 1-5,8 or chapter ID)")
 	f.StringSliceVar(&editScanFlags.terms, "term", nil, "Word-boundary literal term to scan for (repeatable)")
 	f.StringSliceVar(&editScanFlags.patterns, "pattern", nil, "Go RE2 regex pattern to scan for (repeatable)")
+	f.StringVar(
+		&editScanFlags.posTag,
+		"pos",
+		"",
+		"Filter chapter term/pattern matches by Penn Treebank POS prefix (e.g. VB, NN, JJ, RB)",
+	)
+	f.StringSliceVar(
+		&editScanFlags.posPresets,
+		"pos-preset",
+		nil,
+		"Scan chapter prose for POS craft patterns: passive, progressive, vbg-opener, adverb-tag",
+	)
 	f.BoolVar(&editScanFlags.ignoreCase, "ignore-case", false, "Case-insensitive term/pattern matching")
 	f.BoolVar(
 		&editScanFlags.checkPunctuation,

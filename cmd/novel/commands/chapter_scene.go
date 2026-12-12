@@ -2,12 +2,19 @@ package commands
 
 import (
 	"fmt"
+	"io"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/lint/forensic"
+	"github.com/darkliquid/novel/pkg/lofi"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -177,6 +184,109 @@ var sceneWriteCmd = &cobra.Command{
 	},
 }
 
+type sceneBeatsParagraph struct {
+	ParagraphIndex int      `json:"paragraphIndex"`
+	Beats          []string `json:"beats"`
+	Entities       []string `json:"entities,omitempty"`
+}
+
+type sceneBeatsOutput struct {
+	SceneID    string                `json:"sceneId"`
+	GlobalNum  int                   `json:"globalNum"`
+	ChapterID  string                `json:"chapterId"`
+	Title      string                `json:"title,omitempty"`
+	Paragraphs []sceneBeatsParagraph `json:"paragraphs"`
+}
+
+var sceneBeatsCmd = &cobra.Command{
+	Use:   "beats <scene>",
+	Short: "Extract deterministic SVO + dialogue + Story Bible beats for a scene",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runSceneBeats(cmd.OutOrStdout(), args[0])
+	},
+}
+
+func runSceneBeats(out io.Writer, sceneRef string) error {
+	proj, err := openProj()
+	if err != nil {
+		return err
+	}
+	_, sc, err := proj.ResolveScene(sceneRef)
+	if err != nil {
+		return err
+	}
+
+	g, err := bible.LoadGraph(proj)
+	if err != nil || g == nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	mentionsByPara := make(map[int][]linker.Mention, len(sc.Paragraphs))
+	if len(g.Notes) > 0 {
+		gz := linker.NewGazetteer(g)
+		for i, p := range sc.Paragraphs {
+			mentionsByPara[i] = gz.ScanParagraph(p, nil)
+		}
+	}
+
+	results := lofi.TransformScene(sc.Paragraphs, mentionsByPara, forensic.NewSegmenter(nil, nil), lofi.ModeBeats)
+	payload, plainText := buildSceneBeatsOutput(sc, results)
+	return writeCLIOutput(out, payload, plainText)
+}
+
+func buildSceneBeatsOutput(sc core.Scene, results []lofi.Result) (sceneBeatsOutput, string) {
+	out := sceneBeatsOutput{
+		SceneID:    sc.ID,
+		GlobalNum:  sc.GlobalNum,
+		ChapterID:  sc.ChapterID,
+		Title:      sc.Title,
+		Paragraphs: make([]sceneBeatsParagraph, 0, len(results)),
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "# Beats — Scene #%d (%s)\n", sc.GlobalNum, sc.ID)
+
+	for i, res := range results {
+		trimmed := strings.TrimSpace(res.Text)
+		if trimmed == "" {
+			continue
+		}
+		fmt.Fprintf(&sb, "\n%s\n", res.Text)
+		rawLines := strings.Split(res.Text, "\n")
+		beats := make([]string, 0, len(rawLines))
+		for _, line := range rawLines {
+			clean := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "•"))
+			if clean != "" {
+				beats = append(beats, clean)
+			}
+		}
+		entities := collectUniqueMentionEntities(res.Mentions)
+		out.Paragraphs = append(out.Paragraphs, sceneBeatsParagraph{
+			ParagraphIndex: i,
+			Beats:          beats,
+			Entities:       entities,
+		})
+	}
+	return out, sb.String()
+}
+
+func collectUniqueMentionEntities(mentions []linker.Mention) []string {
+	if len(mentions) == 0 {
+		return nil
+	}
+	var entities []string
+	for _, m := range mentions {
+		label := strings.TrimSpace(m.Title)
+		if label == "" {
+			label = strings.TrimSpace(m.Surface)
+		}
+		if label == "" || slices.Contains(entities, label) {
+			continue
+		}
+		entities = append(entities, label)
+	}
+	return entities
+}
+
 func init() {
 	chapterCreateCmd.Flags().StringVar(&chapterCreateTitle, "title", "", "Chapter title")
 	chapterCmd.AddCommand(chapterCreateCmd, chapterReadCmd)
@@ -187,7 +297,7 @@ func init() {
 	sceneWriteCmd.Flags().StringVar(&sceneWriteAuthor, "author", "", "Author name for attribution tracking")
 	sceneWriteCmd.Flags().BoolVar(&sceneWriteAI, "ai", false, "Mark newly written sentences as AI-contributed")
 	_ = sceneWriteCmd.MarkFlagRequired("file")
-	sceneCmd.AddCommand(sceneReadCmd, sceneWriteCmd)
+	sceneCmd.AddCommand(sceneReadCmd, sceneWriteCmd, sceneBeatsCmd)
 
 	rootCmd.AddCommand(chapterCmd, sceneCmd)
 }
