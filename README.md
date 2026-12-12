@@ -414,11 +414,13 @@ novel stats compare --from earliest --to working --granularity chapter
 `novel lint` masks out quoted dialogue by default (unless `--include-dialogue` is passed) so character speech patterns aren't falsely flagged for narrator issues:
 
 - **Native diagnostics:** Filter verbs (`saw`, `felt`, `heard`, `realized`), `-ly` adverbs and dialogue tags, weak modifiers, repeated sentence openers, punctuation anomalies, stylometric fingerprints, and AI-tell clichés/buzzwords.
+- **Opt-In Pure-Go POS Craft Checks (`novel lint --pos`):** Uses the shared `pkg/nlp` (`prose/v2`) tagger with dialogue masking to flag accidental **tense drift** (`VBD` vs `VBP`/`VBZ` against `Pitch.Tense` or dominant tense), **passive voice** (`be` + `VBN`), **progressive crutches** (`was`/`were` + `VBG`), **syntactic opener runs** (`>=3` consecutive `VBG` participial, `RB` adverb, or `IN` prepositional openers), true POS adverbs/1k, 3+ adjective stacks, and adverbial dialogue tags.
 - **Embedded Vale (`NovelCraft` + `AITells`):** 12 YAML rule suites shipped directly inside the binary and extracted to `.novel/vale/` automatically when `vale` is installed.
 - **Deterministic Forensic Audit Gate (`novel lint forensic`):** Runs entirely offline (zero AI, pure-Go Snowball stemming across ~20 languages + declarative YAML rule packs) to audit **17 manuscript-wide quantitative ceilings** (with cut budgets, ranked scene/paragraph hotspots, Story-Bible Gazetteer disambiguation, and `.novel/forensic.yaml` justified scene exemptions) plus **6 qualitative dossiers** (chapter opener/closer line-up, weather monoculture map, top-30 Bible-masked content 2/3-grams, motif recurrence tracker, POV head-hop heuristic, and chronological timeline/age ledger).
 
 ```bash
 novel lint                          # Full manuscript, narrator prose only
+novel lint --pos                    # Include pure-Go POS craft checks (tense drift, passive, VBG openers)
 novel lint --scene 1 --json         # Single scene, structured JSON output
 novel lint --include-dialogue       # Check inside dialogue too
 novel lint forensic                 # Full deterministic forensic audit gate + 6 dossiers
@@ -620,7 +622,7 @@ novel names exceptions list @aethelgard
 ## Development
 
 ```bash
-mise install      # Install pinned go (1.27.4), golangci-lint (2.15.0), vale (3.24.0)
+mise install      # Install pinned go (1.27.5), golangci-lint (2.15.0), vale (3.24.0)
 mise run fmt      # Format all Go sources
 mise run lint     # Strict golangci-lint v2 check
 mise run vuln     # Run govulncheck vulnerability scan
