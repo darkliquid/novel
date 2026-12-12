@@ -17,7 +17,8 @@ Always run `novel`'s deterministic scanners before doing qualitative line review
 - **CLI:**
   - `novel overview --json` (verify `writePolicy`)
   - `novel edit-tools triage --view forensic` (failing/warning quantitative ceilings & top hotspots)
-  - `novel lint --scene <ref> --json` (dialogue-masked native + Vale checks and statistical fingerprint hotspots)
+  - `novel lint --pos --scene <ref> --json` (dialogue-masked native + Vale checks, statistical fingerprint hotspots, plus pure-Go POS craft checks for syntactic `VBG`/`RB`/`IN` opener runs, tense drift, passive/progressive crutches, 3+ adjective stacks, and adverbial dialogue tags)
+  - `novel edit-tools scan --pos-preset <passive|progressive|vbg-opener|adverb-tag>` (or `--pos <tag>` to locate exact syntactic hotspots across scenes)
   - `novel edit-tools triage --view stats --granularity chapter` (burstiness, MATTR, em-dashes/1k, voiceDriftZ)
   - `novel note list` (load the project's Voice Profile card from `novel-voice-study` and any `rule` cards defining style conventions)
   - Optional banned-name check: `novel names denylist check --scan-prose` (MCP: `denylist_check` with `scan_prose: true`) to catch overused AI-favorite proper nouns (e.g., *Vance*, *Mercer*, *Kael*) configured in global, setting, series, or book denylists alongside AI-ism tiers.
