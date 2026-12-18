@@ -377,6 +377,7 @@ func MergeLocalConfig(high, low core.LocalConfig) core.LocalConfig {
 	}
 	out.Sync = MergeSyncConfig(high.Sync, low.Sync)
 	out.Embed = MergeEmbedConfig(high.Embed, low.Embed)
+	out.Beats = MergeBeatsConfig(high.Beats, low.Beats)
 	out.Studio = MergeStudioConfig(high.Studio, low.Studio)
 	out.ReviewSync = MergeReviewSyncConfig(high.ReviewSync, low.ReviewSync)
 	out.EPUB = MergeEPUBConfig(high.EPUB, low.EPUB)
@@ -593,6 +594,24 @@ func MergeEmbedConfig(high, base core.EmbedConfig) core.EmbedConfig {
 	}
 	if high.Dim > 0 {
 		out.Dim = high.Dim
+	}
+	return out
+}
+
+// MergeBeatsConfig overlays high-precedence BeatsConfig fields onto base defaults.
+func MergeBeatsConfig(high, base core.BeatsConfig) core.BeatsConfig {
+	out := base
+	if v := strings.TrimSpace(high.ModelPath); v != "" {
+		out.ModelPath = v
+	}
+	if v := strings.TrimSpace(high.TokenizerPath); v != "" {
+		out.TokenizerPath = v
+	}
+	if v := strings.TrimSpace(high.ORTLibraryPath); v != "" {
+		out.ORTLibraryPath = v
+	}
+	if high.MaxBeats > 0 {
+		out.MaxBeats = high.MaxBeats
 	}
 	return out
 }

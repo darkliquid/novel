@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -221,14 +222,38 @@ func TestEditToolsCLIPOSAndSceneBeats(t *testing.T) {
 	if beatsOut.GlobalNum != 1 || len(beatsOut.Paragraphs) != 2 {
 		t.Fatalf("unexpected scene beats output: %+v", beatsOut)
 	}
+	if beatsOut.Paragraphs[0].Source != "heuristic" || beatsOut.Paragraphs[0].OneLiner == "" {
+		t.Fatalf("expected heuristic source and oneLiner in JSON: %+v", beatsOut.Paragraphs[0])
+	}
 
-	// scene beats plain text output.
+	// Single-paragraph filter + missing ONNX model graceful fallback.
+	var paraJSONBuf bytes.Buffer
+	if err := runSceneBeatsWithFlags(context.Background(), &paraJSONBuf, "1", sceneBeatsCLIFlags{
+		paraIdx:    1,
+		beatsModel: filepath.Join(t.TempDir(), "missing.onnx"),
+	}); err != nil {
+		t.Fatalf("runSceneBeatsWithFlags para=1 fallback: %v", err)
+	}
+	var paraOut sceneBeatsOutput
+	if err := json.Unmarshal(paraJSONBuf.Bytes(), &paraOut); err != nil {
+		t.Fatalf("unmarshal para beats JSON: %v\n%s", err, paraJSONBuf.String())
+	}
+	if len(paraOut.Paragraphs) != 1 || paraOut.Paragraphs[0].ParagraphIndex != 1 ||
+		paraOut.Paragraphs[0].Source != "heuristic" {
+		t.Fatalf("unexpected single-paragraph beats fallback output: %+v", paraOut)
+	}
+
+	// scene beats plain text output with --one-liner.
 	flagJSON = false
 	var beatsTextBuf bytes.Buffer
-	if err := runSceneBeats(&beatsTextBuf, "1"); err != nil {
+	if err := runSceneBeatsWithFlags(context.Background(), &beatsTextBuf, "1", sceneBeatsCLIFlags{
+		paraIdx:  -1,
+		oneLiner: true,
+	}); err != nil {
 		t.Fatalf("runSceneBeats text: %v", err)
 	}
 	if !strings.Contains(beatsTextBuf.String(), "# Beats — Scene #1") ||
+		!strings.Contains(beatsTextBuf.String(), "Summary: ") ||
 		!strings.Contains(beatsTextBuf.String(), "• ") {
 		t.Fatalf("unexpected scene beats text output:\n%s", beatsTextBuf.String())
 	}

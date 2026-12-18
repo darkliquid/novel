@@ -1,0 +1,381 @@
+package beats
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/darkliquid/novel/pkg/core"
+	"github.com/darkliquid/novel/pkg/linker"
+	"github.com/darkliquid/novel/pkg/lint/forensic"
+	"github.com/darkliquid/novel/pkg/nlp"
+)
+
+func makeTestMention(text, id string, typ core.NoteType, title, surface string) linker.Mention {
+	idx := strings.Index(text, surface)
+	if idx < 0 {
+		panic("surface not found: " + surface)
+	}
+	return linker.Mention{
+		EntityID:  id,
+		NoteType:  typ,
+		Title:     title,
+		Surface:   surface,
+		MatchKind: linker.MatchCanonical,
+		StartByte: idx,
+		EndByte:   idx + len(surface),
+	}
+}
+
+func tagInput(text string, mentions []linker.Mention) ParagraphInput {
+	tagger := nlp.NewTagger()
+	seg := forensic.NewSegmenter(nil, nil)
+	tagged := tagger.TagParagraph(text, seg)
+	return BuildParagraphInput(tagged, mentions, nil)
+}
+
+func TestHeuristicSummarizerNarrativeProse(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := NewHeuristicSummarizer(Config{})
+
+	t.Run("compound SVO action beats and one-liner", func(t *testing.T) {
+		t.Parallel()
+		text := "He pulled heavy rigger gloves from his rucksack, wedged them on, " +
+			"and climbed the two concrete steps to the front door."
+		res, err := s.Summarize(ctx, tagInput(text, nil))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if res.Source != SourceHeuristic {
+			t.Fatalf("Source = %q, want %q", res.Source, SourceHeuristic)
+		}
+		wantBeats := []string{
+			"He pulled gloves from rucksack",
+			"wedged them on",
+			"climbed steps to door",
+		}
+		if len(res.Beats) != len(wantBeats) {
+			t.Fatalf("Beats len = %d (%v), want %d (%v)", len(res.Beats), res.Beats, len(wantBeats), wantBeats)
+		}
+		for i, want := range wantBeats {
+			if res.Beats[i] != want {
+				t.Fatalf("Beats[%d] = %q, want %q", i, res.Beats[i], want)
+			}
+		}
+		if res.OneLiner != "He pulled gloves from rucksack." {
+			t.Fatalf("OneLiner = %q, want %q", res.OneLiner, "He pulled gloves from rucksack.")
+		}
+	})
+
+	t.Run("strips epistemic hedging wrapper and drops pure filler tail", func(t *testing.T) {
+		t.Parallel()
+		text := "Perhaps it seemed that Kael hid the brass key in Old Quarter, or so he thought."
+		mentions := []linker.Mention{
+			makeTestMention(text, "kael", core.NoteTypeCharacter, "Kael", "Kael"),
+			makeTestMention(text, "old-quarter", core.NoteTypeLocation, "Old Quarter", "Old Quarter"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if len(res.Beats) != 1 {
+			t.Fatalf("expected filler clause pruned to 1 beat, got %v", res.Beats)
+		}
+		if !strings.Contains(res.Beats[0], "Kael") || !strings.Contains(res.Beats[0], "Old Quarter") {
+			t.Fatalf("expected Kael and Old Quarter preserved in %q", res.Beats[0])
+		}
+		for _, bad := range []string{"Perhaps", "seemed", "brass", "thought"} {
+			if strings.Contains(strings.ToLower(res.Beats[0]), strings.ToLower(bad)) {
+				t.Fatalf("expected hedging/modifier %q stripped from %q", bad, res.Beats[0])
+			}
+		}
+		if !strings.HasSuffix(res.OneLiner, ".") {
+			t.Fatalf("OneLiner missing terminal period: %q", res.OneLiner)
+		}
+	})
+
+	t.Run("long multi-clause paragraph prunes low-salience clauses and respects MaxBeats", func(t *testing.T) {
+		t.Parallel()
+		text := "Rain fell steadily over the rooftops. " +
+			"The wind shifted slightly along the eaves. " +
+			"Kael unlocked the Iron Gate and handed the Silver Key to Mara. " +
+			"Shadows drifted across the empty lane. " +
+			"The fog thickened near the wharf. " +
+			"Mara raced toward Blackwood Station."
+		mentions := []linker.Mention{
+			makeTestMention(text, "kael", core.NoteTypeCharacter, "Kael", "Kael"),
+			makeTestMention(text, "iron-gate", core.NoteTypeLocation, "Iron Gate", "Iron Gate"),
+			makeTestMention(text, "silver-key", core.NoteTypeObject, "Silver Key", "Silver Key"),
+			makeTestMention(text, "mara", core.NoteTypeCharacter, "Mara", "Mara"),
+			makeTestMention(text, "blackwood", core.NoteTypeLocation, "Blackwood Station", "Blackwood Station"),
+		}
+		capped := NewHeuristicSummarizer(Config{MaxBeats: 3})
+		res, err := capped.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if len(res.Beats) != 3 {
+			t.Fatalf("expected MaxBeats=3, got %d (%v)", len(res.Beats), res.Beats)
+		}
+		joined := strings.Join(res.Beats, "\n")
+		for _, ent := range []string{"Kael", "Iron Gate", "Silver Key", "Mara", "Blackwood Station"} {
+			if !strings.Contains(joined, ent) {
+				t.Fatalf("expected high-salience entity %q retained in beats:\n%s", ent, joined)
+			}
+		}
+		if !strings.Contains(res.OneLiner, "Kael") && !strings.Contains(res.OneLiner, "Mara") {
+			t.Fatalf("expected entity-rich clause selected for OneLiner, got %q", res.OneLiner)
+		}
+	})
+}
+
+func TestHeuristicSummarizerDialogueHeavy(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := NewHeuristicSummarizer(Config{})
+
+	t.Run("strips redundant generic pronoun-said tag and manner adverbs", func(t *testing.T) {
+		t.Parallel()
+		text := `"Run for the harbor!" he said breathlessly.`
+		res, err := s.Summarize(ctx, tagInput(text, nil))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if len(res.Beats) != 1 || res.Beats[0] != `"Run for the harbor!"` {
+			t.Fatalf("expected bare redundant 'he said' stripped, got %v", res.Beats)
+		}
+		if res.OneLiner != `"Run for the harbor!"` {
+			t.Fatalf("OneLiner = %q, want %q", res.OneLiner, `"Run for the harbor!"`)
+		}
+	})
+
+	t.Run("keeps named speaker and expressive verb while stripping adverb", func(t *testing.T) {
+		t.Parallel()
+		text := `"We're late, Kael," Mara snapped bitterly, clutching the Silver Key.`
+		mentions := []linker.Mention{
+			makeTestMention(text, "kael", core.NoteTypeCharacter, "Kael", "Kael"),
+			makeTestMention(text, "mara", core.NoteTypeCharacter, "Mara", "Mara"),
+			makeTestMention(text, "silver-key", core.NoteTypeObject, "Silver Key", "Silver Key"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if len(res.Beats) != 1 {
+			t.Fatalf("expected 1 beat, got %v", res.Beats)
+		}
+		if !strings.Contains(res.Beats[0], `"We're late, Kael," — Mara snapped`) {
+			t.Fatalf("unexpected dialogue beat: %q", res.Beats[0])
+		}
+		if strings.Contains(res.Beats[0], "bitterly") {
+			t.Fatalf("expected manner adverb stripped from %q", res.Beats[0])
+		}
+		if strings.Contains(res.OneLiner, " — ") {
+			t.Fatalf("expected OneLiner to replace bullet separator cleanly, got %q", res.OneLiner)
+		}
+		if !strings.HasSuffix(res.OneLiner, ".") {
+			t.Fatalf("expected OneLiner ending with period, got %q", res.OneLiner)
+		}
+	})
+
+	t.Run("multi-turn dialogue paragraph", func(t *testing.T) {
+		t.Parallel()
+		text := `"Stay behind me," Mara whispered softly. "The watchmen are already on the pier."`
+		mentions := []linker.Mention{
+			makeTestMention(text, "mara", core.NoteTypeCharacter, "Mara", "Mara"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if len(res.Beats) != 2 {
+			t.Fatalf("expected 2 dialogue beats, got %v", res.Beats)
+		}
+		if strings.Contains(res.Beats[0], "softly") {
+			t.Fatalf("expected adverb stripped from dialogue beat: %q", res.Beats[0])
+		}
+	})
+}
+
+func TestHeuristicSummarizerShortFragmentsAndEdgeCases(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := NewHeuristicSummarizer(Config{})
+
+	t.Run("single-word fragment", func(t *testing.T) {
+		t.Parallel()
+		res, err := s.Summarize(ctx, ParagraphInput{Text: "Nothing."})
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if len(res.Beats) != 1 || res.Beats[0] != "Nothing" {
+			t.Fatalf("Beats = %v, want [Nothing]", res.Beats)
+		}
+		if res.OneLiner != "Nothing." {
+			t.Fatalf("OneLiner = %q, want %q", res.OneLiner, "Nothing.")
+		}
+	})
+
+	t.Run("empty and whitespace paragraphs", func(t *testing.T) {
+		t.Parallel()
+		for _, blank := range []string{"", "   \t\n "} {
+			res, err := s.Summarize(ctx, ParagraphInput{Text: blank})
+			if err != nil {
+				t.Fatalf("Summarize(%q): %v", blank, err)
+			}
+			if len(res.Beats) != 0 || res.OneLiner != "" || res.Source != SourceHeuristic {
+				t.Fatalf("Summarize(%q) = %+v, want empty heuristic result", blank, res)
+			}
+		}
+	})
+
+	t.Run("punctuation-only paragraph", func(t *testing.T) {
+		t.Parallel()
+		res, err := s.Summarize(ctx, ParagraphInput{Text: "..."})
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if len(res.Beats) != 0 || res.OneLiner != "" {
+			t.Fatalf("expected empty beats for punctuation-only input, got %+v", res)
+		}
+	})
+
+	t.Run("cancelled context returns error", func(t *testing.T) {
+		t.Parallel()
+		canceled, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := s.Summarize(canceled, ParagraphInput{Text: "Kael opened the door."})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	})
+}
+
+func TestPreTaggedTokensReusedWithoutRetagging(t *testing.T) {
+	t.Parallel()
+	// Supply custom synthetic POS tags directly: "Frob" is tagged VBD (finite verb)
+	// and "blix" is tagged NNP. If the summarizer re-ran prose/v2, it would not preserve
+	// these synthetic roles cleanly.
+	text := "Zara frobbed quiet blix."
+	in := ParagraphInput{
+		Text: text,
+		Tokens: []Token{
+			{
+				Text: "Zara", Lower: "zara", Tag: "NNP", StartByte: 0, EndByte: 4,
+				Head:     1,
+				Dep:      DepSubj,
+				NERLabel: "PERSON",
+			},
+			{
+				Text: "frobbed", Lower: "frobbed", Tag: "VBD", StartByte: 5, EndByte: 12,
+				Head: -1,
+				Dep:  DepRoot,
+			},
+			{
+				Text: "quiet", Lower: "quiet", Tag: "JJ", StartByte: 13, EndByte: 18,
+				Head: 3,
+				Dep:  DepAdjMod,
+			},
+			{
+				Text: "blix", Lower: "blix", Tag: "NN", StartByte: 19, EndByte: 23,
+				Head:     1,
+				Dep:      DepObj,
+				NERLabel: "OBJECT",
+			},
+			{
+				Text: ".", Lower: ".", Tag: ".", StartByte: 23, EndByte: 24,
+				Head: 1,
+				Dep:  DepPunct,
+			},
+		},
+	}
+
+	s := NewHeuristicSummarizer(Config{})
+	res, err := s.Summarize(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Summarize: %v", err)
+	}
+	// Verify internal prose/v2 tagger was never lazily instantiated.
+	if s.tagger != nil {
+		t.Fatal("expected HeuristicSummarizer not to instantiate internal nlp.Tagger for pre-tagged input")
+	}
+	if len(res.Beats) != 1 || res.Beats[0] != "Zara frobbed blix" {
+		t.Fatalf("Beats = %v, want [Zara frobbed blix]", res.Beats)
+	}
+}
+
+func TestAnnotateShallowDepsPopulatesRolesAndPreservesCallerDeps(t *testing.T) {
+	t.Parallel()
+	text := "Kael walked quietly toward the Iron Gate."
+	in := tagInput(text, []linker.Mention{
+		makeTestMention(text, "kael", core.NoteTypeCharacter, "Kael", "Kael"),
+		makeTestMention(text, "iron-gate", core.NoteTypeLocation, "Iron Gate", "Iron Gate"),
+	})
+
+	var sawRoot, sawSubj, sawAdv, sawPrep bool
+	for _, tok := range in.Tokens {
+		switch tok.Dep {
+		case DepRoot:
+			sawRoot = true
+		case DepSubj:
+			sawSubj = true
+		case DepAdvMod:
+			sawAdv = true
+		case DepPrep:
+			sawPrep = true
+		default:
+		}
+	}
+	if !sawRoot || !sawSubj || !sawAdv || !sawPrep {
+		t.Fatalf("missing expected shallow deps (root=%v subj=%v adv=%v prep=%v): %+v",
+			sawRoot, sawSubj, sawAdv, sawPrep, in.Tokens)
+	}
+
+	// Custom caller Dep must not be overwritten.
+	custom := ParagraphInput{
+		Text: "Kael ran.",
+		Tokens: []Token{
+			{
+				Text: "Kael", Lower: "kael", Tag: "NNP", StartByte: 0, EndByte: 4,
+				Head: 1,
+				Dep:  DepDiscourse,
+			},
+			{Text: "ran", Lower: "ran", Tag: "VBD", StartByte: 5, EndByte: 8, Head: -1},
+		},
+	}
+	AnnotateShallowDeps(&custom)
+	if custom.Tokens[0].Dep != DepDiscourse {
+		t.Fatalf("AnnotateShallowDeps overwrote caller Dep: got %q, want %q", custom.Tokens[0].Dep, DepDiscourse)
+	}
+	if custom.Tokens[1].Dep != DepRoot {
+		t.Fatalf("AnnotateShallowDeps failed to fill missing root Dep: got %q", custom.Tokens[1].Dep)
+	}
+}
+
+func TestHeuristicSummarizerConcurrentAccess(t *testing.T) {
+	t.Parallel()
+	s := NewHeuristicSummarizer(Config{})
+	samples := []string{
+		"Kael walked quietly down the narrow street toward the Iron Gate.",
+		`"Stay close," Mara whispered softly.`,
+		"Nothing.",
+	}
+	var wg sync.WaitGroup
+	for g := range 6 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 15 {
+				txt := samples[(id+i)%len(samples)]
+				res, err := s.Summarize(context.Background(), ParagraphInput{Text: txt})
+				if err != nil || len(res.Beats) == 0 {
+					t.Errorf("worker %d iter %d unexpected result: %+v err=%v", id, i, res, err)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}

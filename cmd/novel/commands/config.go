@@ -16,20 +16,24 @@ import (
 )
 
 var (
-	cfgGlobal        bool
-	cfgFile          string
-	cfgAuthor        string
-	cfgEmail         string
-	cfgRole          string
-	cfgPolicy        string
-	cfgActor         string
-	cfgFormat        string
-	cfgSyncTransport string
-	cfgSyncHub       string
-	cfgSyncRemote    string
-	cfgSyncBranch    string
-	cfgSyncAutoSync  bool
-	cfgSyncNoPush    bool
+	cfgGlobal         bool
+	cfgFile           string
+	cfgAuthor         string
+	cfgEmail          string
+	cfgRole           string
+	cfgPolicy         string
+	cfgActor          string
+	cfgFormat         string
+	cfgSyncTransport  string
+	cfgSyncHub        string
+	cfgSyncRemote     string
+	cfgSyncBranch     string
+	cfgSyncAutoSync   bool
+	cfgSyncNoPush     bool
+	cfgBeatsModel     string
+	cfgBeatsTokenizer string
+	cfgBeatsORTLib    string
+	cfgBeatsMax       int
 )
 
 var configCmd = &cobra.Command{
@@ -115,6 +119,7 @@ func runConfigShow(_ *cobra.Command, _ []string) error {
 				"proseFormat":   proj.ProseFormat(),
 				"sync":          effSync,
 				"embed":         proj.EffectiveEmbedConfig(),
+				"beats":         proj.EffectiveBeatsConfig(),
 				"reviewSync":    proj.EffectiveReviewSyncConfig(),
 				"epub":          proj.EffectiveEPUBConfig(),
 				"configSources": proj.ConfigSources,
@@ -126,6 +131,10 @@ func runConfigShow(_ *cobra.Command, _ []string) error {
 		fmt.Printf("ProseFormat:  %s\n", proj.ProseFormat())
 		fmt.Printf("Sync:         transport=%q hub=%q remote=%q branch=%q auto=%v noPush=%v\n",
 			effSync.Transport, effSync.HubPath, effSync.Remote, effSync.Branch, effSync.AutoSync, effSync.NoPush)
+		if effBeats := proj.EffectiveBeatsConfig(); effBeats != (core.BeatsConfig{}) {
+			fmt.Printf("Beats:        model=%q tokenizer=%q ortLib=%q maxBeats=%d\n",
+				effBeats.ModelPath, effBeats.TokenizerPath, effBeats.ORTLibraryPath, effBeats.MaxBeats)
+		}
 		fmt.Printf("Sources:      %v\n", proj.ConfigSources)
 		return nil
 	}
@@ -196,6 +205,18 @@ func applyConfigSetFlags(cmd *cobra.Command, cfg *core.LocalConfig) {
 	if cmd.Flags().Changed("no-push") {
 		cfg.Sync.NoPush = cfgSyncNoPush
 	}
+	if cmd.Flags().Changed("beats-model") {
+		cfg.Beats.ModelPath = cfgBeatsModel
+	}
+	if cmd.Flags().Changed("beats-tokenizer") {
+		cfg.Beats.TokenizerPath = cfgBeatsTokenizer
+	}
+	if cmd.Flags().Changed("beats-ort-lib") {
+		cfg.Beats.ORTLibraryPath = cfgBeatsORTLib
+	}
+	if cmd.Flags().Changed("beats-max") {
+		cfg.Beats.MaxBeats = cfgBeatsMax
+	}
 }
 
 func init() {
@@ -213,6 +234,18 @@ func init() {
 	configSetCmd.Flags().StringVar(&cfgSyncBranch, "branch", "", "Default Git branch (e.g. main)")
 	configSetCmd.Flags().BoolVar(&cfgSyncAutoSync, "auto-sync", false, "Enable auto-sync preference flag")
 	configSetCmd.Flags().BoolVar(&cfgSyncNoPush, "no-push", false, "Default to local Git merge without auto-push")
+	configSetCmd.Flags().StringVar(
+		&cfgBeatsModel, "beats-model", "", "Optional INT8 encoder-only ONNX model path for paragraph beat summarization",
+	)
+	configSetCmd.Flags().StringVar(
+		&cfgBeatsTokenizer, "beats-tokenizer", "", "Optional tokenizer.json or vocab.txt path for the beats ONNX model",
+	)
+	configSetCmd.Flags().StringVar(
+		&cfgBeatsORTLib, "beats-ort-lib", "", "Optional explicit path to libonnxruntime shared library",
+	)
+	configSetCmd.Flags().IntVar(
+		&cfgBeatsMax, "beats-max", 0, "Optional maximum beats per paragraph (0 = adaptive default)",
+	)
 
 	configCmd.AddCommand(configShowCmd, configSetCmd, configPathCmd)
 	rootCmd.AddCommand(configCmd)

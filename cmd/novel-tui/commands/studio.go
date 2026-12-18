@@ -38,6 +38,7 @@ var (
 	studioCompare           string
 	studioDiff              bool
 	studioFilter            string
+	studioBeatsModel        string
 	studioFocusView         string
 	studioFocusCh           string
 	studioFocusScene        string
@@ -112,6 +113,7 @@ func runStudioRoot(cmd *cobra.Command, args []string) error {
 		Compare:      studioCompare,
 		Diff:         studioDiff,
 		Filter:       refFilter,
+		BeatsModel:   studioBeatsModel,
 		Interactive:  !studioOnce,
 		Width:        studioWidth,
 		Height:       studioHeight,
@@ -645,6 +647,10 @@ func init() {
 	rootCmd.Flags().StringVar(
 		&studioFilter, "filter", "",
 		"Reference prose filter: full|blur|masked|beats",
+	)
+	rootCmd.Flags().StringVar(
+		&studioBeatsModel, "beats-model", "",
+		"Optional INT8 encoder-only ONNX model path for --filter beats",
 	)
 
 	studioFocusCmd.Flags().StringVar(

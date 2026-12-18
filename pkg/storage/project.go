@@ -375,6 +375,18 @@ func (p *Project) EffectiveEmbedConfig() core.EmbedConfig {
 	return MergeEmbedConfig(p.Config.Embed, base)
 }
 
+// EffectiveBeatsConfig merges layered .novel.json / global beats config over book.json defaults.
+func (p *Project) EffectiveBeatsConfig() core.BeatsConfig {
+	var base core.BeatsConfig
+	if p == nil {
+		return base
+	}
+	if p.Manifest.Novel != nil {
+		base = p.Manifest.Novel.Beats
+	}
+	return MergeBeatsConfig(p.Config.Beats, base)
+}
+
 // EffectiveReviewSyncConfig merges layered .novel.json / global reviewSync config over book.json defaults.
 func (p *Project) EffectiveReviewSyncConfig() core.ReviewSyncConfig {
 	var base core.ReviewSyncConfig

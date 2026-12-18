@@ -385,7 +385,7 @@ Agents can assign scenes to beats (`assign_outline_beat`) and track dramaturgy m
 
 - **`novel search "<query>"`**: Combines SQLite FTS5 BM25 lexical search + 384-dim cosine vector similarity + 1-hop Story Bible graph expansion merged with Reciprocal Rank Fusion (RRF). Rebuilds `.novel/index.db` incrementally via `xxhash64` content hashes.
 - **`novel context --scene 2.1 --tail-words 300 --rag-top-k 5`**: Assembles a compact, token-budgeted drafting packet (target scene sheet, trailing prose from previous scene, active Bible notes, open editorial comments, and relevant RAG passages) so agents never bloat their context window reading the entire book.
-- **`novel scene beats <scene-ref>`** *(MCP: `scene_beats`)*: Extracts deterministic, zero-LLM SVO action beats anchored to Story Bible entities alongside verbatim dialogue for rapid low-token pacing and continuity inspection.
+- **`novel scene beats <scene-ref>`** *(MCP: `scene_beats`)*: Powered by `pkg/beats`, extracts offline paragraph beats (`beats`), one-sentence summaries (`--one-liner` / `oneLiner`), and provenance (`source: "heuristic" | "onnx-encoder"`) anchored to Story Bible entities alongside verbatim dialogue (with optional `--para <idx>` single-paragraph targeting and optional `--beats-model <model_int8.onnx>` / `novel config set --beats-model` INT8 encoder plug-in; see [`pkg/beats/README.md`](pkg/beats/README.md) for the ONNX tensor schema and INT8 quantization export steps).
 
 ### 6. Multi-Granularity Readability, Stylometrics & Comparisons
 
