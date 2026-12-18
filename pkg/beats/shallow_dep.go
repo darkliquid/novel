@@ -18,6 +18,7 @@ const (
 	tagModal      = "MD"
 	tagPronoun    = "PRP"
 	tagPRPPoss    = "PRP$"
+	tagPOS        = "POS"
 	tagVBG        = "VBG"
 	tagVBN        = "VBN"
 	tagPrep       = "IN"
@@ -29,10 +30,14 @@ const (
 	tagEX         = "EX"
 	tagNNP        = "NNP"
 	tagNNPS       = "NNPS"
+	tagWDT        = "WDT"
+	tagWP         = "WP"
+	tagWPPoss     = "WP$"
 
 	hedgeLenTwo   = 2
 	hedgeLenThree = 3
 	hedgeLenFour  = 4
+	wordThat      = "that"
 )
 
 type clauseUnitKind int
@@ -61,12 +66,13 @@ type clauseUnit struct {
 }
 
 type candidateClause struct {
-	units        []clauseUnit
-	startByte    int
-	endByte      int
-	sentIdx      int
-	clauseIdx    int
-	hedgedPrefix bool
+	units           []clauseUnit
+	startByte       int
+	endByte         int
+	sentIdx         int
+	clauseIdx       int
+	hedgedPrefix    bool
+	subordinateLead bool
 }
 
 // AnnotateShallowDeps populates shallow dependency Head and Dep fields on any
@@ -82,6 +88,8 @@ func AnnotateShallowDeps(in *ParagraphInput) {
 		}
 	}
 	units := buildClauseUnits(*in)
+	applyPossessiveGuard(units)
+	applyNominalGuard(units)
 	applyParticipialGuard(units, in.Tokens)
 	clauses := splitParagraphClauses(units)
 	for _, cl := range clauses {
@@ -247,6 +255,58 @@ func innerMentionsFor(start, end int, mentions []linker.Mention) []linker.Mentio
 	return out
 }
 
+// applyPossessiveGuard prevents possessive "'s" / "’s" (e.g. "Gavin’s phone buzzed")
+// from being mistaken for a finite "is" verb when followed by a nominal + later verb.
+func applyPossessiveGuard(units []clauseUnit) {
+	for i := 1; i+1 < len(units); i++ {
+		u := &units[i]
+		if u.kind != unitWord || !isPossessiveSuffix(u.text) {
+			continue
+		}
+		prev := units[i-1]
+		if prev.kind != unitEntity && (prev.kind != unitWord || !strings.HasPrefix(prev.tag, tagPrefixNoun)) {
+			continue
+		}
+		if isFollowedByNominal(units, i+1) {
+			u.tag = tagPOS
+		}
+	}
+}
+
+func isPossessiveSuffix(text string) bool {
+	return text == "'s" || text == "’s" || text == "'" || text == "’"
+}
+
+// applyNominalGuard disambiguates base-form words (e.g. "drizzle") that prose/v2
+// tags as VB/VBP when they directly follow a noun-phrase modifier (DT/JJ/NNP/entity)
+// and precede a relative pronoun, preposition, or punctuation.
+func applyNominalGuard(units []clauseUnit) {
+	for i := 1; i < len(units); i++ {
+		u := &units[i]
+		isBadVerb := u.tag == "VB" || u.tag == "VBP" || (u.tag == "VBZ" && !strings.HasSuffix(u.lower, "s"))
+		if u.kind != unitWord || !isBadVerb {
+			continue
+		}
+		prev := units[i-1]
+		isPreMod := prev.kind == unitEntity ||
+			(prev.kind == unitWord && (prev.tag == tagDT || prev.tag == tagPRPPoss ||
+				prev.tag == tagNNP || prev.tag == tagNNPS || strings.HasPrefix(prev.tag, tagPrefixAdj)))
+		if !isPreMod {
+			continue
+		}
+		if i+1 == len(units) {
+			u.tag = tagPrefixNoun
+			continue
+		}
+		next := units[i+1]
+		if next.kind == unitPunct ||
+			(next.kind == unitWord && (next.tag == tagPrep || next.tag == tagWDT || next.tag == tagWP ||
+				next.lower == wordThat || next.lower == "which" || next.lower == "who")) {
+			u.tag = tagPrefixNoun
+		}
+	}
+}
+
 func applyParticipialGuard(units []clauseUnit, tokens []Token) {
 	for i := range units {
 		u := &units[i]
@@ -286,7 +346,8 @@ func isPreNominalModifier(u *clauseUnit) bool {
 	if u.kind != unitWord {
 		return false
 	}
-	return u.tag == tagDT || u.tag == tagPRPPoss || u.tag == tagCD || strings.HasPrefix(u.tag, tagPrefixAdj)
+	return u.tag == tagDT || u.tag == tagPRPPoss || u.tag == tagPOS ||
+		u.tag == tagCD || strings.HasPrefix(u.tag, tagPrefixAdj)
 }
 
 func isFollowedByNominal(units []clauseUnit, idx int) bool {
@@ -307,12 +368,20 @@ func isFollowedByNominal(units []clauseUnit, idx int) bool {
 func splitParagraphClauses(units []clauseUnit) []candidateClause {
 	sentences := splitSentences(units)
 	var out []candidateClause
-	for sIdx, sent := range sentences {
+	for sIdx, rawSent := range sentences {
+		sent := stripParentheticalUnits(rawSent)
 		clauses := splitClauses(sent)
-		for _, raw := range clauses {
+		for cIdx, raw := range clauses {
 			trimmed := trimEdgePunct(raw)
 			if len(trimmed) == 0 {
 				continue
+			}
+			subLead := cIdx == 0 && len(clauses) > 1 && startsWithSubordinator(trimmed)
+			if subLead {
+				trimmed = trimEdgePunct(trimmed[1:])
+				if len(trimmed) == 0 {
+					continue
+				}
 			}
 			unwrapped, hedged := unwrapMatrixHedge(trimmed)
 			if len(unwrapped) == 0 {
@@ -320,16 +389,43 @@ func splitParagraphClauses(units []clauseUnit) []candidateClause {
 			}
 			startB, endB := clauseByteBounds(unwrapped)
 			out = append(out, candidateClause{
-				units:        unwrapped,
-				startByte:    startB,
-				endByte:      endB,
-				sentIdx:      sIdx,
-				clauseIdx:    len(out),
-				hedgedPrefix: hedged,
+				units:           unwrapped,
+				startByte:       startB,
+				endByte:         endB,
+				sentIdx:         sIdx,
+				clauseIdx:       len(out),
+				hedgedPrefix:    hedged,
+				subordinateLead: subLead,
 			})
 		}
 	}
 	return out
+}
+
+func stripParentheticalUnits(sent []clauseUnit) []clauseUnit {
+	depth := 0
+	hasParen := false
+	cleaned := make([]clauseUnit, 0, len(sent))
+	for _, u := range sent {
+		if u.kind == unitPunct && (u.text == "(" || u.tag == "-LRB-") {
+			depth++
+			hasParen = true
+			continue
+		}
+		if u.kind == unitPunct && (u.text == ")" || u.tag == "-RRB-") {
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 {
+			cleaned = append(cleaned, u)
+		}
+	}
+	if !hasParen || !hasVerbOrDialogue(cleaned) {
+		return sent
+	}
+	return cleaned
 }
 
 func clauseByteBounds(units []clauseUnit) (int, int) {
@@ -402,6 +498,9 @@ func isClauseSplitter(sent []clauseUnit, idx, clauseStart int) bool {
 	if idx <= clauseStart || idx+1 >= len(sent) {
 		return false
 	}
+	if inRelativeClause(sent, clauseStart, idx) {
+		return false
+	}
 	u := sent[idx]
 	cur := sent[clauseStart:idx]
 	rest := sent[idx+1:]
@@ -410,18 +509,98 @@ func isClauseSplitter(sent []clauseUnit, idx, clauseStart int) bool {
 	case u.kind == unitPunct && (u.text == ";" || u.text == "—" || u.text == "--"):
 		return hasVerbOrDialogue(cur) && hasVerbOrDialogue(rest)
 	case u.kind == unitPunct && u.text == ",":
-		if hasNarrativeVerb(cur) && startsWithFiniteVerb(rest) {
-			return true
+		return isCommaClauseBoundary(cur, rest)
+	case u.kind == unitWord && (u.tag == tagCC || isCoordConj(u.lower)):
+		return hasVerbOrDialogue(cur) && hasVerbOrDialogue(rest)
+	case u.kind == unitWord && isSubordinator(u.lower):
+		if hasDialogueUnit(cur) && !hasDialogueUnit(rest) {
+			return false
 		}
-		if isHedgingClauseUnits(cur) && hasVerbOrDialogue(rest) {
-			return true
-		}
-		return false
-	case u.kind == unitWord && (u.tag == tagCC || isCoordConj(u.lower) || isSubordinator(u.lower)):
 		return hasVerbOrDialogue(cur) && hasVerbOrDialogue(rest)
 	default:
 		return false
 	}
+}
+
+func isCommaClauseBoundary(cur, rest []clauseUnit) bool {
+	if hasNarrativeVerb(cur) && startsWithCoordinatedVP(rest) {
+		return true
+	}
+	if isHedgingClauseUnits(cur) && hasVerbOrDialogue(rest) {
+		return true
+	}
+	if startsWithSubordinator(cur) && hasNarrativeVerb(cur) && hasSubjectAndFiniteVerb(rest) {
+		return true
+	}
+	return false
+}
+
+func isRelativeClauseStart(units []clauseUnit, idx int) bool {
+	if idx <= 0 || idx+1 >= len(units) {
+		return false
+	}
+	u := units[idx]
+	if u.kind != unitWord {
+		return false
+	}
+	switch u.lower {
+	case wordThat, "which", "who", "whom", "whose":
+	default:
+		if u.tag != tagWDT && u.tag != tagWP && u.tag != tagWPPoss {
+			return false
+		}
+	}
+	prev := prevNonCommaUnit(units, idx-1)
+	if prev == nil {
+		return false
+	}
+	if prev.kind != unitEntity && (prev.kind != unitWord || !strings.HasPrefix(prev.tag, tagPrefixNoun)) {
+		return false
+	}
+	return hasVerbOrDialogue(units[idx+1:])
+}
+
+func inRelativeClause(sent []clauseUnit, clauseStart, idx int) bool {
+	inRel := false
+	for k := clauseStart + 1; k < idx; k++ {
+		if !inRel && isRelativeClauseStart(sent, k) {
+			inRel = true
+			continue
+		}
+		if inRel && sent[k].kind == unitPunct && sent[k].text == "," && startsWithCoordinatedVP(sent[k+1:]) {
+			inRel = false
+		}
+	}
+	return inRel
+}
+
+func startsWithSubordinator(units []clauseUnit) bool {
+	trimmed := trimEdgePunct(units)
+	if len(trimmed) == 0 || trimmed[0].kind != unitWord {
+		return false
+	}
+	return isSubordinator(trimmed[0].lower)
+}
+
+func hasSubjectAndFiniteVerb(units []clauseUnit) bool {
+	seenNominal := false
+	for _, u := range units {
+		if u.kind == unitDialogue {
+			return true
+		}
+		if u.kind == unitPunct {
+			continue
+		}
+		if u.kind == unitEntity || (u.kind == unitWord &&
+			(strings.HasPrefix(u.tag, tagPrefixNoun) || u.tag == tagPronoun || u.tag == tagEX)) {
+			seenNominal = true
+			continue
+		}
+		if seenNominal && u.kind == unitWord && isVerbOrModalTag(u.tag) && u.tag != tagVBG {
+			return true
+		}
+	}
+	return false
 }
 
 func unwrapMatrixHedge(units []clauseUnit) ([]clauseUnit, bool) {
@@ -490,7 +669,7 @@ func matchMatrixSeemingPrefix(units []clauseUnit) int {
 	default:
 		return 0
 	}
-	if units[2].kind == unitWord && units[2].lower == "that" {
+	if units[2].kind == unitWord && units[2].lower == wordThat {
 		return hedgeLenThree
 	}
 	if len(units) >= hedgeLenFour && units[2].kind == unitWord && units[2].lower == "as" &&
@@ -521,7 +700,6 @@ func annotateClauseDeps(units []clauseUnit, tokens []Token) {
 		annotatePostVerbDeps(units[afterVerb:], linking, rootTokIdx, tokens)
 		return
 	}
-	// Verbless clause: mark first entity/noun as root.
 	for _, u := range units {
 		if u.kind == unitPunct {
 			setTokenDep(tokens, u.tokIdx, rootTokIdx, DepPunct)
@@ -758,7 +936,8 @@ func hasNarrativeVerb(units []clauseUnit) bool {
 	return false
 }
 
-func startsWithFiniteVerb(units []clauseUnit) bool {
+func startsWithCoordinatedVP(units []clauseUnit) bool {
+	skippedSequencer := false
 	for _, u := range units {
 		if u.kind == unitPunct {
 			continue
@@ -766,9 +945,22 @@ func startsWithFiniteVerb(units []clauseUnit) bool {
 		if u.kind != unitWord {
 			return false
 		}
+		if !skippedSequencer && isSequencerAdverb(u.lower) {
+			skippedSequencer = true
+			continue
+		}
 		return isFiniteVerbTag(u.tag) || u.tag == tagModal
 	}
 	return false
+}
+
+func isSequencerAdverb(lower string) bool {
+	switch lower {
+	case "then", "finally", "next":
+		return true
+	default:
+		return false
+	}
 }
 
 func isFiniteVerbTag(tag string) bool {
@@ -822,7 +1014,7 @@ func isCoordConj(lower string) bool {
 func isSubordinator(lower string) bool {
 	switch lower {
 	case "until", "before", "after", "while", "when", "because",
-		"although", "though", "as", "since", "unless", "if", "where":
+		"although", "though", "as", "since", "unless", "if", "where", "once":
 		return true
 	default:
 		return false

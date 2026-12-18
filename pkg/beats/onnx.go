@@ -213,11 +213,14 @@ func (o *ONNXSummarizer) selectAndCleanClauses(
 			continue
 		}
 		scored = append(scored, scoredClause{
-			origIdx: i,
-			score:   salience,
-			beat:    beat,
+			origIdx:    i,
+			sentIdx:    cl.sentIdx,
+			isDialogue: hasDialogueUnit(cl.units),
+			score:      salience,
+			beat:       beat,
 		})
 	}
+	scored = coalesceElaborationClauses(scored)
 	if len(scored) == 0 {
 		return DetailedResult{
 			Source: SourceONNXEncoder,

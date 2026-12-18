@@ -355,6 +355,125 @@ func TestAnnotateShallowDepsPopulatesRolesAndPreservesCallerDeps(t *testing.T) {
 	}
 }
 
+func TestHeuristicSummarizerElaborationAndRichComplements(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := NewHeuristicSummarizer(Config{})
+
+	t.Run("coalesces anaphoric drizzle elaboration into single beat", func(t *testing.T) {
+		t.Parallel()
+		text := "The rain wasn’t heavy enough to justify a proper coat. " +
+			"It was that fine, sideways West Silby drizzle that soaked through a hoodie in ten minutes " +
+			"and tasted of the refinery across the water."
+
+		// Without Story Bible mention: collapses cleanly to "rain wasn’t heavy, it was drizzle".
+		plain, err := s.Summarize(ctx, tagInput(text, nil))
+		if err != nil {
+			t.Fatalf("Summarize plain: %v", err)
+		}
+		if len(plain.Beats) != 1 || plain.Beats[0] != "rain wasn’t heavy, it was drizzle" {
+			t.Fatalf("plain Beats = %v, want [rain wasn’t heavy, it was drizzle]", plain.Beats)
+		}
+
+		// With Story Bible location mention: preserves West Silby entity + drizzle in 1 merged beat.
+		mentions := []linker.Mention{
+			makeTestMention(text, "west-silby", core.NoteTypeLocation, "West Silby", "West Silby"),
+		}
+		linked, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize linked: %v", err)
+		}
+		if len(linked.Beats) != 1 || linked.Beats[0] != "rain wasn’t heavy, it was West Silby drizzle" {
+			t.Fatalf("linked Beats = %v, want [rain wasn’t heavy, it was West Silby drizzle]", linked.Beats)
+		}
+	})
+
+	t.Run(
+		"retains address prefix, relational with-complement, shape state, and appositive participle",
+		func(t *testing.T) {
+			t.Parallel()
+			text := "Gavin stood on the cracked concrete path outside 14B Saltmarsh Terrace. " +
+				"Beside the wheelie bin, Terry the landlord was losing a fight with a damp roll-up. " +
+				"The house was a grey pebbledash box wedged between a tyre-fitting garage and a boarded-up corner shop. " +
+				"Drawn net curtains masked every ground-floor window, yellowed with age and browning at the hems like old teeth."
+			mentions := []linker.Mention{
+				makeTestMention(text, "gavin", core.NoteTypeCharacter, "Gavin", "Gavin"),
+				makeTestMention(
+					text,
+					"saltmarsh-terrace",
+					core.NoteTypeLocation,
+					"Saltmarsh Terrace",
+					"Saltmarsh Terrace",
+				),
+				makeTestMention(text, "terry", core.NoteTypeCharacter, "Terry", "Terry"),
+			}
+			res, err := s.Summarize(ctx, tagInput(text, mentions))
+			if err != nil {
+				t.Fatalf("Summarize: %v", err)
+			}
+			want := []string{
+				"Gavin stood on path outside 14B Saltmarsh Terrace",
+				"Terry was losing a fight with a roll-up",
+				"house was grey",
+				"yellowed curtains masked ground-floor window",
+			}
+			if len(res.Beats) != len(want) {
+				t.Fatalf("Beats len = %d (%v), want %d (%v)", len(res.Beats), res.Beats, len(want), want)
+			}
+			for i, w := range want {
+				if res.Beats[i] != w {
+					t.Fatalf("Beats[%d] = %q, want %q", i, res.Beats[i], w)
+				}
+			}
+		},
+	)
+
+	t.Run("leading subordinate clause with possessive entity", func(t *testing.T) {
+		t.Parallel()
+		text := "Before it turned the corner, Gavin’s phone buzzed against his thigh."
+		mentions := []linker.Mention{
+			makeTestMention(text, "gavin", core.NoteTypeCharacter, "Gavin", "Gavin"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if res.OneLiner != "Gavin’s phone buzzed against thigh." {
+			t.Fatalf(
+				"OneLiner = %q, want %q (beats=%v)",
+				res.OneLiner,
+				"Gavin’s phone buzzed against thigh.",
+				res.Beats,
+			)
+		}
+	})
+
+	t.Run("infinitive about-to complement drops parenthetical aside", func(t *testing.T) {
+		t.Parallel()
+		text := "He was about to earn eighty quid (plus whatever brass survived the clear-out)."
+		res, err := s.Summarize(ctx, tagInput(text, nil))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if len(res.Beats) != 1 || res.Beats[0] != "He was about to earn eighty quid" {
+			t.Fatalf("Beats = %v, want [He was about to earn eighty quid]", res.Beats)
+		}
+	})
+
+	t.Run("comma-then coordinated VP and bare temporal NP ignored", func(t *testing.T) {
+		t.Parallel()
+		text := "He stared at the message a moment, then shoved the phone back into his jeans."
+		res, err := s.Summarize(ctx, tagInput(text, nil))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		want := []string{"He stared at message", "shoved phone into jeans"}
+		if len(res.Beats) != len(want) || res.Beats[0] != want[0] || res.Beats[1] != want[1] {
+			t.Fatalf("Beats = %v, want %v", res.Beats, want)
+		}
+	})
+}
+
 func TestHeuristicSummarizerConcurrentAccess(t *testing.T) {
 	t.Parallel()
 	s := NewHeuristicSummarizer(Config{})
