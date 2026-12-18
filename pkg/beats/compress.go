@@ -16,6 +16,7 @@ const (
 	maxLeadElabPieces     = 5
 	maxFollowElabPieces   = 6
 	minTimeSuffixLen      = 2
+	maxRescueLookback     = 4
 )
 
 func compressClause(cl candidateClause, score float64) (RenderedBeat, bool) {
@@ -123,7 +124,7 @@ func extractSpeechTag(units []clauseUnit) []RenderedPiece {
 
 func compressNarrativeClause(clause []clauseUnit) ([]RenderedPiece, bool) {
 	emittedEntities := make(map[int]bool)
-	verbIdx := findFirstVerbIdx(clause)
+	verbIdx := findClauseVerbIdx(clause)
 	if verbIdx < 0 {
 		return compressVerblessClause(clause, emittedEntities)
 	}
@@ -133,12 +134,15 @@ func compressNarrativeClause(clause []clauseUnit) ([]RenderedPiece, bool) {
 		subjEnd--
 	}
 
-	subjPieces := extractNPHead(clause[:subjEnd], emittedEntities)
+	subjSlice := trimLeadingSubjectFrame(clause[:subjEnd])
+	subjPieces := extractNPHead(subjSlice, emittedEntities)
 
 	verbStart := subjEnd
 	verbPieces, afterVerb := extractVerbCore(clause, verbStart)
-	linking := endsWithLinkingVerb(clause[verbStart:afterVerb])
-	sensory := endsWithSensoryVerb(clause[verbStart:afterVerb])
+	verbSpan := clause[verbStart:afterVerb]
+	linking := endsWithLinkingVerb(verbSpan)
+	sensory := endsWithSensoryVerb(verbSpan)
+	allowForPrep := endsWithForComplementVerb(verbSpan)
 
 	postLimit, appositiveVBN := truncatePostVerbTails(clause, afterVerb)
 	if appositiveVBN != nil && shouldAttachAppositiveState(subjPieces) {
@@ -158,7 +162,12 @@ func compressNarrativeClause(clause []clauseUnit) ([]RenderedPiece, bool) {
 	}
 
 	allowRelPrep := sensory || isRelationalNoun(objHeadLower)
-	ppPieces, usedRelPrep := extractPostObjectPPs(mainSlice[restStart:], allowRelPrep, emittedEntities)
+	ppPieces, usedRelPrep := extractPostObjectPPs(
+		mainSlice[restStart:],
+		allowRelPrep,
+		allowForPrep,
+		emittedEntities,
+	)
 	if usedRelPrep && isRelationalNoun(objHeadLower) {
 		objPieces = maybePrependIndefiniteArticle(objUnits, objPieces)
 	}
@@ -174,6 +183,26 @@ func compressNarrativeClause(clause []clauseUnit) ([]RenderedPiece, bool) {
 		return nil, false
 	}
 	return pieces, true
+}
+
+func trimLeadingSubjectFrame(units []clauseUnit) []clauseUnit {
+	lastComma := -1
+	for i, u := range units {
+		if u.kind == unitPunct && u.text == "," {
+			lastComma = i
+		}
+	}
+	if lastComma < 0 || lastComma+1 >= len(units) {
+		return units
+	}
+	after := units[lastComma+1:]
+	if after[0].kind == unitWord && (after[0].lower == "and" || after[0].lower == "or") {
+		return units
+	}
+	if hasNominalInSlice(after) {
+		return after
+	}
+	return units
 }
 
 func shouldAttachAppositiveState(subjPieces []RenderedPiece) bool {
@@ -239,7 +268,7 @@ func isSubjectStateAppositive(clause []clauseUnit, vbnIdx int) bool {
 		return false
 	}
 	switch next.lower {
-	case "with", "by", "from", "in", "at":
+	case wordWith, "from", "in":
 		return true
 	default:
 		return false
@@ -263,6 +292,13 @@ func compressVerblessClause(clause []clauseUnit, emitted map[int]bool) ([]Render
 
 func extractNPHead(units []clauseUnit, emitted map[int]bool) []RenderedPiece {
 	trimmed := trimTrailingBareTimeNP(units)
+	if pieces, ok := extractPrepositionalSubjectNP(trimmed, emitted); ok {
+		return pieces
+	}
+	return extractSimpleNPHead(trimmed, emitted)
+}
+
+func extractSimpleNPHead(trimmed []clauseUnit, emitted map[int]bool) []RenderedPiece {
 	if poss := extractPossessiveEntityNP(trimmed, emitted); len(poss) > 0 {
 		return poss
 	}
@@ -270,6 +306,87 @@ func extractNPHead(units []clauseUnit, emitted map[int]bool) []RenderedPiece {
 		return entNP
 	}
 	return extractCommonNounHead(trimmed)
+}
+
+func extractPrepositionalSubjectNP(trimmed []clauseUnit, emitted map[int]bool) ([]RenderedPiece, bool) {
+	for i := 1; i+1 < len(trimmed); i++ {
+		u := trimmed[i]
+		if u.kind != unitWord || u.tag != tagPrep || isDemonstrativeThat(trimmed, i) {
+			continue
+		}
+		before := trimmed[:i]
+		if !hasNominalInSlice(before) {
+			continue
+		}
+		if u.lower == wordOf {
+			if pieces, ok := extractOfSubjectNP(before, trimmed[i+1:], u, emitted); ok {
+				return pieces, true
+			}
+		}
+		if head := extractSimpleNPHead(before, emitted); len(head) > 0 {
+			return head, true
+		}
+		return nil, false
+	}
+	return nil, false
+}
+
+func extractOfSubjectNP(
+	before, after []clauseUnit,
+	prep clauseUnit,
+	emitted map[int]bool,
+) ([]RenderedPiece, bool) {
+	beforeHead, ok := lastCommonNounUnit(before)
+	if !ok {
+		return nil, false
+	}
+	if isPartitiveMeasureNoun(beforeHead.lower) {
+		if sub := extractNPHead(after, emitted); len(sub) > 0 {
+			return sub, true
+		}
+		return nil, false
+	}
+	if isContainerNoun(beforeHead.lower) {
+		if sub := extractNPHead(after, emitted); len(sub) > 0 {
+			out := make([]RenderedPiece, 0, infinitiveTwoTokens+len(sub))
+			out = append(out, unitToPiece(beforeHead), unitToPiece(prep))
+			out = append(out, sub...)
+			return out, true
+		}
+	}
+	return nil, false
+}
+
+func lastCommonNounUnit(units []clauseUnit) (clauseUnit, bool) {
+	for _, u := range slices.Backward(units) {
+		if u.kind == unitWord && strings.HasPrefix(u.tag, tagPrefixNoun) {
+			return u, true
+		}
+	}
+	return clauseUnit{}, false
+}
+
+func isPartitiveMeasureNoun(lower string) bool {
+	switch lower {
+	case "pair", "pairs", "inch", "inches", "foot", "feet", "yard", "yards",
+		"mile", "miles", "metre", "metres", "meter", "meters",
+		"pound", "pounds", "ounce", "ounces", "ton", "tons",
+		"loop", "loops", "piece", "pieces", "bit", "handful",
+		"couple", "dozen", "lot", "lots", "half", "quarter", "rest":
+		return true
+	default:
+		return false
+	}
+}
+
+func isContainerNoun(lower string) bool {
+	switch lower {
+	case "stack", "stacks", "pile", "piles", "heap", "heaps", "row", "rows",
+		"box", "boxes", "jar", "jars", "tin", "tins", "bucket", "buckets":
+		return true
+	default:
+		return false
+	}
 }
 
 func extractPossessiveEntityNP(units []clauseUnit, emitted map[int]bool) []RenderedPiece {
@@ -312,15 +429,30 @@ func extractEntityBackedNP(units []clauseUnit, emitted map[int]bool) []RenderedP
 	if len(out) == 0 {
 		return nil
 	}
-	// If a non-character entity directly modifies an immediately following common head noun
-	// (e.g. "West Silby drizzle", "West Silby bridge"), keep the head noun too.
+	// If a non-character entity directly modifies a following common head noun
+	// (e.g. "West Silby drizzle", "West Silby Echo newsprint"), keep the head noun too.
 	if lastEntIdx+1 < len(units) && units[lastEntIdx].entityType != core.NoteTypeCharacter {
-		next := units[lastEntIdx+1]
-		if next.kind == unitWord && (next.tag == "NN" || next.tag == "NNS") {
-			out = append(out, unitToPiece(next))
+		if head, ok := findModifiedCommonNounAfterEntity(units[lastEntIdx+1:]); ok {
+			out = append(out, unitToPiece(head))
 		}
 	}
 	return out
+}
+
+func findModifiedCommonNounAfterEntity(tail []clauseUnit) (clauseUnit, bool) {
+	for _, u := range tail {
+		if u.kind != unitWord {
+			return clauseUnit{}, false
+		}
+		if u.tag == tagPrefixNoun || u.tag == tagNNS {
+			return u, true
+		}
+		if u.tag == tagNNP || u.tag == tagNNPS || strings.HasPrefix(u.tag, tagPrefixAdj) {
+			continue
+		}
+		return clauseUnit{}, false
+	}
+	return clauseUnit{}, false
 }
 
 func isDigitAddressPrefix(u clauseUnit) bool {
@@ -337,7 +469,7 @@ func isDigitAddressPrefix(u clauseUnit) bool {
 
 func extractCommonNounHead(units []clauseUnit) []RenderedPiece {
 	for i, u := range slices.Backward(units) {
-		if u.kind != unitWord {
+		if u.kind != unitWord || isDirectionalAdverb(u.lower) {
 			continue
 		}
 		if strings.HasPrefix(u.tag, tagPrefixNoun) || u.tag == tagPronoun || u.tag == tagEX {
@@ -345,6 +477,16 @@ func extractCommonNounHead(units []clauseUnit) []RenderedPiece {
 		}
 	}
 	return nil
+}
+
+func isDirectionalAdverb(lower string) bool {
+	switch lower {
+	case "inward", "inwards", "outward", "outwards", "upward", "upwards",
+		"downward", "downwards", "forward", "forwards", "backward", "backwards", "sideways":
+		return true
+	default:
+		return false
+	}
 }
 
 func prependNounClassifier(units []clauseUnit, headIdx int) []RenderedPiece {
@@ -387,11 +529,15 @@ func trimTrailingBareTimeNP(units []clauseUnit) []clauseUnit {
 		return units
 	}
 	last := units[len(units)-1]
-	if last.kind != unitWord || !isBareTemporalNoun(last.lower) {
+	prev := units[len(units)-minTimeSuffixLen]
+	if last.kind != unitWord || prev.kind != unitWord {
 		return units
 	}
-	prev := units[len(units)-minTimeSuffixLen]
-	if prev.kind != unitWord || (prev.tag != tagDT && prev.tag != tagCD && prev.lower != "a" && prev.lower != "an") {
+	isBareDuration := isBareTemporalNoun(last.lower) &&
+		(prev.tag == tagDT || prev.tag == tagCD || prev.lower == "a" || prev.lower == "an" ||
+			isWeekdayOrTimeDeictic(prev.lower))
+	isDayPart := isDayPartNoun(last.lower) && isWeekdayOrTimeDeictic(prev.lower)
+	if !isBareDuration && !isDayPart {
 		return units
 	}
 	prefix := units[:len(units)-minTimeSuffixLen]
@@ -399,6 +545,25 @@ func trimTrailingBareTimeNP(units []clauseUnit) []clauseUnit {
 		return prefix
 	}
 	return units
+}
+
+func isDayPartNoun(lower string) bool {
+	switch lower {
+	case "morning", "afternoon", "evening", "night":
+		return true
+	default:
+		return false
+	}
+}
+
+func isWeekdayOrTimeDeictic(lower string) bool {
+	switch lower {
+	case "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+		"last", "next", "this", wordThat, "tomorrow", "yesterday":
+		return true
+	default:
+		return false
+	}
 }
 
 func isBareTemporalNoun(lower string) bool {
@@ -500,6 +665,20 @@ func endsWithSensoryVerb(units []clauseUnit) bool {
 			default:
 				return false
 			}
+		}
+	}
+	return false
+}
+
+func endsWithForComplementVerb(units []clauseUnit) bool {
+	for _, u := range slices.Backward(units) {
+		if u.kind == unitWord && strings.HasPrefix(u.tag, tagPrefixVerb) {
+			for _, prefix := range []string{"spoil", "look", "wait", "reach", "ask", "search", "head"} {
+				if strings.HasPrefix(u.lower, prefix) {
+					return true
+				}
+			}
+			return false
 		}
 	}
 	return false
@@ -727,7 +906,7 @@ func extractObjectHead(units []clauseUnit) []RenderedPiece {
 
 func extractPostObjectPPs(
 	rest []clauseUnit,
-	allowRelPrep bool,
+	allowRelPrep, allowForPrep bool,
 	emitted map[int]bool,
 ) ([]RenderedPiece, bool) {
 	var out []RenderedPiece
@@ -735,7 +914,13 @@ func extractPostObjectPPs(
 	emittedFirst := false
 
 	for i := 0; i < len(rest); i++ {
-		ppPieces, consumed, isRel, ok := tryExtractOnePP(rest[i:], allowRelPrep, emittedFirst, emitted)
+		ppPieces, consumed, isRel, isNamedOf, ok := tryExtractOnePP(
+			rest[i:],
+			allowRelPrep,
+			allowForPrep,
+			emittedFirst,
+			emitted,
+		)
 		if !ok {
 			continue
 		}
@@ -743,7 +928,7 @@ func extractPostObjectPPs(
 		if isRel {
 			usedRel = true
 		}
-		if emittedFirst {
+		if emittedFirst && !isNamedOf {
 			break
 		}
 		emittedFirst = true
@@ -754,39 +939,41 @@ func extractPostObjectPPs(
 
 func tryExtractOnePP(
 	rest []clauseUnit,
-	allowRelPrep, emittedFirst bool,
+	allowRelPrep, allowForPrep, emittedFirst bool,
 	emitted map[int]bool,
-) ([]RenderedPiece, int, bool, bool) {
+) ([]RenderedPiece, int, bool, bool, bool) {
 	u := rest[0]
 	if u.kind != unitWord {
-		return nil, 0, false, false
+		return nil, 0, false, false, false
 	}
-	isRel := allowRelPrep && !emittedFirst && (u.lower == "with" || u.lower == "of")
-	isSpat := isSpatialPrep(u.lower)
-	if !isRel && !isSpat {
-		return nil, 0, false, false
+	isRel := allowRelPrep && !emittedFirst && (u.lower == wordWith || u.lower == wordOf)
+	isFor := allowForPrep && !emittedFirst && u.lower == wordFor
+	isNamedOf := emittedFirst && u.lower == wordOf
+	isSpat := isSpatialPrep(u.lower) || u.lower == wordOff
+	if !isRel && !isFor && !isNamedOf && !isSpat {
+		return nil, 0, false, false, false
 	}
 	ppUnits := collectPPBody(rest[1:])
 	if len(ppUnits) == 0 {
-		return nil, 0, false, false
+		return nil, 0, false, false, false
 	}
 	if u.lower == "to" && ppUnits[0].kind == unitWord && strings.HasPrefix(ppUnits[0].tag, tagPrefixVerb) {
-		return nil, 0, false, false
+		return nil, 0, false, false, false
 	}
-	if emittedFirst && (!isSpat || !containsNamedAnchor(ppUnits)) {
-		return nil, 0, false, false
+	if emittedFirst && !containsNamedAnchor(ppUnits) {
+		return nil, 0, false, false, false
 	}
 	head := extractPPHead(ppUnits, emitted)
 	if len(head) == 0 {
-		return nil, 0, false, false
+		return nil, 0, false, false, false
 	}
-	if isRel && u.lower == "with" {
+	if (isRel && u.lower == wordWith) || (isFor && isRelationalNoun(lastPieceLower(head))) {
 		head = maybePrependIndefiniteArticle(ppUnits, head)
 	}
 	pieces := make([]RenderedPiece, 0, 1+len(head))
 	pieces = append(pieces, unitToPiece(u))
 	pieces = append(pieces, head...)
-	return pieces, len(ppUnits), isRel, true
+	return pieces, len(ppUnits), isRel, isNamedOf, true
 }
 
 func containsNamedAnchor(units []clauseUnit) bool {
@@ -886,13 +1073,95 @@ func collectEntities(units []clauseUnit, emitted map[int]bool) []RenderedPiece {
 
 func rescueMissingEntities(clause []clauseUnit, emitted map[int]bool) []RenderedPiece {
 	var out []RenderedPiece
-	for _, u := range clause {
-		if u.kind == unitEntity && !emitted[u.start] {
-			emitted[u.start] = true
-			out = append(out, unitToPiece(u))
+	for i, u := range clause {
+		if u.kind != unitEntity || emitted[u.start] {
+			continue
 		}
+		emitted[u.start] = true
+		if gov := findRescueGovernor(clause, i); gov != nil {
+			out = append(out, unitToPiece(*gov))
+		}
+		if i > 0 && isDigitAddressPrefix(clause[i-1]) {
+			out = append(out, unitToPiece(clause[i-1]))
+		}
+		out = append(out, unitToPiece(u))
+		out = append(out, extractRescueEntityTail(clause, i)...)
 	}
 	return out
+}
+
+func findRescueGovernor(clause []clauseUnit, entIdx int) *clauseUnit {
+	lo := max(0, entIdx-maxRescueLookback)
+	for j := entIdx - 1; j >= lo; j-- {
+		w := clause[j]
+		if w.kind == unitEntity || w.kind == unitDialogue || w.kind == unitPunct {
+			return nil
+		}
+		if w.kind != unitWord {
+			continue
+		}
+		if isFiniteVerbTag(w.tag) || w.tag == tagModal {
+			return nil
+		}
+		if isRescueGovernorWord(w.lower) {
+			gov := w
+			return &gov
+		}
+	}
+	return nil
+}
+
+func isRescueGovernorWord(lower string) bool {
+	switch lower {
+	case wordOf, wordWith, "from", "to", "toward", "towards", "near",
+		"in", "on", "at", "by", wordFor, "under", "inside", "outside",
+		"past", "through", "across",
+		"clutching", "holding", "carrying", "watching":
+		return true
+	default:
+		return false
+	}
+}
+
+func extractRescueEntityTail(clause []clauseUnit, entIdx int) []RenderedPiece {
+	if entIdx+1 >= len(clause) {
+		return nil
+	}
+	next := clause[entIdx+1]
+	if next.kind == unitWord && isPossessiveSuffix(next.text) {
+		tail := collectRescuePossessiveTail(clause[entIdx+infinitiveTwoTokens:])
+		head := extractCommonNounHead(tail)
+		if len(head) == 0 {
+			return nil
+		}
+		possPiece := unitToPiece(next)
+		possPiece.NoLeadingSpace = true
+		out := make([]RenderedPiece, 0, 1+len(head))
+		out = append(out, possPiece)
+		out = append(out, head...)
+		return out
+	}
+	if clause[entIdx].entityType != core.NoteTypeCharacter {
+		if head, ok := findModifiedCommonNounAfterEntity(clause[entIdx+1:]); ok {
+			return []RenderedPiece{unitToPiece(head)}
+		}
+	}
+	return nil
+}
+
+func collectRescuePossessiveTail(rest []clauseUnit) []clauseUnit {
+	end := 0
+	for end < len(rest) {
+		w := rest[end]
+		if w.kind == unitPunct || w.kind == unitEntity || w.kind == unitDialogue {
+			break
+		}
+		if w.kind == unitWord && (w.tag == tagPrep || w.tag == tagTo || isVerbOrModalTag(w.tag)) {
+			break
+		}
+		end++
+	}
+	return rest[:end]
 }
 
 func unitToPiece(u clauseUnit) RenderedPiece {

@@ -474,6 +474,163 @@ func TestHeuristicSummarizerElaborationAndRichComplements(t *testing.T) {
 	})
 }
 
+func TestHeuristicSummarizerSecondPassSyntaxRefinements(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := NewHeuristicSummarizer(Config{})
+
+	t.Run("leading VBG participial opener does not hijack main finite verb", func(t *testing.T) {
+		t.Parallel()
+		text := "Bracing against the frame, Gavin shoved the door inward and stepped into the dark."
+		mentions := []linker.Mention{
+			makeTestMention(text, "gavin", core.NoteTypeCharacter, "Gavin", "Gavin"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		want := []string{"Gavin shoved door", "stepped into dark"}
+		if len(res.Beats) != len(want) || res.Beats[0] != want[0] || res.Beats[1] != want[1] {
+			t.Fatalf("Beats = %v, want %v", res.Beats, want)
+		}
+	})
+
+	t.Run("mid-sentence comma-parenthetical hedge stripped cleanly", func(t *testing.T) {
+		t.Parallel()
+		text := "Old Arthur, it seemed, had been running an archive."
+		mentions := []linker.Mention{
+			makeTestMention(text, "arthur", core.NoteTypeCharacter, "Arthur", "Arthur"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		want := []string{"Arthur been running archive"}
+		if len(res.Beats) != len(want) || res.Beats[0] != want[0] {
+			t.Fatalf("Beats = %v, want %v", res.Beats, want)
+		}
+	})
+
+	t.Run("terminal-punctuated quote splits from following action sentence", func(t *testing.T) {
+		t.Parallel()
+		text := "“Three weeks.” Alice set one mug on the radiator shelf and leaned her hip against the doorframe."
+		mentions := []linker.Mention{
+			makeTestMention(text, "alice", core.NoteTypeCharacter, "Alice", "Alice"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		want := []string{"“Three weeks.”", "Alice set mug on shelf", "leaned hip against doorframe"}
+		if len(res.Beats) != len(want) {
+			t.Fatalf("Beats len = %d (%v), want %d (%v)", len(res.Beats), res.Beats, len(want), want)
+		}
+		for i, w := range want {
+			if res.Beats[i] != w {
+				t.Fatalf("Beats[%d] = %q, want %q", i, res.Beats[i], w)
+			}
+		}
+	})
+
+	t.Run("partitive of-subject, with-modified subject, and for-complement", func(t *testing.T) {
+		t.Parallel()
+		text := "Three inches of freezing estuary seep sloshed over Gavin’s steel toe-caps. " +
+			"Across the table, the bloke with the welding pack was already spoiling for a fight."
+		mentions := []linker.Mention{
+			makeTestMention(text, "flat-three", core.NoteTypeLocation, "Flat Three", "Three"),
+			makeTestMention(text, "gavin", core.NoteTypeCharacter, "Gavin", "Gavin"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		want := []string{
+			"seep sloshed over Gavin’s toe-caps",
+			"bloke was spoiling for a fight",
+		}
+		if len(res.Beats) != len(want) || res.Beats[0] != want[0] || res.Beats[1] != want[1] {
+			t.Fatalf("Beats = %v, want %v", res.Beats, want)
+		}
+	})
+
+	t.Run("leading measure adjunct with noisy number alias and pair-of boots", func(t *testing.T) {
+		t.Parallel()
+		text := "Three feet to his right, a pair of steel-toed work boots stopped on the lino."
+		mentions := []linker.Mention{
+			makeTestMention(text, "flat-three", core.NoteTypeLocation, "Flat Three", "Three"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		want := []string{"boots stopped on lino"}
+		if len(res.Beats) != len(want) || res.Beats[0] != want[0] {
+			t.Fatalf("Beats = %v, want %v", res.Beats, want)
+		}
+	})
+
+	t.Run("by-passive participle not promoted and weekday time tail ignored", func(t *testing.T) {
+		t.Parallel()
+		text1 := "A dull throb pulsed behind Gavin’s elbow, chased by the faint taste of copper."
+		mentions1 := []linker.Mention{
+			makeTestMention(text1, "gavin", core.NoteTypeCharacter, "Gavin", "Gavin"),
+		}
+		res1, err := s.Summarize(ctx, tagInput(text1, mentions1))
+		if err != nil {
+			t.Fatalf("Summarize text1: %v", err)
+		}
+		if len(res1.Beats) != 1 || res1.Beats[0] != "throb pulsed behind Gavin’s elbow" {
+			t.Fatalf("text1 Beats = %v, want [throb pulsed behind Gavin’s elbow]", res1.Beats)
+		}
+
+		text2 := "Three loops of tape had come off the front railings Monday morning."
+		mentions2 := []linker.Mention{
+			makeTestMention(text2, "flat-three", core.NoteTypeLocation, "Flat Three", "Three"),
+		}
+		res2, err := s.Summarize(ctx, tagInput(text2, mentions2))
+		if err != nil {
+			t.Fatalf("Summarize text2: %v", err)
+		}
+		if len(res2.Beats) != 1 || res2.Beats[0] != "tape come off railings" {
+			t.Fatalf("text2 Beats = %v, want [tape come off railings]", res2.Beats)
+		}
+	})
+
+	t.Run("container of-subject, determiner-bounded noun, and governed entity rescue", func(t *testing.T) {
+		t.Parallel()
+		text1 := "Every stack of mouldering West Silby Echo newsprint was gone."
+		mentions1 := []linker.Mention{
+			makeTestMention(text1, "west-silby", core.NoteTypeLocation, "West Silby", "West Silby"),
+		}
+		res1, err := s.Summarize(ctx, tagInput(text1, mentions1))
+		if err != nil {
+			t.Fatalf("Summarize text1: %v", err)
+		}
+		if len(res1.Beats) != 1 || res1.Beats[0] != "stack of West Silby newsprint was gone" {
+			t.Fatalf("text1 Beats = %v, want [stack of West Silby newsprint was gone]", res1.Beats)
+		}
+
+		text2 := "Gavin pinned the lid down with a Stanley knife outside the Civic Centre’s iron gates."
+		mentions2 := []linker.Mention{
+			makeTestMention(text2, "gavin", core.NoteTypeCharacter, "Gavin", "Gavin"),
+			makeTestMention(text2, "stanley", core.NoteTypeObject, "Stanley", "Stanley"),
+			makeTestMention(text2, "civic-centre", core.NoteTypeLocation, "Civic Centre", "Civic Centre"),
+		}
+		res2, err := s.Summarize(ctx, tagInput(text2, mentions2))
+		if err != nil {
+			t.Fatalf("Summarize text2: %v", err)
+		}
+		if len(res2.Beats) != 1 {
+			t.Fatalf("text2 Beats len = %d (%v), want 1", len(res2.Beats), res2.Beats)
+		}
+		for _, wantPart := range []string{"Gavin pinned lid down", "with Stanley knife", "Civic Centre’s gates"} {
+			if !strings.Contains(res2.Beats[0], wantPart) {
+				t.Fatalf("text2 Beat = %q, missing %q", res2.Beats[0], wantPart)
+			}
+		}
+	})
+}
+
 func TestHeuristicSummarizerConcurrentAccess(t *testing.T) {
 	t.Parallel()
 	s := NewHeuristicSummarizer(Config{})

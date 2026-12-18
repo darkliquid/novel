@@ -3,6 +3,8 @@ package beats
 import (
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
@@ -19,6 +21,9 @@ const (
 	tagPronoun    = "PRP"
 	tagPRPPoss    = "PRP$"
 	tagPOS        = "POS"
+	tagVBD        = "VBD"
+	tagVBP        = "VBP"
+	tagVBZ        = "VBZ"
 	tagVBG        = "VBG"
 	tagVBN        = "VBN"
 	tagPrep       = "IN"
@@ -28,16 +33,22 @@ const (
 	tagDT         = "DT"
 	tagCD         = "CD"
 	tagEX         = "EX"
+	tagNNS        = "NNS"
 	tagNNP        = "NNP"
 	tagNNPS       = "NNPS"
 	tagWDT        = "WDT"
 	tagWP         = "WP"
 	tagWPPoss     = "WP$"
 
-	hedgeLenTwo   = 2
-	hedgeLenThree = 3
-	hedgeLenFour  = 4
-	wordThat      = "that"
+	hedgeLenTwo        = 2
+	hedgeLenThree      = 3
+	hedgeLenFour       = 4
+	maxCommaHedgeWords = 3
+	wordThat           = "that"
+	wordOf             = "of"
+	wordWith           = "with"
+	wordFor            = "for"
+	wordOff            = "off"
 )
 
 type clauseUnitKind int
@@ -134,9 +145,17 @@ func buildClauseUnits(in ParagraphInput) []clauseUnit {
 			tok.StartByte < outerMentions[mIdx].EndByte &&
 			tok.EndByte > outerMentions[mIdx].StartByte {
 			m := outerMentions[mIdx]
+			mIdx++
+			if isNoisyNumberMention(text, m, tokens, tIdx) {
+				cleanTok := tok
+				cleanTok.EntityID = ""
+				cleanTok.EntityType = ""
+				cleanTok.NERLabel = ""
+				units = append(units, makeWordOrPunctUnit(cleanTok, curTokIdx))
+				continue
+			}
 			units = append(units, makeEntityUnit(text, m, curTokIdx))
 			emittedEnd = m.EndByte
-			mIdx++
 			continue
 		}
 		units = append(units, makeWordOrPunctUnit(tok, curTokIdx))
@@ -147,6 +166,25 @@ func buildClauseUnits(in ParagraphInput) []clauseUnit {
 		mIdx++
 	}
 	return units
+}
+
+func isNoisyNumberMention(text string, m linker.Mention, tokens []Token, nextTokIdx int) bool {
+	surf := strings.TrimSpace(text[m.StartByte:m.EndByte])
+	if !isNumberWord(strings.ToLower(surf)) {
+		return false
+	}
+	for i := nextTokIdx; i < len(tokens); i++ {
+		nxt := tokens[i]
+		if nxt.StartByte < m.EndByte {
+			continue
+		}
+		if nxt.Tag != tagPrefixNoun && nxt.Tag != tagNNS {
+			return false
+		}
+		r, _ := utf8.DecodeRuneInString(nxt.Text)
+		return unicode.IsLower(r)
+	}
+	return false
 }
 
 func emitPrecedingEntities(
@@ -277,17 +315,23 @@ func isPossessiveSuffix(text string) bool {
 	return text == "'s" || text == "’s" || text == "'" || text == "’"
 }
 
-// applyNominalGuard disambiguates base-form words (e.g. "drizzle") that prose/v2
-// tags as VB/VBP when they directly follow a noun-phrase modifier (DT/JJ/NNP/entity)
-// and precede a relative pronoun, preposition, or punctuation.
+// applyNominalGuard disambiguates base-form words (e.g. "drizzle") and determiner-bounded
+// words (e.g. "the lid down") that prose/v2 mis-tags as JJ/VB/VBP/VBD/VBZ.
 func applyNominalGuard(units []clauseUnit) {
 	for i := 1; i < len(units); i++ {
 		u := &units[i]
-		isBadVerb := u.tag == "VB" || u.tag == "VBP" || (u.tag == "VBZ" && !strings.HasSuffix(u.lower, "s"))
-		if u.kind != unitWord || !isBadVerb {
+		if u.kind != unitWord {
 			continue
 		}
 		prev := units[i-1]
+		if isStrictDetNominalCandidate(prev, *u, units, i) {
+			u.tag = tagPrefixNoun
+			continue
+		}
+		isBadVerb := u.tag == tagPrefixVerb || u.tag == tagVBP || (u.tag == tagVBZ && !strings.HasSuffix(u.lower, "s"))
+		if !isBadVerb {
+			continue
+		}
 		isPreMod := prev.kind == unitEntity ||
 			(prev.kind == unitWord && (prev.tag == tagDT || prev.tag == tagPRPPoss ||
 				prev.tag == tagNNP || prev.tag == tagNNPS || strings.HasPrefix(prev.tag, tagPrefixAdj)))
@@ -304,6 +348,51 @@ func applyNominalGuard(units []clauseUnit) {
 				next.lower == wordThat || next.lower == "which" || next.lower == "who")) {
 			u.tag = tagPrefixNoun
 		}
+	}
+}
+
+func isStrictDetNominalCandidate(prev, u clauseUnit, units []clauseUnit, idx int) bool {
+	if !isStrictNominalDet(prev) {
+		return false
+	}
+	if nlp.IsBeVerb(u.lower) || isPureAuxiliary(u.lower) {
+		return false
+	}
+	switch u.tag {
+	case tagPrefixAdj, tagPrefixVerb, tagVBP, tagVBD:
+	case tagVBZ:
+		if strings.HasSuffix(u.lower, "s") {
+			return false
+		}
+	default:
+		return false
+	}
+	if idx+1 == len(units) {
+		return true
+	}
+	next := units[idx+1]
+	if next.kind == unitPunct {
+		return true
+	}
+	return next.kind == unitWord &&
+		(next.tag == tagParticle || next.tag == tagPrep || next.tag == tagTo || isDirectionalParticle(next.lower))
+}
+
+func isStrictNominalDet(u clauseUnit) bool {
+	if u.kind != unitWord {
+		return false
+	}
+	if u.tag == tagPRPPoss && u.lower != "her" {
+		return true
+	}
+	if u.tag != tagDT {
+		return false
+	}
+	switch u.lower {
+	case "the", "a", "an", "every":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -422,10 +511,68 @@ func stripParentheticalUnits(sent []clauseUnit) []clauseUnit {
 			cleaned = append(cleaned, u)
 		}
 	}
-	if !hasParen || !hasVerbOrDialogue(cleaned) {
-		return sent
+	base := sent
+	if hasParen && hasVerbOrDialogue(cleaned) {
+		base = cleaned
 	}
-	return cleaned
+	return stripCommaHedges(base)
+}
+
+func stripCommaHedges(units []clauseUnit) []clauseUnit {
+	if len(units) < hedgeLenFour {
+		return units
+	}
+	out := make([]clauseUnit, 0, len(units))
+	removed := false
+	for i := 0; i < len(units); i++ {
+		if endIdx, ok := matchCommaHedgeAt(units, i); ok {
+			removed = true
+			i = endIdx
+			continue
+		}
+		out = append(out, units[i])
+	}
+	if !removed || !hasVerbOrDialogue(out) {
+		return units
+	}
+	return out
+}
+
+func matchCommaHedgeAt(units []clauseUnit, start int) (int, bool) {
+	if start == 0 || units[start].kind != unitPunct || units[start].text != "," {
+		return 0, false
+	}
+	limit := min(len(units)-1, start+maxCommaHedgeWords+1)
+	for end := start + hedgeLenTwo; end <= limit; end++ {
+		if units[end].kind != unitPunct || units[end].text != "," {
+			continue
+		}
+		if end+1 >= len(units) {
+			return 0, false
+		}
+		if isInlineParentheticalHedge(units[start+1 : end]) {
+			return end, true
+		}
+		return 0, false
+	}
+	return 0, false
+}
+
+func isInlineParentheticalHedge(inner []clauseUnit) bool {
+	if isHedgingClauseUnits(inner) {
+		return true
+	}
+	for _, u := range inner {
+		if u.kind == unitEntity || u.kind == unitDialogue || u.entityID != "" || u.nerLabel != "" {
+			return false
+		}
+	}
+	switch joinLowerWords(inner) {
+	case "though", "however", "after all", "at least":
+		return true
+	default:
+		return false
+	}
 }
 
 func clauseByteBounds(units []clauseUnit) (int, int) {
@@ -454,12 +601,73 @@ func splitSentences(units []clauseUnit) [][]clauseUnit {
 				sentences = append(sentences, units[start:i])
 			}
 			start = i + 1
+			continue
+		}
+		if u.kind == unitDialogue && shouldSplitAfterDialogue(units, i) {
+			sentences = append(sentences, units[start:i+1])
+			start = i + 1
 		}
 	}
 	if start < len(units) {
 		sentences = append(sentences, units[start:])
 	}
 	return sentences
+}
+
+func shouldSplitAfterDialogue(units []clauseUnit, idx int) bool {
+	if idx+1 >= len(units) || !endsWithTerminalQuote(units[idx].text) {
+		return false
+	}
+	next := units[idx+1]
+	if next.kind != unitWord && next.kind != unitEntity {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(next.text)
+	if !unicode.IsUpper(r) {
+		return false
+	}
+	rest := sliceUntilNextBoundary(units[idx+1:])
+	verbIdx := findClauseVerbIdx(rest)
+	if verbIdx < 0 {
+		return false
+	}
+	return !isAttributionVerb(rest[verbIdx].lower)
+}
+
+func endsWithTerminalQuote(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	withoutQuote := strings.TrimRight(trimmed, `"'”’`)
+	if withoutQuote == "" || len(withoutQuote) == len(trimmed) {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(withoutQuote)
+	switch last {
+	case '.', '!', '?', '…':
+		return true
+	default:
+		return false
+	}
+}
+
+func sliceUntilNextBoundary(units []clauseUnit) []clauseUnit {
+	for i, u := range units {
+		if u.kind == unitDialogue || (u.kind == unitPunct && isSentenceTerminal(u.text)) {
+			return units[:i]
+		}
+	}
+	return units
+}
+
+func isAttributionVerb(lower string) bool {
+	if nlp.IsSpeechVerb(lower) {
+		return true
+	}
+	switch lower {
+	case "grunted", "scoffed", "chuckled", "choked", "coughed", "hissed", "barked", "rasped":
+		return true
+	default:
+		return false
+	}
 }
 
 func isSentenceTerminal(s string) bool {
@@ -687,7 +895,7 @@ func annotateClauseDeps(units []clauseUnit, tokens []Token) {
 		annotateDialogueClauseDeps(units, tokens)
 		return
 	}
-	verbPos := findFirstVerbIdx(units)
+	verbPos := findClauseVerbIdx(units)
 	rootTokIdx := unsetHeadIdx
 	if verbPos >= 0 {
 		rootUnitIdx := findMainVerbInChain(units, verbPos)
@@ -965,7 +1173,7 @@ func isSequencerAdverb(lower string) bool {
 
 func isFiniteVerbTag(tag string) bool {
 	switch tag {
-	case "VBD", "VBP", "VBZ":
+	case tagVBD, tagVBP, tagVBZ:
 		return true
 	default:
 		return false
@@ -974,6 +1182,22 @@ func isFiniteVerbTag(tag string) bool {
 
 func isVerbOrModalTag(tag string) bool {
 	return strings.HasPrefix(tag, tagPrefixVerb) || tag == tagModal
+}
+
+// findClauseVerbIdx prefers finite, modal, or base verbs over bare VBN/VBG participles
+// so leading participial openers or pre-nominal participles do not hijack the main clause verb.
+func findClauseVerbIdx(units []clauseUnit) int {
+	for i, u := range units {
+		if u.kind != unitWord {
+			continue
+		}
+		switch u.tag {
+		case tagVBD, tagVBP, tagVBZ, tagModal, tagPrefixVerb:
+			return i
+		default:
+		}
+	}
+	return findFirstVerbIdx(units)
 }
 
 func findFirstVerbIdx(units []clauseUnit) int {
