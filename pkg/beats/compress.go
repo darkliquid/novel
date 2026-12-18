@@ -143,6 +143,7 @@ func compressNarrativeClause(clause []clauseUnit) ([]RenderedPiece, bool) {
 	linking := endsWithLinkingVerb(verbSpan)
 	sensory := endsWithSensoryVerb(verbSpan)
 	allowForPrep := endsWithForComplementVerb(verbSpan)
+	ditransitive := endsWithDitransitiveVerb(verbSpan)
 
 	postLimit, appositiveVBN := truncatePostVerbTails(clause, afterVerb)
 	if appositiveVBN != nil && shouldAttachAppositiveState(subjPieces) {
@@ -152,7 +153,7 @@ func compressNarrativeClause(clause []clauseUnit) ([]RenderedPiece, bool) {
 	mainSlice := clause[:postLimit]
 	objEnd := findObjectEnd(mainSlice, afterVerb)
 	objUnits := mainSlice[afterVerb:objEnd]
-	objPieces, objHeadLower := extractObjectOrPredicate(objUnits, linking, emittedEntities)
+	objPieces, objHeadLower := extractObjectOrPredicate(objUnits, linking, ditransitive, emittedEntities)
 
 	restStart := objEnd
 	var trailingParticle []RenderedPiece
@@ -171,6 +172,10 @@ func compressNarrativeClause(clause []clauseUnit) ([]RenderedPiece, bool) {
 	if usedRelPrep && isRelationalNoun(objHeadLower) {
 		objPieces = maybePrependIndefiniteArticle(objUnits, objPieces)
 	}
+	rescued := rescueMissingEntities(mainSlice, emittedEntities)
+	if isBareCopulaBeat(subjPieces, verbPieces, objPieces, trailingParticle, ppPieces, rescued) {
+		return nil, false
+	}
 
 	pieces := make([]RenderedPiece, 0, len(clause))
 	pieces = append(pieces, subjPieces...)
@@ -178,11 +183,20 @@ func compressNarrativeClause(clause []clauseUnit) ([]RenderedPiece, bool) {
 	pieces = append(pieces, objPieces...)
 	pieces = append(pieces, trailingParticle...)
 	pieces = append(pieces, ppPieces...)
-	pieces = append(pieces, rescueMissingEntities(mainSlice, emittedEntities)...)
+	pieces = append(pieces, rescued...)
 	if len(pieces) == 0 {
 		return nil, false
 	}
 	return pieces, true
+}
+
+func isBareCopulaBeat(
+	subj, verb, obj, particle, pp, rescued []RenderedPiece,
+) bool {
+	if len(subj) > 0 || len(obj) > 0 || len(particle) > 0 || len(pp) > 0 || len(rescued) > 0 {
+		return false
+	}
+	return len(verb) == 1 && nlp.IsBeVerb(strings.ToLower(verb[0].Text))
 }
 
 func trimLeadingSubjectFrame(units []clauseUnit) []clauseUnit {
@@ -299,6 +313,7 @@ func extractNPHead(units []clauseUnit, emitted map[int]bool) []RenderedPiece {
 }
 
 func extractSimpleNPHead(trimmed []clauseUnit, emitted map[int]bool) []RenderedPiece {
+	trimmed = trimTrailingContactRelative(trimmed)
 	if poss := extractPossessiveEntityNP(trimmed, emitted); len(poss) > 0 {
 		return poss
 	}
@@ -306,6 +321,47 @@ func extractSimpleNPHead(trimmed []clauseUnit, emitted map[int]bool) []RenderedP
 		return entNP
 	}
 	return extractCommonNounHead(trimmed)
+}
+
+func trimTrailingContactRelative(units []clauseUnit) []clauseUnit {
+	seenNominal := false
+	for i := range units {
+		u := units[i]
+		if u.kind == unitEntity || (u.kind == unitWord && strings.HasPrefix(u.tag, tagPrefixNoun)) {
+			seenNominal = true
+		}
+		if seenNominal && startsContactRelativeAt(units, i+1) {
+			return units[:i+1]
+		}
+	}
+	return units
+}
+
+func startsContactRelativeAt(units []clauseUnit, idx int) bool {
+	if idx+1 >= len(units) {
+		return false
+	}
+	subj := units[idx]
+	if subj.kind != unitWord || !isNominativeSubjectPronoun(subj.lower) {
+		return false
+	}
+	nxt := units[idx+1]
+	if nxt.kind != unitWord {
+		return false
+	}
+	return isVerbOrModalTag(nxt.tag) ||
+		isAttachedSuffix(nxt.text) ||
+		isNegationWord(nxt.lower) ||
+		(strings.HasPrefix(nxt.tag, tagPrefixAdv) && hasFollowingVerb(units, idx+infinitiveTwoTokens))
+}
+
+func isNominativeSubjectPronoun(lower string) bool {
+	switch lower {
+	case "i", "he", "she", "we", "they", "you":
+		return true
+	default:
+		return false
+	}
 }
 
 func extractPrepositionalSubjectNP(trimmed []clauseUnit, emitted map[int]bool) ([]RenderedPiece, bool) {
@@ -469,20 +525,26 @@ func isDigitAddressPrefix(u clauseUnit) bool {
 
 func extractCommonNounHead(units []clauseUnit) []RenderedPiece {
 	for i, u := range slices.Backward(units) {
-		if u.kind != unitWord || isDirectionalAdverb(u.lower) {
+		if u.kind != unitWord || isNonNominalAdverb(u.lower) {
 			continue
 		}
 		if strings.HasPrefix(u.tag, tagPrefixNoun) || u.tag == tagPronoun || u.tag == tagEX {
 			return prependNounClassifier(units, i)
 		}
 	}
+	for _, u := range slices.Backward(units) {
+		if u.kind == unitWord && u.tag == tagCD {
+			return []RenderedPiece{unitToPiece(u)}
+		}
+	}
 	return nil
 }
 
-func isDirectionalAdverb(lower string) bool {
+func isNonNominalAdverb(lower string) bool {
 	switch lower {
 	case "inward", "inwards", "outward", "outwards", "upward", "upwards",
-		"downward", "downwards", "forward", "forwards", "backward", "backwards", "sideways":
+		"downward", "downwards", "forward", "forwards", "backward", "backwards",
+		"sideways", "once", "twice":
 		return true
 	default:
 		return false
@@ -505,9 +567,17 @@ func prependNounClassifier(units []clauseUnit, headIdx int) []RenderedPiece {
 }
 
 func isNumberWord(lower string) bool {
+	if a, b, ok := strings.Cut(lower, "-"); ok {
+		return isSimpleNumberWord(a) && isSimpleNumberWord(b)
+	}
+	return isSimpleNumberWord(lower)
+}
+
+func isSimpleNumberWord(lower string) bool {
 	switch lower {
 	case "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-		"eleven", "twelve", "fifteen", "twenty", "thirty", "forty", "fifty",
+		"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+		"eighteen", "nineteen", "twenty", "thirty", "forty", "fifty",
 		"sixty", "seventy", "eighty", "ninety", "hundred", "thousand":
 		return true
 	default:
@@ -517,7 +587,11 @@ func isNumberWord(lower string) bool {
 
 func isCurrencyOrMeasureNoun(lower string) bool {
 	switch lower {
-	case "quid", "pound", "pounds", "dollar", "dollars", "buck", "bucks", "pence", "cent", "cents":
+	case "quid", "pound", "pounds", "dollar", "dollars", "buck", "bucks", "pence", "cent", "cents",
+		"inch", "inches", "foot", "feet", "yard", "yards", "mile", "miles",
+		"hour", "hours", "minute", "minutes", "day", "days", "week", "weeks",
+		"month", "months", "year", "years", "decibel", "decibels", "percent",
+		"degree", "degrees":
 		return true
 	default:
 		return false
@@ -635,7 +709,7 @@ func shouldDropAuxiliary(chain []clauseUnit, idx int) bool {
 	if !isPureAuxiliary(u.lower) {
 		return false
 	}
-	if idx+1 < len(chain) && isAttachedSuffix(chain[idx+1].text) {
+	if idx+1 < len(chain) && (isAttachedSuffix(chain[idx+1].text) || isNegationWord(chain[idx+1].lower)) {
 		return false
 	}
 	for j := idx + 1; j < len(chain); j++ {
@@ -684,9 +758,49 @@ func endsWithForComplementVerb(units []clauseUnit) bool {
 	return false
 }
 
+func endsWithDitransitiveVerb(units []clauseUnit) bool {
+	for _, u := range slices.Backward(units) {
+		if u.kind == unitWord && strings.HasPrefix(u.tag, tagPrefixVerb) {
+			switch u.lower {
+			case "give", "gives", "gave", "given", "giving",
+				"hand", "hands", "handed", "handing",
+				"tell", "tells", "told", "telling",
+				"offer", "offers", "offered", "offering",
+				"pass", "passes", "passed", "passing",
+				"send", "sends", "sent", "sending",
+				"show", "shows", "showed", "shown", "showing",
+				"bring", "brings", "brought", "bringing",
+				"buy", "buys", "bought", "buying",
+				"throw", "throws", "threw", "thrown", "throwing",
+				"toss", "tosses", "tossed", "tossing",
+				"pay", "pays", "paid", "paying",
+				"lend", "lends", "lent", "lending",
+				"owe", "owes", "owed", "owing",
+				"teach", "teaches", "taught", "teaching":
+				return true
+			default:
+				return false
+			}
+		}
+	}
+	return false
+}
+
+func isCompoundOutOf(units []clauseUnit, idx int) bool {
+	if idx+1 >= len(units) {
+		return false
+	}
+	u := units[idx]
+	nxt := units[idx+1]
+	if u.kind != unitWord || u.lower != "out" || nxt.kind != unitWord || nxt.lower != wordOf {
+		return false
+	}
+	return hasPrepositionalObject(units[idx+infinitiveTwoTokens:])
+}
+
 func isPhrasalParticleUnit(clause []clauseUnit, idx int) bool {
 	u := clause[idx]
-	if u.kind != unitWord {
+	if u.kind != unitWord || isCompoundOutOf(clause, idx) {
 		return false
 	}
 	if u.tag == tagParticle {
@@ -700,7 +814,7 @@ func isPhrasalParticleUnit(clause []clauseUnit, idx int) bool {
 
 func isTrailingParticle(clause []clauseUnit, idx int) bool {
 	u := clause[idx]
-	if u.kind != unitWord {
+	if u.kind != unitWord || isCompoundOutOf(clause, idx) {
 		return false
 	}
 	if u.tag == tagParticle {
@@ -742,7 +856,8 @@ func findObjectEnd(clause []clauseUnit, start int) int {
 			return i
 		}
 		if u.kind == unitWord &&
-			(u.tag == tagPrep || u.tag == tagTo || u.tag == tagParticle || isSpatialPrep(u.lower)) {
+			(u.tag == tagPrep || u.tag == tagTo || u.tag == tagParticle ||
+				isSpatialPrep(u.lower) || isCompoundOutOf(clause, i)) {
 			if isDemonstrativeThat(clause, i) {
 				continue
 			}
@@ -758,11 +873,19 @@ func isIntraNPAdjComma(clause []clauseUnit, start, idx int) bool {
 	}
 	prev := clause[idx-1]
 	next := clause[idx+1]
-	if prev.kind != unitWord || !strings.HasPrefix(prev.tag, tagPrefixAdj) {
-		return false
+	if prev.kind == unitWord && strings.HasPrefix(prev.tag, tagPrefixAdj) {
+		if next.kind == unitEntity ||
+			(next.kind == unitWord && (strings.HasPrefix(next.tag, tagPrefixAdj) || strings.HasPrefix(next.tag, tagPrefixNoun))) {
+			return true
+		}
 	}
-	return next.kind == unitEntity ||
-		(next.kind == unitWord && (strings.HasPrefix(next.tag, tagPrefixAdj) || strings.HasPrefix(next.tag, tagPrefixNoun)))
+	if idx >= start+infinitiveTwoTokens &&
+		isStrictNominalDet(clause[idx-infinitiveTwoTokens]) &&
+		idx+infinitiveTwoTokens < len(clause) {
+		after := clause[idx+infinitiveTwoTokens]
+		return after.kind == unitEntity || (after.kind == unitWord && strings.HasPrefix(after.tag, tagPrefixNoun))
+	}
+	return false
 }
 
 func isDemonstrativeThat(clause []clauseUnit, idx int) bool {
@@ -792,7 +915,11 @@ func isDemonstrativeThat(clause []clauseUnit, idx int) bool {
 	return false
 }
 
-func extractObjectOrPredicate(units []clauseUnit, linking bool, emitted map[int]bool) ([]RenderedPiece, string) {
+func extractObjectOrPredicate(
+	units []clauseUnit,
+	linking, ditransitive bool,
+	emitted map[int]bool,
+) ([]RenderedPiece, string) {
 	if len(units) == 0 {
 		return nil, ""
 	}
@@ -800,13 +927,18 @@ func extractObjectOrPredicate(units []clauseUnit, linking bool, emitted map[int]
 	if linking {
 		pieces = extractPredicateComplement(units, emitted)
 	} else {
-		pieces = extractObjectNP(units, emitted)
+		pieces = extractObjectNP(units, ditransitive, emitted)
 	}
 	return pieces, lastPieceLower(pieces)
 }
 
-func extractObjectNP(units []clauseUnit, emitted map[int]bool) []RenderedPiece {
-	trimmed := trimTrailingBareTimeNP(units)
+func extractObjectNP(units []clauseUnit, ditransitive bool, emitted map[int]bool) []RenderedPiece {
+	trimmed := trimTrailingContactRelative(trimTrailingBareTimeNP(units))
+	if ditransitive {
+		if pair := extractDitransitiveObjectNP(trimmed, emitted); len(pair) > 0 {
+			return pair
+		}
+	}
 	if poss := extractPossessiveEntityNP(trimmed, emitted); len(poss) > 0 {
 		return poss
 	}
@@ -814,6 +946,38 @@ func extractObjectNP(units []clauseUnit, emitted map[int]bool) []RenderedPiece {
 		return entNP
 	}
 	return extractObjectHead(trimmed)
+}
+
+func extractDitransitiveObjectNP(trimmed []clauseUnit, emitted map[int]bool) []RenderedPiece {
+	if len(trimmed) < infinitiveTwoTokens {
+		return nil
+	}
+	first := trimmed[0]
+	if first.kind == unitEntity && first.entityType == core.NoteTypeCharacter && !emitted[first.start] {
+		direct := extractObjectNP(trimmed[1:], false, emitted)
+		if len(direct) == 0 {
+			return nil
+		}
+		emitted[first.start] = true
+		return append([]RenderedPiece{unitToPiece(first)}, direct...)
+	}
+	if first.kind == unitWord && isObjectivePersonalPronoun(first.lower) {
+		direct := extractObjectNP(trimmed[1:], false, emitted)
+		if len(direct) == 0 {
+			return nil
+		}
+		return append([]RenderedPiece{unitToPiece(first)}, direct...)
+	}
+	return nil
+}
+
+func isObjectivePersonalPronoun(lower string) bool {
+	switch lower {
+	case "me", "him", "her", "us", "them", "you":
+		return true
+	default:
+		return false
+	}
 }
 
 func extractPredicateComplement(units []clauseUnit, emitted map[int]bool) []RenderedPiece {
@@ -828,7 +992,13 @@ func extractPredicateComplement(units []clauseUnit, emitted map[int]bool) []Rend
 				return []RenderedPiece{unitToPiece(adj)}
 			}
 		}
-		return extractObjectNP(coreUnits, emitted)
+		if lastNounIdx+1 < len(coreUnits) &&
+			coreUnits[lastNounIdx+1].kind == unitWord &&
+			(strings.HasPrefix(coreUnits[lastNounIdx+1].tag, tagPrefixAdj) || coreUnits[lastNounIdx+1].tag == "RBR") {
+			base := extractObjectNP(coreUnits[:lastNounIdx+1], false, emitted)
+			return append(base, unitToPiece(coreUnits[lastNounIdx+1]))
+		}
+		return extractObjectNP(coreUnits, false, emitted)
 	}
 
 	entities := collectEntities(coreUnits, emitted)
@@ -847,6 +1017,7 @@ func extractPredicateComplement(units []clauseUnit, emitted map[int]bool) []Rend
 }
 
 func trimTrailingReducedRelative(units []clauseUnit) []clauseUnit {
+	units = trimTrailingContactRelative(units)
 	seenNominal := false
 	for i, u := range units {
 		if u.kind == unitEntity || (u.kind == unitWord && strings.HasPrefix(u.tag, tagPrefixNoun)) {
@@ -942,6 +1113,9 @@ func tryExtractOnePP(
 	allowRelPrep, allowForPrep, emittedFirst bool,
 	emitted map[int]bool,
 ) ([]RenderedPiece, int, bool, bool, bool) {
+	if isCompoundOutOf(rest, 0) {
+		return tryExtractCompoundOutOfPP(rest, emittedFirst, emitted)
+	}
 	u := rest[0]
 	if u.kind != unitWord {
 		return nil, 0, false, false, false
@@ -974,6 +1148,28 @@ func tryExtractOnePP(
 	pieces = append(pieces, unitToPiece(u))
 	pieces = append(pieces, head...)
 	return pieces, len(ppUnits), isRel, isNamedOf, true
+}
+
+func tryExtractCompoundOutOfPP(
+	rest []clauseUnit,
+	emittedFirst bool,
+	emitted map[int]bool,
+) ([]RenderedPiece, int, bool, bool, bool) {
+	ppUnits := collectPPBody(rest[infinitiveTwoTokens:])
+	if len(ppUnits) == 0 {
+		return nil, 0, false, false, false
+	}
+	if emittedFirst && !containsNamedAnchor(ppUnits) {
+		return nil, 0, false, false, false
+	}
+	head := extractPPHead(ppUnits, emitted)
+	if len(head) == 0 {
+		return nil, 0, false, false, false
+	}
+	pieces := make([]RenderedPiece, 0, infinitiveTwoTokens+len(head))
+	pieces = append(pieces, unitToPiece(rest[0]), unitToPiece(rest[1]))
+	pieces = append(pieces, head...)
+	return pieces, 1 + len(ppUnits), false, false, true
 }
 
 func containsNamedAnchor(units []clauseUnit) bool {
@@ -1035,7 +1231,7 @@ func collectPPBody(rest []clauseUnit) []clauseUnit {
 }
 
 func extractPPHead(units []clauseUnit, emitted map[int]bool) []RenderedPiece {
-	trimmed := trimTrailingBareTimeNP(units)
+	trimmed := trimTrailingContactRelative(trimTrailingBareTimeNP(units))
 	if poss := extractPossessiveEntityNP(trimmed, emitted); len(poss) > 0 {
 		return poss
 	}
@@ -1114,8 +1310,9 @@ func findRescueGovernor(clause []clauseUnit, entIdx int) *clauseUnit {
 func isRescueGovernorWord(lower string) bool {
 	switch lower {
 	case wordOf, wordWith, "from", "to", "toward", "towards", "near",
-		"in", "on", "at", "by", wordFor, "under", "inside", "outside",
-		"past", "through", "across",
+		"in", "on", "at", "by", wordFor, "under", "underneath", "inside", "outside",
+		"past", "through", "across", "among", "amid", "beyond", "above", "below",
+		"beneath", "around", "within", "throughout",
 		"clutching", "holding", "carrying", "watching":
 		return true
 	default:
@@ -1170,6 +1367,13 @@ func unitToPiece(u clauseUnit) RenderedPiece {
 		return RenderedPiece{
 			Text:    u.text,
 			Mention: &m,
+		}
+	}
+	if len(u.innerMentions) > 0 {
+		return RenderedPiece{
+			Text:          u.text,
+			InnerMentions: u.innerMentions,
+			OrigStart:     u.start,
 		}
 	}
 	return RenderedPiece{Text: u.text}

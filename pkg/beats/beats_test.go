@@ -631,6 +631,138 @@ func TestHeuristicSummarizerSecondPassSyntaxRefinements(t *testing.T) {
 	})
 }
 
+func TestHeuristicSummarizerCrossNovelPatterns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := NewHeuristicSummarizer(Config{})
+
+	t.Run("inline scare quotes do not trigger fake dialogue speech tags", func(t *testing.T) {
+		t.Parallel()
+		text := `Whitehall had signed a contract for its "integrated welfare pods", while Barb was rationing slips.`
+		mentions := []linker.Mention{
+			makeTestMention(text, "barb", core.NoteTypeCharacter, "Barb", "Barb"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		joined := strings.Join(res.Beats, " | ")
+		if strings.Contains(joined, " — ") {
+			t.Fatalf("scare quote triggered fake speech tag separator in %v", res.Beats)
+		}
+		if len(res.Beats) != 2 {
+			t.Fatalf("expected 2 narrative beats, got %v", res.Beats)
+		}
+		if !strings.Contains(res.Beats[1], "Barb was rationing slips") {
+			t.Fatalf("Beats[1] = %q, want Barb was rationing slips", res.Beats[1])
+		}
+	})
+
+	t.Run("uncontracted negated auxiliaries preserved", func(t *testing.T) {
+		t.Parallel()
+		res1, err := s.Summarize(ctx, tagInput("The pain did not stop for three days.", nil))
+		if err != nil {
+			t.Fatalf("Summarize res1: %v", err)
+		}
+		if len(res1.Beats) != 1 || res1.Beats[0] != "pain did not stop" {
+			t.Fatalf("res1 Beats = %v, want [pain did not stop]", res1.Beats)
+		}
+
+		res2, err := s.Summarize(ctx, tagInput("My guts did not wait twenty-six weeks.", nil))
+		if err != nil {
+			t.Fatalf("Summarize res2: %v", err)
+		}
+		if len(res2.Beats) != 1 || res2.Beats[0] != "guts did not wait twenty-six weeks" {
+			t.Fatalf("res2 Beats = %v, want [guts did not wait twenty-six weeks]", res2.Beats)
+		}
+	})
+
+	t.Run("leading infinitive purpose clause does not hijack finite root verb", func(t *testing.T) {
+		t.Parallel()
+		text := "To reach the cleaner's sluice room at the far end, " +
+			"Barb had to push the wheeled mop bucket down the corridor."
+		mentions := []linker.Mention{
+			makeTestMention(text, "barb", core.NoteTypeCharacter, "Barb", "Barb"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if len(res.Beats) != 1 || res.Beats[0] != "Barb had to push bucket down corridor" {
+			t.Fatalf("Beats = %v, want [Barb had to push bucket down corridor]", res.Beats)
+		}
+	})
+
+	t.Run("contact relative clause in PP and among entity rescue", func(t *testing.T) {
+		t.Parallel()
+		text := "He’d got a specially modified computer from a contact he had among the Aetherics."
+		mentions := []linker.Mention{
+			makeTestMention(text, "aetherics", core.NoteTypeFaction, "Aetherics", "the Aetherics"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		if len(res.Beats) != 1 || res.Beats[0] != "He’d got computer from contact among the Aetherics" {
+			t.Fatalf("Beats = %v, want [He’d got computer from contact among the Aetherics]", res.Beats)
+		}
+	})
+
+	t.Run("measure comparative, numeric reading, and twice adverb", func(t *testing.T) {
+		t.Parallel()
+		r1, err := s.Summarize(ctx, tagInput("I was ten pounds lighter.", nil))
+		if err != nil {
+			t.Fatalf("Summarize r1: %v", err)
+		}
+		if len(r1.Beats) != 1 || r1.Beats[0] != "I was ten pounds lighter" {
+			t.Fatalf("r1 Beats = %v, want [I was ten pounds lighter]", r1.Beats)
+		}
+
+		r2, err := s.Summarize(ctx, tagInput("Her wall clock read 09:12.", nil))
+		if err != nil {
+			t.Fatalf("Summarize r2: %v", err)
+		}
+		if len(r2.Beats) != 1 || r2.Beats[0] != "clock read 09:12" {
+			t.Fatalf("r2 Beats = %v, want [clock read 09:12]", r2.Beats)
+		}
+
+		r3, err := s.Summarize(ctx, tagInput("Gary struck the concrete lip twice.", nil))
+		if err != nil {
+			t.Fatalf("Summarize r3: %v", err)
+		}
+		if len(r3.Beats) != 1 || r3.Beats[0] != "Gary struck lip" {
+			t.Fatalf("r3 Beats = %v, want [Gary struck lip]", r3.Beats)
+		}
+	})
+
+	t.Run("descriptive mid-subject appositive, ditransitive object, and out-of PP", func(t *testing.T) {
+		t.Parallel()
+		text := "Keira Bell, twenty-seven with dark hair pinned back and blue nitrile gloves snapped snug around her wrists, " +
+			"stepped out from the glass partition. She gave Shank a brisk nod. He nearly jumped out of his skin."
+		mentions := []linker.Mention{
+			makeTestMention(text, "keira", core.NoteTypeCharacter, "Keira Bell", "Keira Bell"),
+			makeTestMention(text, "shank", core.NoteTypeCharacter, "Shank", "Shank"),
+		}
+		res, err := s.Summarize(ctx, tagInput(text, mentions))
+		if err != nil {
+			t.Fatalf("Summarize: %v", err)
+		}
+		want := []string{
+			"Keira Bell stepped out from partition",
+			"She gave Shank nod",
+			"He jumped out of skin",
+		}
+		if len(res.Beats) != len(want) {
+			t.Fatalf("Beats len = %d (%v), want %d (%v)", len(res.Beats), res.Beats, len(want), want)
+		}
+		for i, w := range want {
+			if res.Beats[i] != w {
+				t.Fatalf("Beats[%d] = %q, want %q", i, res.Beats[i], w)
+			}
+		}
+	})
+}
+
 func TestHeuristicSummarizerConcurrentAccess(t *testing.T) {
 	t.Parallel()
 	s := NewHeuristicSummarizer(Config{})

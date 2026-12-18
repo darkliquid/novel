@@ -126,7 +126,11 @@ func buildClauseUnits(in ParagraphInput) []clauseUnit {
 			d := dialogues[dIdx]
 			dIdx++
 			units, mIdx, emittedEnd = emitPrecedingEntities(units, text, outerMentions, mIdx, d.Start, emittedEnd)
-			units = append(units, makeDialogueUnit(text, d, mentions))
+			if isInlineQuotedNominal(text, d, units) {
+				units = append(units, makeQuotedNominalUnit(text, d, mentions))
+			} else {
+				units = append(units, makeDialogueUnit(text, d, mentions))
+			}
 			emittedEnd = max(emittedEnd, d.End)
 			for mIdx < len(outerMentions) && outerMentions[mIdx].StartByte < d.End {
 				mIdx++
@@ -222,6 +226,60 @@ func makeDialogueUnit(text string, sp forensic.ByteSpan, mentions []linker.Menti
 		end:           sp.End,
 		text:          text[sp.Start:sp.End],
 		innerMentions: innerMentionsFor(sp.Start, sp.End, mentions),
+	}
+}
+
+func makeQuotedNominalUnit(text string, sp forensic.ByteSpan, mentions []linker.Mention) clauseUnit {
+	surf := text[sp.Start:sp.End]
+	return clauseUnit{
+		kind:          unitWord,
+		tokIdx:        unsetHeadIdx,
+		start:         sp.Start,
+		end:           sp.End,
+		text:          surf,
+		lower:         strings.ToLower(surf),
+		tag:           tagPrefixNoun,
+		innerMentions: innerMentionsFor(sp.Start, sp.End, mentions),
+	}
+}
+
+func isInlineQuotedNominal(text string, sp forensic.ByteSpan, prevUnits []clauseUnit) bool {
+	surf := strings.TrimSpace(text[sp.Start:sp.End])
+	inner := strings.TrimSpace(strings.Trim(surf, `"'“”‘’`))
+	if inner == "" {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(inner)
+	switch last {
+	case '.', '!', '?', ',', '…', '—', ';', ':':
+		return false
+	default:
+	}
+	for _, r := range inner {
+		if unicode.IsLetter(r) {
+			if unicode.IsLower(r) {
+				return true
+			}
+			break
+		}
+	}
+	if len(prevUnits) == 0 {
+		return false
+	}
+	prev := prevUnits[len(prevUnits)-1]
+	if prev.kind != unitWord {
+		return false
+	}
+	switch prev.tag {
+	case tagDT, tagPRPPoss, tagPOS, tagPrep, tagTo:
+		return true
+	default:
+	}
+	switch prev.lower {
+	case "called", "named", "titled", "labeled", "labelled", "termed", "dubbed":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -352,7 +410,7 @@ func applyNominalGuard(units []clauseUnit) {
 }
 
 func isStrictDetNominalCandidate(prev, u clauseUnit, units []clauseUnit, idx int) bool {
-	if !isStrictNominalDet(prev) {
+	if !isStrictNominalDet(prev) && !hasStrictDetBeforeAdjChain(units, idx-1) {
 		return false
 	}
 	if nlp.IsBeVerb(u.lower) || isPureAuxiliary(u.lower) {
@@ -372,10 +430,48 @@ func isStrictDetNominalCandidate(prev, u clauseUnit, units []clauseUnit, idx int
 	}
 	next := units[idx+1]
 	if next.kind == unitPunct {
+		if next.text == "," && isFollowedByCoordNPWord(units, idx+hedgeLenTwo) {
+			return false
+		}
 		return true
 	}
 	return next.kind == unitWord &&
 		(next.tag == tagParticle || next.tag == tagPrep || next.tag == tagTo || isDirectionalParticle(next.lower))
+}
+
+func hasStrictDetBeforeAdjChain(units []clauseUnit, idx int) bool {
+	seenAdj := false
+	for i := idx; i >= 0; i-- {
+		u := units[i]
+		if u.kind == unitPunct && u.text == "," {
+			continue
+		}
+		if u.kind != unitWord {
+			return false
+		}
+		if strings.HasPrefix(u.tag, tagPrefixAdj) {
+			seenAdj = true
+			continue
+		}
+		return seenAdj && isStrictNominalDet(u)
+	}
+	return false
+}
+
+func isFollowedByCoordNPWord(units []clauseUnit, idx int) bool {
+	if idx >= len(units) {
+		return false
+	}
+	w := units[idx]
+	if w.kind == unitEntity {
+		return true
+	}
+	if w.kind != unitWord {
+		return false
+	}
+	return strings.HasPrefix(w.tag, tagPrefixAdj) ||
+		strings.HasPrefix(w.tag, tagPrefixNoun) ||
+		w.tag == tagVBG || w.tag == tagVBN
 }
 
 func isStrictNominalDet(u clauseUnit) bool {
@@ -515,7 +611,57 @@ func stripParentheticalUnits(sent []clauseUnit) []clauseUnit {
 	if hasParen && hasVerbOrDialogue(cleaned) {
 		base = cleaned
 	}
-	return stripCommaHedges(base)
+	return stripSubjectAppositives(stripCommaHedges(base))
+}
+
+func stripSubjectAppositives(units []clauseUnit) []clauseUnit {
+	c1 := -1
+	for i := 1; i < len(units); i++ {
+		if units[i].kind == unitPunct && units[i].text == "," {
+			c1 = i
+			break
+		}
+	}
+	if c1 <= 0 || c1+hedgeLenThree >= len(units) {
+		return units
+	}
+	before := units[:c1]
+	if hasVerbOrDialogue(before) || !hasNominalInSlice(before) || startsWithPrepOrSubordinator(before) {
+		return units
+	}
+	for c2 := c1 + hedgeLenThree; c2+1 < len(units); c2++ {
+		if units[c2].kind != unitPunct || units[c2].text != "," {
+			continue
+		}
+		if hasEntityOrDialogue(units[c1+1 : c2]) {
+			return units
+		}
+		after := units[c2+1:]
+		if after[0].kind == unitWord && (isFiniteVerbTag(after[0].tag) || after[0].tag == tagModal) {
+			out := make([]clauseUnit, 0, len(before)+len(after))
+			out = append(out, before...)
+			out = append(out, after...)
+			return out
+		}
+	}
+	return units
+}
+
+func startsWithPrepOrSubordinator(units []clauseUnit) bool {
+	if len(units) == 0 || units[0].kind != unitWord {
+		return false
+	}
+	u := units[0]
+	return u.tag == tagPrep || u.tag == tagTo || isSubordinator(u.lower)
+}
+
+func hasEntityOrDialogue(units []clauseUnit) bool {
+	for _, u := range units {
+		if u.kind == unitEntity || u.kind == unitDialogue || u.entityID != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func stripCommaHedges(units []clauseUnit) []clauseUnit {
@@ -1184,18 +1330,22 @@ func isVerbOrModalTag(tag string) bool {
 	return strings.HasPrefix(tag, tagPrefixVerb) || tag == tagModal
 }
 
-// findClauseVerbIdx prefers finite, modal, or base verbs over bare VBN/VBG participles
-// so leading participial openers or pre-nominal participles do not hijack the main clause verb.
+// findClauseVerbIdx prefers finite/modal verbs first, then non-infinitive base verbs
+// (ignoring "to <VB>" purpose openers), before falling back to bare VBN/VBG participles.
 func findClauseVerbIdx(units []clauseUnit) int {
 	for i, u := range units {
-		if u.kind != unitWord {
+		if u.kind == unitWord && (isFiniteVerbTag(u.tag) || u.tag == tagModal) {
+			return i
+		}
+	}
+	for i, u := range units {
+		if u.kind != unitWord || u.tag != tagPrefixVerb {
 			continue
 		}
-		switch u.tag {
-		case tagVBD, tagVBP, tagVBZ, tagModal, tagPrefixVerb:
-			return i
-		default:
+		if i > 0 && units[i-1].kind == unitWord && units[i-1].lower == "to" {
+			continue
 		}
+		return i
 	}
 	return findFirstVerbIdx(units)
 }

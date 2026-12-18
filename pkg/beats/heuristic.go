@@ -274,7 +274,7 @@ func scoreClauseVerbAndStructure(units []clauseUnit, inheritedSubj bool) float64
 		return score
 	}
 
-	verbIdx := findFirstVerbIdx(units)
+	verbIdx := findClauseVerbIdx(units)
 	if verbIdx < 0 {
 		return scoreVerblessFragment
 	}
@@ -479,7 +479,7 @@ func hasSentenceEndPunct(s string) bool {
 
 func isDirectionalParticle(lower string) bool {
 	switch lower {
-	case "on", "off", "out", "up", "down", "away", "back", "round", "through":
+	case "in", "on", "off", "out", "up", "down", "away", "back", "round", "through":
 		return true
 	default:
 		return false
@@ -489,8 +489,10 @@ func isDirectionalParticle(lower string) bool {
 func isSpatialPrep(lower string) bool {
 	switch lower {
 	case "to", "into", "from", "toward", "towards", "onto", "through", "across",
-		"down", "up", "over", "under", "behind", "beside", "against", "inside",
-		"outside", "past", "along", "at", "in", "on", "near":
+		"down", "up", "over", "under", "underneath", "behind", "beside", "against",
+		"inside", "outside", "past", "along", "at", "in", "on", "near",
+		"beyond", "above", "below", "beneath", "around", "within", "throughout",
+		"among", "amid":
 		return true
 	default:
 		return false
