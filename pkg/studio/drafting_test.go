@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/darkliquid/novel/pkg/attribution"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -510,4 +511,674 @@ func TestBeginSceneDraftGuardsAndSplitHandoff(t *testing.T) {
 	if st.RefResolved.Label == "" {
 		t.Fatalf("expected split-open beginSceneDraft to refresh RefResolved baseline, got %+v", st.RefResolved)
 	}
+}
+
+func TestInlineSceneAndChapterSplittingOnSave(t *testing.T) {
+	t.Parallel()
+	proj, m := initBlankDraftingModel(t)
+
+	// 1. Draft across chapter rename, scene break (with ## title), and chapter break (# title), then Ctrl+S.
+	m.Update(tea.KeyPressMsg{Code: 'A', Text: "A"})
+	m.editor.SetValue(
+		"# Opening Gambit\n\nPara one.\n\n\n## The Pier\n\nPara two.\n\n\n\n# Chapter Two\n\nNext chapter prose.",
+	)
+	m.updateEditorLivePreview()
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+
+	st := m.State()
+	if st.Mode != ModeNormal || st.EditMode != EditNone {
+		t.Fatalf("after Ctrl+S: Mode=%v EditMode=%v, want ModeNormal/EditNone (banner=%q)",
+			st.Mode, st.EditMode, st.StatusBanner)
+	}
+	if !strings.Contains(st.StatusBanner, "+1 scene") || !strings.Contains(st.StatusBanner, "+1 chapter") {
+		t.Fatalf("expected split summary banner with '+1 scene' and '+1 chapter', got %q", st.StatusBanner)
+	}
+
+	reopened, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters, err := reopened.LoadAllChapters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 2 {
+		t.Fatalf("expected 2 chapters on disk, got %d", len(chapters))
+	}
+	if chapters[0].Title != "Opening Gambit" {
+		t.Fatalf("Ch 1 title = %q, want %q", chapters[0].Title, "Opening Gambit")
+	}
+	if len(chapters[0].Scenes) != 2 {
+		t.Fatalf("Ch 1 scene count = %d, want 2", len(chapters[0].Scenes))
+	}
+	if chapters[0].Scenes[0].PlainText != "Para one." {
+		t.Fatalf("Ch 1.1 plain = %q, want %q", chapters[0].Scenes[0].PlainText, "Para one.")
+	}
+	if chapters[0].Scenes[1].Title != "The Pier" || chapters[0].Scenes[1].PlainText != "Para two." {
+		t.Fatalf("Ch 1.2 = (title=%q plain=%q), want ('The Pier', 'Para two.')",
+			chapters[0].Scenes[1].Title, chapters[0].Scenes[1].PlainText)
+	}
+	if chapters[1].Title != "Chapter Two" || len(chapters[1].Scenes) != 1 ||
+		chapters[1].Scenes[0].PlainText != "Next chapter prose." {
+		t.Fatalf("Ch 2 = (title=%q scenes=%d plain=%q), want ('Chapter Two', 1, 'Next chapter prose.')",
+			chapters[1].Title, len(chapters[1].Scenes), chapters[1].Scenes[0].PlainText)
+	}
+
+	// Studio should focus the last created scene (Ch 2.1).
+	focused := m.snap.Scenes[m.State().SceneIdx]
+	if focused.ChapterNum != 2 || focused.Scene.SceneInChap != 1 {
+		t.Fatalf("focused scene = %d.%d, want 2.1", focused.ChapterNum, focused.Scene.SceneInChap)
+	}
+
+	// Verify 2D human attribution recorded for newly created/split scenes.
+	attrIdx, err := attribution.LoadIndex(reopened)
+	if err != nil {
+		t.Fatalf("attribution.LoadIndex: %v", err)
+	}
+	if len(attrIdx.BySentence) < 3 {
+		t.Fatalf("expected >= 3 human attribution entries across split scenes, got %d", len(attrIdx.BySentence))
+	}
+	for _, entry := range attrIdx.BySentence {
+		if entry.Mode != attribution.ModeHuman || entry.Actor != "studio" {
+			t.Fatalf("expected ModeHuman/studio attribution entry, got %+v", entry)
+		}
+	}
+
+	// 2. Mid-scene split from EditParagraph moves trailing paragraphs into the new scene and shifts sheets cleanly.
+	if !m.ExecuteJump("1.1") {
+		t.Fatal("failed to jump to 1.1")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
+	m.editor.SetValue("Trailing para in scene 1.")
+	m.updateEditorLivePreview()
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+
+	m.state.ParaIdx = 0
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.State().EditMode != EditParagraph {
+		t.Fatalf("expected EditParagraph on Ch 1.1 ¶1, got %v", m.State().EditMode)
+	}
+	m.editor.SetValue("Para one part A.\n\n***\n\nPara one part B.")
+	m.updateEditorLivePreview()
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+
+	reopened, err = storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters, err = reopened.LoadAllChapters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters[0].Scenes) != 3 {
+		t.Fatalf("Ch 1 scene count after mid-scene split = %d, want 3", len(chapters[0].Scenes))
+	}
+	if chapters[0].Scenes[0].PlainText != "Para one part A." {
+		t.Fatalf("Ch 1.1 plain = %q, want %q", chapters[0].Scenes[0].PlainText, "Para one part A.")
+	}
+	if len(chapters[0].Scenes[1].Paragraphs) != 2 ||
+		chapters[0].Scenes[1].Paragraphs[0].PlainText != "Para one part B." ||
+		chapters[0].Scenes[1].Paragraphs[1].PlainText != "Trailing para in scene 1." {
+		t.Fatalf("Ch 1.2 paragraphs = %+v, want ['Para one part B.', 'Trailing para in scene 1.']",
+			chapters[0].Scenes[1].Paragraphs)
+	}
+	if chapters[0].Scenes[2].Title != "The Pier" || chapters[0].Scenes[2].PlainText != "Para two." {
+		t.Fatalf("Ch 1.3 = (title=%q plain=%q), want ('The Pier', 'Para two.')",
+			chapters[0].Scenes[2].Title, chapters[0].Scenes[2].PlainText)
+	}
+
+	// 3. Mid-chapter split with trailing scenes migrates trailing scenes and SceneSheet titles onto the new chapter.
+	if !m.ExecuteJump("1.1") {
+		t.Fatal("failed to jump to 1.1")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'A', Text: "A"})
+	m.editor.SetValue("Para one part A.\n\n\n\n# Mid Chapter\n\nMid prose.")
+	m.updateEditorLivePreview()
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+
+	reopened, err = storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters, err = reopened.LoadAllChapters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 3 {
+		t.Fatalf("chapter count after mid-chapter split = %d, want 3", len(chapters))
+	}
+	if len(chapters[0].Scenes) != 1 || chapters[0].Scenes[0].PlainText != "Para one part A." {
+		t.Fatalf("Ch 1 after mid-chapter split = %+v, want 1 scene 'Para one part A.'", chapters[0].Scenes)
+	}
+	if chapters[1].Title != "Mid Chapter" || len(chapters[1].Scenes) != 3 {
+		t.Fatalf("Ch 2 after mid-chapter split: title=%q scenes=%d, want ('Mid Chapter', 3)",
+			chapters[1].Title, len(chapters[1].Scenes))
+	}
+	if chapters[1].Scenes[0].PlainText != "Mid prose." {
+		t.Fatalf("Ch 2.1 plain = %q, want %q", chapters[1].Scenes[0].PlainText, "Mid prose.")
+	}
+	if chapters[1].Scenes[1].PlainText != "Para one part B.\n\nTrailing para in scene 1." {
+		t.Fatalf("Ch 2.2 plain = %q, want migrated split scene", chapters[1].Scenes[1].PlainText)
+	}
+	if chapters[1].Scenes[2].Title != "The Pier" || chapters[1].Scenes[2].PlainText != "Para two." {
+		t.Fatalf("Ch 2.3 = (title=%q plain=%q), want migrated ('The Pier', 'Para two.')",
+			chapters[1].Scenes[2].Title, chapters[1].Scenes[2].PlainText)
+	}
+	focused = m.snap.Scenes[m.State().SceneIdx]
+	if focused.ChapterNum != 2 || focused.Scene.SceneInChap != 1 {
+		t.Fatalf("focused scene after mid-chapter split = %d.%d, want 2.1 (last newly written scene)",
+			focused.ChapterNum, focused.Scene.SceneInChap)
+	}
+
+	// 4. EditParagraph with empty buffer deletes the active paragraph as before.
+	if !m.ExecuteJump("2.2") {
+		t.Fatal("failed to jump to 2.2")
+	}
+	m.state.ParaIdx = 0
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m.editor.SetValue("")
+	m.updateEditorLivePreview()
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	reopened, err = storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters, err = reopened.LoadAllChapters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters[1].Scenes[1].Paragraphs) != 1 ||
+		chapters[1].Scenes[1].Paragraphs[0].PlainText != "Trailing para in scene 1." {
+		t.Fatalf("empty EditParagraph did not delete ¶1: got %+v", chapters[1].Scenes[1].Paragraphs)
+	}
+
+	// 5. Full-scene modes reject empty buffers with emptyCleanSaveBanner / emptySceneProseBanner.
+	m.Update(tea.KeyPressMsg{Code: 'A', Text: "A"})
+	m.editor.SetValue("   ")
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.State().EditMode != EditSceneDraft || m.State().StatusBanner != emptySceneProseBanner {
+		t.Fatalf("empty EditSceneDraft: edit=%v banner=%q, want EditSceneDraft/%q",
+			m.State().EditMode, m.State().StatusBanner, emptySceneProseBanner)
+	}
+	m.discardSceneRewrite()
+
+	m.beginSceneRewrite(false)
+	m.editor.SetValue("")
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.State().EditMode != EditScene || m.State().StatusBanner != emptySceneProseBanner {
+		t.Fatalf("empty EditScene: edit=%v banner=%q, want EditScene/%q",
+			m.State().EditMode, m.State().StatusBanner, emptySceneProseBanner)
+	}
+	m.discardSceneRewrite()
+
+	m.beginSceneRewrite(true)
+	m.editor.SetValue("")
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.State().EditMode != EditSceneClean || m.State().StatusBanner != emptyCleanSaveBanner {
+		t.Fatalf("empty EditSceneClean: edit=%v banner=%q, want EditSceneClean/%q",
+			m.State().EditMode, m.State().StatusBanner, emptyCleanSaveBanner)
+	}
+	m.discardSceneRewrite()
+}
+
+func TestInPlaceNewSceneNewChapterAndRenamePrompts(t *testing.T) {
+	t.Parallel()
+	proj, m := initBlankDraftingModel(t)
+
+	// 1. PromptNewScene + empty Enter creates persistent untitled scene 1.2 after 1.1, enters single-pane EditSceneDraft.
+	m.beginPrompt(PromptNewScene)
+	if m.State().PromptMode != PromptNewScene {
+		t.Fatalf("PromptMode = %v, want PromptNewScene", m.State().PromptMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	st := m.State()
+	if st.EditMode != EditSceneDraft || st.Mode != ModeInsert || st.SplitOpen || st.SceneIdx != 1 {
+		t.Fatalf(
+			"after empty PromptNewScene: edit=%v mode=%v split=%v sceneIdx=%d, want EditSceneDraft/ModeInsert/false/1",
+			st.EditMode, st.Mode, st.SplitOpen, st.SceneIdx,
+		)
+	}
+	// Clean Esc exits immediately.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().EditMode != EditNone || m.State().Mode != ModeNormal {
+		t.Fatalf("clean Esc after PromptNewScene: edit=%v mode=%v", m.State().EditMode, m.State().Mode)
+	}
+
+	// 2. PromptNewChapter + empty Enter creates "Chapter 2" after Chapter 1, focuses 2.1, enters EditSceneDraft.
+	m.beginPrompt(PromptNewChapter)
+	if m.State().PromptMode != PromptNewChapter {
+		t.Fatalf("PromptMode = %v, want PromptNewChapter", m.State().PromptMode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	st = m.State()
+	if st.EditMode != EditSceneDraft || st.Mode != ModeInsert || st.SplitOpen {
+		t.Fatalf("after empty PromptNewChapter: edit=%v mode=%v split=%v", st.EditMode, st.Mode, st.SplitOpen)
+	}
+	focused := m.snap.Scenes[st.SceneIdx]
+	if focused.ChapterNum != 2 || focused.Scene.SceneInChap != 1 || focused.ChapterTitle != "Chapter 2" {
+		t.Fatalf("focused after PromptNewChapter = (%d.%d %q), want (2.1 'Chapter 2')",
+			focused.ChapterNum, focused.Scene.SceneInChap, focused.ChapterTitle)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// 3. Creating a chapter while on Chapter 1 (when Chapter 2 already exists) inserts BETWEEN Ch 1 and Ch 2.
+	if !m.ExecuteJump("1.1") {
+		t.Fatal("failed to jump to 1.1")
+	}
+	if !m.ExecuteJump(":new-chapter Interlude") {
+		t.Fatal("expected :new-chapter Interlude to succeed")
+	}
+	if m.State().EditMode != EditSceneDraft || m.State().Mode != ModeInsert {
+		t.Fatalf("after :new-chapter Interlude: edit=%v mode=%v", m.State().EditMode, m.State().Mode)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	reopened, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters, err := reopened.LoadAllChapters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 3 || chapters[1].Title != "Interlude" || chapters[2].Title != "Chapter 2" {
+		t.Fatalf("expected Interlude inserted between Ch 1 and Ch 2, got titles [%q, %q, %q]",
+			chapters[0].Title, chapters[1].Title, chapters[2].Title)
+	}
+
+	// 4. Inline colon commands: :rename, :rename-chapter, :rename-scene, :new-scene, :new-chapter.
+	if !m.ExecuteJump(":rename Act Two") {
+		t.Fatal("expected :rename Act Two to succeed")
+	}
+	if !m.ExecuteJump(":rename-chapter Act Two Revised") {
+		t.Fatal("expected :rename-chapter Act Two Revised to succeed")
+	}
+	if !m.ExecuteJump(":rename-scene The Crossing") {
+		t.Fatal("expected :rename-scene The Crossing to succeed")
+	}
+	reopened, err = storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters, err = reopened.LoadAllChapters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chapters[1].Title != "Act Two Revised" || chapters[1].Scenes[0].Title != "The Crossing" {
+		t.Fatalf("after inline renames: ch=%q sc=%q, want ('Act Two Revised', 'The Crossing')",
+			chapters[1].Title, chapters[1].Scenes[0].Title)
+	}
+
+	if !m.ExecuteJump(":new-scene Harbour Walk") {
+		t.Fatal("expected :new-scene Harbour Walk to succeed")
+	}
+	if m.State().EditMode != EditSceneDraft || m.snap.Scenes[m.State().SceneIdx].Scene.Title != "Harbour Walk" {
+		t.Fatalf("after :new-scene Harbour Walk: edit=%v title=%q",
+			m.State().EditMode, m.snap.Scenes[m.State().SceneIdx].Scene.Title)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	if !m.ExecuteJump(":new-chapter Dawn") {
+		t.Fatal("expected :new-chapter Dawn to succeed")
+	}
+	if m.State().EditMode != EditSceneDraft || m.snap.Scenes[m.State().SceneIdx].ChapterTitle != "Dawn" {
+		t.Fatalf("after :new-chapter Dawn: edit=%v chTitle=%q",
+			m.State().EditMode, m.snap.Scenes[m.State().SceneIdx].ChapterTitle)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// 5. PromptRenameChapter pre-fills current chapter title and empty Enter cancels without error.
+	m.beginPrompt(PromptRenameChapter)
+	if m.promptInput.Value() != "Dawn" {
+		t.Fatalf("PromptRenameChapter prefill = %q, want %q", m.promptInput.Value(), "Dawn")
+	}
+	m.promptInput.SetValue("")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.snap.Scenes[m.State().SceneIdx].ChapterTitle != "Dawn" {
+		t.Fatalf("empty PromptRenameChapter should cancel without changing title, got %q",
+			m.snap.Scenes[m.State().SceneIdx].ChapterTitle)
+	}
+
+	// 6. PromptRenameScene pre-fills current scene title and empty Enter clears the scene title.
+	if !m.ExecuteJump("2.1") {
+		t.Fatal("failed to jump to 2.1")
+	}
+	m.beginPrompt(PromptRenameScene)
+	if m.promptInput.Value() != "The Crossing" {
+		t.Fatalf("PromptRenameScene prefill = %q, want %q", m.promptInput.Value(), "The Crossing")
+	}
+	m.promptInput.SetValue("")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.snap.Scenes[m.State().SceneIdx].Scene.Title != "" {
+		t.Fatalf("empty PromptRenameScene should clear scene title, got %q",
+			m.snap.Scenes[m.State().SceneIdx].Scene.Title)
+	}
+
+	// 7. Dirty paused draft guard blocks new-scene / new-chapter / rename without discarding prose.
+	m.Update(tea.KeyPressMsg{Code: 'A', Text: "A"})
+	m.editor.SetValue("Unsaved prose in paused draft.")
+	m.updateEditorLivePreview()
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !m.State().DraftPaused || !m.State().EditorDirty {
+		t.Fatal("expected dirty paused EditSceneDraft")
+	}
+
+	m.beginPrompt(PromptNewScene)
+	if m.State().PromptMode != PromptNone || m.State().StatusBanner != pausedDraftFormGuardBanner {
+		t.Fatalf("dirty paused draft guard failed on beginPrompt(PromptNewScene): mode=%v banner=%q",
+			m.State().PromptMode, m.State().StatusBanner)
+	}
+	m.submitNewScene("Blocked Scene")
+	if m.State().StatusBanner != pausedDraftFormGuardBanner || m.editor.Value() != "Unsaved prose in paused draft." {
+		t.Fatalf("dirty paused draft guard failed on submitNewScene: banner=%q val=%q",
+			m.State().StatusBanner, m.editor.Value())
+	}
+	m.submitNewChapter("Blocked Chapter")
+	if m.State().StatusBanner != pausedDraftFormGuardBanner || m.editor.Value() != "Unsaved prose in paused draft." {
+		t.Fatalf("dirty paused draft guard failed on submitNewChapter: banner=%q val=%q",
+			m.State().StatusBanner, m.editor.Value())
+	}
+	m.ExecuteJump(":rename Blocked Rename")
+	if m.State().StatusBanner != pausedDraftFormGuardBanner || m.editor.Value() != "Unsaved prose in paused draft." {
+		t.Fatalf("dirty paused draft guard failed on :rename: banner=%q val=%q",
+			m.State().StatusBanner, m.editor.Value())
+	}
+	m.discardSceneRewrite()
+
+	// Verify interactive jump-bar ':' submission of ':new-scene ...' returns focus cmd and enters EditSceneDraft.
+	m.Update(tea.KeyPressMsg{Code: ':', Text: ":"})
+	m.jumpInput.SetValue("new-scene Quay Lights")
+	_, jumpCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if jumpCmd == nil || m.State().EditMode != EditSceneDraft || m.State().Mode != ModeInsert ||
+		m.snap.Scenes[m.State().SceneIdx].Scene.Title != "Quay Lights" {
+		t.Fatalf("jump bar :new-scene failed: cmdNil=%v edit=%v mode=%v title=%q",
+			jumpCmd == nil, m.State().EditMode, m.State().Mode, m.snap.Scenes[m.State().SceneIdx].Scene.Title)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	// 8. Space n c / :new-chapter works even on a 0-scene empty project.
+	zeroProj, zeroModel := initBlankDraftingModel(t)
+	zeroProj.Manifest.ChapterOrder = nil
+	zeroProj.Manifest.ChapterTitles = map[string]string{}
+	if err := zeroProj.SaveManifest(); err != nil {
+		t.Fatal(err)
+	}
+	zeroModel.forceReloadSnapshot()
+	if len(zeroModel.snap.Scenes) != 0 {
+		t.Fatalf("expected 0 scenes on empty project, got %d", len(zeroModel.snap.Scenes))
+	}
+	zeroModel.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	zeroModel.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	zeroModel.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
+	if zeroModel.State().PromptMode != PromptNewChapter {
+		t.Fatalf("Space n c on 0-scene project: PromptMode=%v, want PromptNewChapter", zeroModel.State().PromptMode)
+	}
+	zeroModel.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if zeroModel.State().EditMode != EditSceneDraft || len(zeroModel.snap.Scenes) != 1 ||
+		zeroModel.snap.Scenes[0].ChapterTitle != "Chapter 1" {
+		t.Fatalf("0-scene project after Space n c + Enter: edit=%v scenes=%d",
+			zeroModel.State().EditMode, len(zeroModel.snap.Scenes))
+	}
+}
+
+func TestDraftingSplitsPreserveAttributionInsertModesAndOutlineTargeting(t *testing.T) {
+	t.Parallel()
+
+	t.Run("splitting AI prose across scene and chapter breaks preserves ModeAI", func(t *testing.T) {
+		t.Parallel()
+		proj, m := initBlankDraftingModel(t)
+		chID := proj.Manifest.ChapterOrder[0]
+		s1 := "Rain hammered the iron roof of the depot."
+		s2 := "Clara counted every lantern along the pier."
+		s3 := "A foghorn groaned across the dark harbor."
+		sc := makeTestScene(chID, 1, 1, "", []string{s1, s2, s3})
+		if _, err := proj.SaveChapter(chID, []core.Scene{sc}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := attribution.RecordDiff(
+			proj, sc.ID, "", sc.PlainText, "Author", "claude", attribution.ModeAI,
+		); err != nil {
+			t.Fatal(err)
+		}
+		m.forceReloadSnapshot()
+
+		// Split existing AI prose across a scene break and chapter break, adding one new human sentence.
+		humanSentence := "She tightened her coat against the gale."
+		m.Update(tea.KeyPressMsg{Code: 'A', Text: "A"})
+		m.editor.SetValue(
+			s1 + "\n\n\n" + s2 + "\n\n" + humanSentence + "\n\n\n\n# Harbor Dawn\n\n" + s3,
+		)
+		m.updateEditorLivePreview()
+		m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+
+		reopened, err := storage.OpenProject(proj.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx, err := attribution.LoadIndex(reopened)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, aiSentence := range []string{s1, s2, s3} {
+			ent, ok := idx.BySentence[attribution.SentenceDigest(aiSentence)]
+			if !ok || ent.Mode != attribution.ModeAI {
+				t.Fatalf("expected %q to preserve ModeAI across split, got (ok=%v, entry=%+v)",
+					aiSentence, ok, ent)
+			}
+		}
+		hEnt, ok := idx.BySentence[attribution.SentenceDigest(humanSentence)]
+		if !ok || hEnt.Mode != attribution.ModeHuman {
+			t.Fatalf("expected newly added %q to record ModeHuman, got (ok=%v, entry=%+v)",
+				humanSentence, ok, hEnt)
+		}
+	})
+
+	t.Run("EditInsertBelow and EditInsertAbove splits preserve head and tail paragraphs", func(t *testing.T) {
+		t.Parallel()
+		proj, m := initBlankDraftingModel(t)
+		chID := proj.Manifest.ChapterOrder[0]
+		sc := makeTestScene(chID, 1, 1, "", []string{"Head para.", "Tail para."})
+		if _, err := proj.SaveChapter(chID, []core.Scene{sc}); err != nil {
+			t.Fatal(err)
+		}
+		m.forceReloadSnapshot()
+
+		// EditInsertBelow ('o') on ¶1 splits with head=[Head para.] and tail=[Tail para.].
+		m.state.ParaIdx = 0
+		m.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
+		if m.State().EditMode != EditInsertBelow {
+			t.Fatalf("expected EditInsertBelow, got %v", m.State().EditMode)
+		}
+		m.editor.SetValue("Below A.\n\n***\n\nBelow B.")
+		m.updateEditorLivePreview()
+		m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+
+		reopened, err := storage.OpenProject(proj.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chapters, err := reopened.LoadAllChapters()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(chapters[0].Scenes) != 2 {
+			t.Fatalf("expected 2 scenes after EditInsertBelow split, got %d", len(chapters[0].Scenes))
+		}
+		if chapters[0].Scenes[0].PlainText != "Head para.\n\nBelow A." ||
+			chapters[0].Scenes[1].PlainText != "Below B.\n\nTail para." {
+			t.Fatalf("EditInsertBelow split = (%q | %q)",
+				chapters[0].Scenes[0].PlainText, chapters[0].Scenes[1].PlainText)
+		}
+
+		// EditInsertAbove ('O') on scene 1.2 ¶2 splits with head=[Below B.] and tail=[Tail para.].
+		m.state.ParaIdx = 1
+		m.Update(tea.KeyPressMsg{Code: 'O', Text: "O"})
+		if m.State().EditMode != EditInsertAbove {
+			t.Fatalf("expected EditInsertAbove, got %v", m.State().EditMode)
+		}
+		m.editor.SetValue("Above A.\n\n***\n\nAbove B.")
+		m.updateEditorLivePreview()
+		m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+
+		reopened, err = storage.OpenProject(proj.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chapters, err = reopened.LoadAllChapters()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(chapters[0].Scenes) != 3 {
+			t.Fatalf("expected 3 scenes after EditInsertAbove split, got %d", len(chapters[0].Scenes))
+		}
+		if chapters[0].Scenes[1].PlainText != "Below B.\n\nAbove A." ||
+			chapters[0].Scenes[2].PlainText != "Above B.\n\nTail para." {
+			t.Fatalf("EditInsertAbove split = (%q | %q)",
+				chapters[0].Scenes[1].PlainText, chapters[0].Scenes[2].PlainText)
+		}
+	})
+
+	t.Run("3-chapter split migrates sparse SceneSheet metadata onto final new chapter", func(t *testing.T) {
+		t.Parallel()
+		proj, m := initBlankDraftingModel(t)
+		ch1 := proj.Manifest.ChapterOrder[0]
+		if _, err := proj.SaveChapter(ch1, []core.Scene{
+			makeTestScene(ch1, 1, 1, "", []string{"Scene 1 prose."}),
+			makeTestScene(ch1, 1, 2, "", []string{"Scene 2 untitled trailing."}),
+			makeTestScene(ch1, 1, 3, "Sparse Sheet Scene", []string{"Scene 3 trailing prose."}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Sparse SceneSheets: only Scene 3 has a sheet, with rich non-title metadata.
+		if err := proj.SaveSceneSheets(ch1, []core.SceneSheet{
+			{
+				ID:          ch1 + "#s3",
+				ChapterID:   ch1,
+				SceneInChap: 3,
+				Title:       "Sparse Sheet Scene",
+				POV:         "Inspector Vance",
+				Synopsis:    "Uncovers the brass ledger under the dock.",
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		m.forceReloadSnapshot()
+
+		m.Update(tea.KeyPressMsg{Code: 'A', Text: "A"})
+		m.editor.SetValue(
+			"Scene 1 revised.\n\n\n\n# Chapter Two\n\nCh 2 prose.\n\n\n\n# Chapter Three\n\nCh 3 prose.",
+		)
+		m.updateEditorLivePreview()
+		m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+
+		reopened, err := storage.OpenProject(proj.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chapters, err := reopened.LoadAllChapters()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(chapters) != 3 {
+			t.Fatalf("expected 3 chapters after 3-way split, got %d", len(chapters))
+		}
+		if len(chapters[0].Scenes) != 1 || len(chapters[1].Scenes) != 1 || len(chapters[2].Scenes) != 3 {
+			t.Fatalf("unexpected scene counts across 3 chapters: [%d, %d, %d], want [1, 1, 3]",
+				len(chapters[0].Scenes), len(chapters[1].Scenes), len(chapters[2].Scenes))
+		}
+		// Sparse sheet for original Scene 3 (relOffset=1) must land at Chapter 3, Scene 3 with POV & Synopsis intact.
+		ch3Sheets, err := reopened.LoadSceneSheets(chapters[2].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ch3Sheets) != 1 || ch3Sheets[0].SceneInChap != 3 ||
+			ch3Sheets[0].Title != "Sparse Sheet Scene" ||
+			ch3Sheets[0].POV != "Inspector Vance" ||
+			ch3Sheets[0].Synopsis != "Uncovers the brass ledger under the dock." {
+			t.Fatalf("migrated sparse SceneSheet mismatch: %+v", ch3Sheets)
+		}
+	})
+
+	t.Run("ViewOutline commands target OutlineIdx when OutlineIdx != SceneIdx", func(t *testing.T) {
+		t.Parallel()
+		proj, m := initBlankDraftingModel(t)
+		ch2, err := proj.CreateChapter("Second Chapter", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := proj.RenameScene(ch2, 1, "Harbor Watch"); err != nil {
+			t.Fatal(err)
+		}
+		m.forceReloadSnapshot()
+
+		// Deliberately set ViewOutline with SceneIdx=0 and OutlineIdx=1 (Chapter 2, Scene 1).
+		m.state.View = ViewOutline
+		m.state.SceneIdx = 0
+		m.state.OutlineIdx = 1
+
+		// Prompt prefill must reflect OutlineIdx (Chapter 2), not SceneIdx (Chapter 1).
+		m.beginPrompt(PromptRenameChapter)
+		if m.promptInput.Value() != "Second Chapter" {
+			t.Fatalf("ViewOutline PromptRenameChapter prefill = %q, want %q",
+				m.promptInput.Value(), "Second Chapter")
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+		m.beginPrompt(PromptRenameScene)
+		if m.promptInput.Value() != "Harbor Watch" {
+			t.Fatalf("ViewOutline PromptRenameScene prefill = %q, want %q",
+				m.promptInput.Value(), "Harbor Watch")
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+		// :rename and :rename-scene target OutlineIdx=1 and preserve both SceneIdx=0 and OutlineIdx=1.
+		if !m.ExecuteJump(":rename Second Renamed") {
+			t.Fatal("expected :rename in ViewOutline to succeed")
+		}
+		if m.State().SceneIdx != 0 || m.State().OutlineIdx != 1 {
+			t.Fatalf("after ViewOutline :rename: SceneIdx=%d OutlineIdx=%d, want 0/1",
+				m.State().SceneIdx, m.State().OutlineIdx)
+		}
+		if !m.ExecuteJump(":rename-scene Night Watch") {
+			t.Fatal("expected :rename-scene in ViewOutline to succeed")
+		}
+		if m.State().SceneIdx != 0 || m.State().OutlineIdx != 1 {
+			t.Fatalf("after ViewOutline :rename-scene: SceneIdx=%d OutlineIdx=%d, want 0/1",
+				m.State().SceneIdx, m.State().OutlineIdx)
+		}
+
+		// :new-scene inserts into Chapter 2 (OutlineIdx=1), not Chapter 1 (SceneIdx=0).
+		if !m.ExecuteJump(":new-scene After Night Watch") {
+			t.Fatal("expected :new-scene in ViewOutline to succeed")
+		}
+		if m.snap.Scenes[m.State().SceneIdx].ChapterID != ch2 ||
+			m.snap.Scenes[m.State().SceneIdx].Scene.Title != "After Night Watch" {
+			t.Fatalf("ViewOutline :new-scene targeted wrong chapter: %+v", m.snap.Scenes[m.State().SceneIdx])
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+		// :new-chapter from ViewOutline with SceneIdx=0, OutlineIdx=2 (Ch 2.2) inserts AFTER Chapter 2 (as Ch 3).
+		m.state.View = ViewOutline
+		m.state.SceneIdx = 0
+		m.state.OutlineIdx = 2
+		if !m.ExecuteJump(":new-chapter Third Chapter") {
+			t.Fatal("expected :new-chapter in ViewOutline to succeed")
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+		reopened, err := storage.OpenProject(proj.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chapters, err := reopened.LoadAllChapters()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(chapters) != 3 || chapters[1].Title != "Second Renamed" ||
+			chapters[1].Scenes[0].Title != "Night Watch" ||
+			chapters[2].Title != "Third Chapter" {
+			t.Fatalf("unexpected chapter structure after ViewOutline ops: [%q, %q (%q), %q]",
+				chapters[0].Title, chapters[1].Title, chapters[1].Scenes[0].Title, chapters[2].Title)
+		}
+	})
 }

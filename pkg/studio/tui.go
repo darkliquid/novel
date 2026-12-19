@@ -980,6 +980,12 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 		return m.beginPrompt(PromptAddComment), true
 	case actionNewScene:
 		return m.beginPrompt(PromptNewScene), true
+	case actionNewChapter:
+		return m.beginPrompt(PromptNewChapter), true
+	case actionRenameChapter:
+		return m.beginPrompt(PromptRenameChapter), true
+	case actionRenameScene:
+		return m.beginPrompt(PromptRenameScene), true
 	case actionNewNote:
 		return m.beginPrompt(PromptNewNote), true
 	case actionLinkAsset:
@@ -1242,6 +1248,12 @@ func (m *Model) handleEditAndCreationKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			return m.beginNewItemPrompt(), true
 		}
 		return m.executeActionID(actionNewScene), true
+	case key.Matches(msg, m.keys.NewChapter):
+		return m.executeActionID(actionNewChapter), true
+	case key.Matches(msg, m.keys.RenameChapter):
+		return m.executeActionID(actionRenameChapter), true
+	case key.Matches(msg, m.keys.RenameScene):
+		return m.executeActionID(actionRenameScene), true
 	case key.Matches(msg, m.keys.AddComment) && m.state.View == ViewManuscript:
 		return m.executeActionID(actionAddComment), true
 	case key.Matches(msg, m.keys.ResolveComment) && m.state.View == ViewManuscript:
@@ -1875,6 +1887,12 @@ func colonStructureActionID(q string) (string, bool) {
 		return actionDraftScene, true
 	case "new-scene":
 		return actionNewScene, true
+	case "new-chapter":
+		return actionNewChapter, true
+	case "rename", "rename-chapter":
+		return actionRenameChapter, true
+	case "rename-scene":
+		return actionRenameScene, true
 	case "new-note":
 		return actionNewNote, true
 	case "link-asset":
@@ -1955,6 +1973,9 @@ func (m *Model) applyJumpQuery(raw string) (tea.Cmd, bool) {
 		m.state.StatusBanner = "theme:" + DeriveThemeColors(m.state.Theme).Preset
 		return nil, true
 	}
+	if cmd, handled := m.applyInlineStructureColonCommand(rawTrim, q); handled {
+		return cmd, true
+	}
 	if actionID, ok := colonCommandActionID(q); ok {
 		return m.executeActionID(actionID), true
 	}
@@ -1962,6 +1983,26 @@ func (m *Model) applyJumpQuery(raw string) (tea.Cmd, bool) {
 		return nil, false
 	}
 	return nil, m.applySceneJumpQuery(q)
+}
+
+func (m *Model) applyInlineStructureColonCommand(rawTrim, q string) (tea.Cmd, bool) {
+	switch {
+	case strings.HasPrefix(q, "new-scene "):
+		return m.submitNewScene(strings.TrimSpace(rawTrim[len("new-scene"):])), true
+	case strings.HasPrefix(q, "new-chapter "):
+		return m.submitNewChapter(strings.TrimSpace(rawTrim[len("new-chapter"):])), true
+	case strings.HasPrefix(q, "rename-chapter "):
+		m.submitRenameChapter(strings.TrimSpace(rawTrim[len("rename-chapter"):]))
+		return nil, true
+	case strings.HasPrefix(q, "rename-scene "):
+		m.submitRenameScene(strings.TrimSpace(rawTrim[len("rename-scene"):]))
+		return nil, true
+	case strings.HasPrefix(q, "rename "):
+		m.submitRenameChapter(strings.TrimSpace(rawTrim[len("rename"):]))
+		return nil, true
+	default:
+		return nil, false
+	}
 }
 
 func (m *Model) applySceneJumpQuery(q string) bool {
@@ -3126,8 +3167,8 @@ func (m *Model) executeCompareRef(rawRef string) {
 }
 
 func (m *Model) saveActiveRewriteDraft() {
-	if isFullSceneEditMode(m.state.EditMode) {
-		if m.commitSceneRewrite() {
+	if isManuscriptEditMode(m.state.EditMode) {
+		if m.commitManuscriptDraft() {
 			m.refreshRefPaneState(false)
 		}
 		return
