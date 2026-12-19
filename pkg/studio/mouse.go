@@ -474,6 +474,7 @@ func (m *Model) handleSubBarRowClick(x int, pal studioPalette) bool {
 }
 
 func (m *Model) toggleQuickReviewMode() {
+	m.exitVisualMode()
 	if m.state.View != ViewManuscript {
 		m.state.View = ViewManuscript
 		m.state.QuickReview = true
@@ -975,12 +976,18 @@ func (m *Model) handleSplitManuscriptClick(
 	}
 	if x < leftW {
 		wasFocused := m.state.FocusPane == PaneLeft
+		if !wasFocused {
+			m.exitVisualMode()
+		}
 		m.state.FocusPane = PaneLeft
 		m.handleReferenceBodyClick(x, relY, pal, leftW, innerHeight, wasFocused)
 		return true, true, nil
 	}
 	if x < leftW+splitGutterWidth {
 		return false, false, nil
+	}
+	if m.state.FocusPane != PaneRight {
+		m.exitVisualMode()
 	}
 	m.state.FocusPane = PaneRight
 	if m.state.DraftPaused && isSceneRewriteMode(m.state.EditMode) {

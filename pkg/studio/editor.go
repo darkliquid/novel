@@ -225,6 +225,7 @@ func (m *Model) beginManuscriptEdit(kind EditKind) tea.Cmd {
 	m.editorOriginal = initial
 	m.draftSceneID = sv.Scene.ID
 	m.confirmEscSingle = false
+	m.exitVisualMode()
 	m.clearEditorSelection()
 	m.editorMouseDragging = false
 	m.editor.SetValue(initial)
@@ -284,6 +285,7 @@ func (m *Model) beginSceneRewrite(clean bool) tea.Cmd {
 	m.editorOriginal = initial
 	m.draftSceneID = sv.Scene.ID
 	m.confirmEscSingle = false
+	m.exitVisualMode()
 	m.clearEditorSelection()
 	m.editorMouseDragging = false
 	m.editor.SetValue(initial)
@@ -397,6 +399,9 @@ func (m *Model) commitSceneRewrite() bool {
 	m.ensureSessionSnapshot(proj)
 	_, _ = snapshot.SaveChapterVersion(proj, sv.ChapterID, "studio-rewrite")
 
+	beforeScenes := cloneScenesDeep(scenes)
+	beforeHash := ch.ContentHash
+	beforeParaIdx := m.state.ParaIdx
 	beforePlain := ch.Scenes[scenePos].PlainText
 	ch.Scenes[scenePos].Paragraphs = parsedParas
 	ch.Scenes[scenePos].PlainText = joinParagraphsPlain(parsedParas)
@@ -404,7 +409,8 @@ func (m *Model) commitSceneRewrite() bool {
 	ch.Scenes[scenePos].WordCount = storage.CountWords(ch.Scenes[scenePos].PlainText)
 	scenes[scenePos] = ch.Scenes[scenePos]
 
-	if _, err := proj.SaveChapter(ch.ID, scenes); err != nil {
+	afterHash, err := proj.SaveChapter(ch.ID, scenes)
+	if err != nil {
 		m.state.StatusBanner = "save failed: " + err.Error()
 		return false
 	}
@@ -420,6 +426,23 @@ func (m *Model) commitSceneRewrite() bool {
 		"studio",
 		attribution.ModeHuman,
 	)
+
+	afterParaIdx := 0
+	if len(parsedParas) > 0 {
+		afterParaIdx = clampIndex(beforeParaIdx, len(parsedParas))
+	}
+	m.manuscriptUndo.push(manuscriptUndoEntry{
+		chapterID:     ch.ID,
+		sceneID:       ch.Scenes[scenePos].ID,
+		sceneInChap:   sv.Scene.SceneInChap,
+		beforeScenes:  beforeScenes,
+		afterScenes:   cloneScenesDeep(scenes),
+		beforeHash:    beforeHash,
+		afterHash:     afterHash,
+		beforeParaIdx: beforeParaIdx,
+		afterParaIdx:  afterParaIdx,
+		label:         "rewrite",
+	})
 
 	m.editor.Blur()
 	m.editor.Placeholder = ""
@@ -836,6 +859,9 @@ func (m *Model) saveManuscriptEdit() {
 		m.state.StatusBanner = "scene not found on disk"
 		return
 	}
+	beforeScenes := cloneScenesDeep(scenes)
+	beforeHash := ch.ContentHash
+	beforeParaIdx := m.state.ParaIdx
 	beforePlain := ch.Scenes[scenePos].PlainText
 	updatedParas, nextParaIdx := applyParagraphSplice(
 		ch.Scenes[scenePos].Paragraphs, m.state.ParaIdx, m.state.EditMode, parsedParas,
@@ -846,7 +872,8 @@ func (m *Model) saveManuscriptEdit() {
 	ch.Scenes[scenePos].WordCount = storage.CountWords(ch.Scenes[scenePos].PlainText)
 	scenes[scenePos] = ch.Scenes[scenePos]
 
-	if _, err := proj.SaveChapter(ch.ID, scenes); err != nil {
+	afterHash, err := proj.SaveChapter(ch.ID, scenes)
+	if err != nil {
 		m.state.StatusBanner = "save failed: " + err.Error()
 		return
 	}
@@ -856,6 +883,18 @@ func (m *Model) saveManuscriptEdit() {
 	_, _ = attribution.RecordDiff(
 		proj, sv.Scene.ID, beforePlain, ch.Scenes[scenePos].PlainText, author, "studio", attribution.ModeHuman,
 	)
+	m.manuscriptUndo.push(manuscriptUndoEntry{
+		chapterID:     ch.ID,
+		sceneID:       ch.Scenes[scenePos].ID,
+		sceneInChap:   sv.Scene.SceneInChap,
+		beforeScenes:  beforeScenes,
+		afterScenes:   cloneScenesDeep(scenes),
+		beforeHash:    beforeHash,
+		afterHash:     afterHash,
+		beforeParaIdx: beforeParaIdx,
+		afterParaIdx:  nextParaIdx,
+		label:         "edit",
+	})
 	m.forceReloadSnapshot()
 	m.state.SceneIdx = clampIndex(sIdx, len(m.snap.Scenes))
 	m.state.OutlineIdx = m.state.SceneIdx

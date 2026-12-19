@@ -609,25 +609,35 @@ func refOptsFromState(snap *DataSnapshot, st ViewState, focused bool) RefPaneRen
 			mentionsByPara = resolveBaselineMentions(snap.Graph, nil, resolved.Scene.Paragraphs)
 		}
 	}
+	var selRange [2]int
+	hasSelRange := false
+	if focused && st.RefTab == RefTabProse && resolved.HasScene {
+		if s, e, ok := visualSelectionRange(st, true, len(resolved.Scene.Paragraphs)); ok {
+			selRange = [2]int{s, e}
+			hasSelRange = true
+		}
+	}
 	return RefPaneRenderOpts{
-		Tab:            st.RefTab,
-		Resolved:       resolved,
-		LivePlain:      activeLivePlain(snap, st),
-		ZenMode:        st.ZenMode,
-		DiffEnabled:    st.RefDiff,
-		AutoSync:       st.RefAutoSync,
-		ScrollOffset:   st.RefScrollOffset,
-		FeedbackIdx:    st.RefFeedbackIdx,
-		ParaIdx:        st.RefParaIdx,
-		ColumnWidth:    st.ColumnWidth,
-		Layers:         st.Layers,
-		MentionsByPara: mentionsByPara,
-		Filter:         st.RefFilter,
-		Filtered:       st.RefFiltered,
-		Focused:        focused,
-		SceneIdx:       st.SceneIdx,
-		ActiveDarlings: activeDarlings,
-		OtherDarlings:  otherDarlings,
+		Tab:              st.RefTab,
+		Resolved:         resolved,
+		LivePlain:        activeLivePlain(snap, st),
+		ZenMode:          st.ZenMode,
+		DiffEnabled:      st.RefDiff,
+		AutoSync:         st.RefAutoSync,
+		ScrollOffset:     st.RefScrollOffset,
+		FeedbackIdx:      st.RefFeedbackIdx,
+		ParaIdx:          st.RefParaIdx,
+		ColumnWidth:      st.ColumnWidth,
+		Layers:           st.Layers,
+		MentionsByPara:   mentionsByPara,
+		Filter:           st.RefFilter,
+		Filtered:         st.RefFiltered,
+		Focused:          focused,
+		SceneIdx:         st.SceneIdx,
+		ActiveDarlings:   activeDarlings,
+		OtherDarlings:    otherDarlings,
+		HasSelectedRange: hasSelRange,
+		SelectedRange:    selRange,
 	}
 }
 
@@ -1982,13 +1992,18 @@ func buildManuscriptProseLines(
 		return nil, 0, 0, nil
 	}
 	pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
+	selStart, selEnd, hasSel := visualSelectionRange(st, false, len(sv.Scene.Paragraphs))
+	if hasSel && isSplitLayoutActive(st, st.Width) && st.FocusPane == PaneLeft {
+		hasSel = false
+	}
 	var allLines []string
 	spans := make([]paraLineSpan, 0, len(sv.Scene.Paragraphs))
 	activeStart, activeEnd := 0, 0
 	for i, p := range sv.Scene.Paragraphs {
 		active := i == pCursor
+		selected := hasSel && i >= selStart && i <= selEnd
 		block := strings.TrimRight(
-			renderManuscriptPara(pal, sv, p, active, st, proseWidth, sideAnnotations), "\n",
+			renderManuscriptPara(pal, sv, p, active, selected, st, proseWidth, sideAnnotations), "\n",
 		)
 		pLines := strings.Split(block, "\n")
 		if sideAnnotations {
@@ -2149,6 +2164,7 @@ func renderManuscriptPara(
 	sv SceneViewData,
 	p core.Paragraph,
 	active bool,
+	selected bool,
 	st ViewState,
 	proseWidth int,
 	sideAnnotations bool,
@@ -2164,6 +2180,7 @@ func renderManuscriptPara(
 	pLines := renderProseParagraphBlock(pal, proseBlockOpts{
 		Paragraph:     p,
 		Active:        active,
+		Selected:      selected,
 		ProseWidth:    proseWidth,
 		Mentions:      mentions,
 		HighlightText: highlight,

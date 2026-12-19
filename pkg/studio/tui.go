@@ -102,6 +102,7 @@ type Model struct {
 	sessionSnapTaken      bool
 	media                 *mediaCache
 	clipboard             ClipboardProvider
+	manuscriptUndo        manuscriptUndoStack
 }
 
 func resolveModelPreset(snap *DataSnapshot, opts Options) string {
@@ -424,6 +425,12 @@ func (m *Model) handlePasteMsg(ev tea.PasteMsg) (tea.Model, tea.Cmd) {
 		m.syncJumpState()
 		return m, cmd
 	default:
+		if m.state.View == ViewManuscript && !m.isRefPaneFocused() &&
+			!m.state.AssetPreviewOpen && !m.confirmDiscard &&
+			!m.isReviewMode() && !m.state.ShowFullHelp &&
+			len(m.state.LeaderPrefix) == 0 && m.state.EditMode == EditNone {
+			return m, m.pasteTextIntoManuscript(clean, false)
+		}
 		return m, nil
 	}
 }
@@ -754,6 +761,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.syncMode()
 		return m, cmd
 	}
+	if m.isVisualMode() {
+		cmd := m.handleVisualModeKey(msg)
+		m.syncMode()
+		return m, cmd
+	}
 	cmd, handled := m.handleNormalKey(msg)
 	if !handled {
 		if hint, ok := m.keys.RetiredClassicHint(msg.String()); ok {
@@ -789,6 +801,7 @@ func (m *Model) handleSingleLineInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cm
 func (m *Model) shouldStartLeader(msg tea.KeyPressMsg) bool {
 	return m.keys.LeaderKey != "" &&
 		!m.isReviewMode() &&
+		!m.isVisualMode() &&
 		normalizeKeyToken(msg.String()) == m.keys.LeaderKey &&
 		m.keys.HasLeaderPrefix([]string{m.keys.LeaderKey})
 }
@@ -955,14 +968,21 @@ func (m *Model) executeRewriteAction(id string) (tea.Cmd, bool) {
 	switch id {
 	case actionFocusLeft:
 		if isSplitLayoutActive(m.state, m.state.Width) {
+			if m.state.FocusPane != PaneLeft {
+				m.exitVisualMode()
+			}
 			m.state.FocusPane = PaneLeft
 		}
 	case actionFocusRight:
 		if isSplitLayoutActive(m.state, m.state.Width) {
+			if m.state.FocusPane != PaneRight {
+				m.exitVisualMode()
+			}
 			m.state.FocusPane = PaneRight
 		}
 	case actionTogglePaneFocus:
 		if m.state.View == ViewManuscript && isSplitLayoutActive(m.state, m.state.Width) {
+			m.exitVisualMode()
 			if m.state.FocusPane == PaneLeft {
 				m.state.FocusPane = PaneRight
 			} else {
@@ -1024,6 +1044,7 @@ func (m *Model) executeLayerOrToggleAction(id string) bool {
 	case actionToggleZen:
 		m.toggleZenMode()
 	case actionToggleSpine:
+		m.exitVisualMode()
 		m.state.SpineOpen = !m.state.SpineOpen
 		if m.state.SpineOpen && m.state.SplitOpen {
 			m.state.SplitOpen = false
@@ -1143,6 +1164,32 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 		m.broadcastFocus()
 		return nil, true
 	default:
+		return m.executeClipboardOrUndoAction(id)
+	}
+}
+
+func (m *Model) executeClipboardOrUndoAction(id string) (tea.Cmd, bool) {
+	switch id {
+	case actionEnterVisual:
+		m.enterOrToggleVisualMode()
+		return nil, true
+	case actionYankPara:
+		return m.yankActiveSelection(), true
+	case actionYankScene:
+		return m.yankActiveSceneOrNote(), true
+	case actionCutPara:
+		return m.cutActiveSelection(), true
+	case actionPasteBelow:
+		return m.pasteIntoManuscript(false), true
+	case actionPasteAbove:
+		return m.pasteIntoManuscript(true), true
+	case actionUndoEdit:
+		m.undoManuscriptEdit()
+		return nil, true
+	case actionRedoEdit:
+		m.redoManuscriptEdit()
+		return nil, true
+	default:
 		return nil, false
 	}
 }
@@ -1216,6 +1263,7 @@ func movementForActionID(id string) (int, moveScope, bool) {
 }
 
 func (m *Model) setView(v ViewMode) {
+	m.exitVisualMode()
 	m.state.View = v
 	if v != ViewManuscript {
 		m.state.QuickReview = false
@@ -1365,6 +1413,31 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return m.handleLayoutAndScrollKey(msg)
 }
 
+func (m *Model) handleClipboardAndUndoKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	inLiveManuscript := m.state.View == ViewManuscript && !m.isRefPaneFocused()
+	switch {
+	case key.Matches(msg, m.keys.EnterVisual):
+		return m.executeActionID(actionEnterVisual), true
+	case key.Matches(msg, m.keys.YankPara) && (inLiveManuscript || m.state.View == ViewBible):
+		return m.executeActionID(actionYankPara), true
+	case key.Matches(msg, m.keys.YankScene) &&
+		(m.state.View == ViewManuscript || m.state.View == ViewReference || m.state.View == ViewBible):
+		return m.executeActionID(actionYankScene), true
+	case key.Matches(msg, m.keys.CutPara) && inLiveManuscript:
+		return m.executeActionID(actionCutPara), true
+	case key.Matches(msg, m.keys.PasteBelow) && inLiveManuscript:
+		return m.executeActionID(actionPasteBelow), true
+	case key.Matches(msg, m.keys.PasteAbove) && inLiveManuscript:
+		return m.executeActionID(actionPasteAbove), true
+	case key.Matches(msg, m.keys.UndoEdit) && inLiveManuscript:
+		return m.executeActionID(actionUndoEdit), true
+	case key.Matches(msg, m.keys.RedoEdit) && inLiveManuscript:
+		return m.executeActionID(actionRedoEdit), true
+	default:
+		return nil, false
+	}
+}
+
 func (m *Model) stepTaggedParagraph(dir int, filterTag core.ReviewTag) {
 	scIdx, pIdx, tag, ok := m.snap.NextTaggedParagraph(m.state.SceneIdx, m.state.ParaIdx, dir, filterTag)
 	if !ok {
@@ -1401,6 +1474,9 @@ func (m *Model) toggleZenMode() {
 }
 
 func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if cmd, handled := m.handleClipboardAndUndoKey(msg); handled {
+		return cmd, true
+	}
 	switch {
 	case m.state.View == ViewManuscript && isSplitLayoutActive(m.state, m.state.Width) &&
 		key.Matches(msg, m.keys.TogglePaneFocus):
@@ -1796,6 +1872,7 @@ func (m *Model) stepChapter(delta int) {
 	if len(m.snap.Scenes) == 0 {
 		return
 	}
+	m.exitVisualMode()
 	cur := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	curChap := m.snap.Scenes[cur].ChapterNum
 	if delta > 0 {
@@ -1824,6 +1901,7 @@ func (m *Model) stepAct(delta int) {
 	if len(m.snap.Scenes) == 0 {
 		return
 	}
+	m.exitVisualMode()
 	cur := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	curAct := m.snap.Scenes[cur].ActNum
 	if delta > 0 {
@@ -1879,6 +1957,7 @@ func (m *Model) jumpToSceneIndex(sceneIdx, paraIdx int) bool {
 		m.state.StatusBanner = dirtyRewriteGuardBanner
 		return false
 	}
+	m.exitVisualMode()
 	sceneChanged := idx != m.state.SceneIdx
 	m.state.SceneIdx = idx
 	m.state.OutlineIdx = idx
@@ -2013,6 +2092,29 @@ func colonRewriteActionID(q string) (string, bool) {
 		return actionSaveDraft, true
 	case "q!":
 		return actionDiscardDraft, true
+	default:
+		return colonBufferActionID(q)
+	}
+}
+
+func colonBufferActionID(q string) (string, bool) {
+	switch q {
+	case "visual":
+		return actionEnterVisual, true
+	case "yank":
+		return actionYankPara, true
+	case "yank-scene":
+		return actionYankScene, true
+	case "cut":
+		return actionCutPara, true
+	case "paste":
+		return actionPasteBelow, true
+	case "paste-above":
+		return actionPasteAbove, true
+	case "undo":
+		return actionUndoEdit, true
+	case "redo":
+		return actionRedoEdit, true
 	default:
 		return "", false
 	}
@@ -2206,6 +2308,7 @@ func (m *Model) stepScene(delta int) {
 		m.state.StatusBanner = dirtyRewriteGuardBanner
 		return
 	}
+	m.exitVisualMode()
 	m.state.SceneIdx = next
 	m.state.OutlineIdx = next
 	m.state.ParaIdx = 0
@@ -2536,6 +2639,7 @@ func (m *Model) syncExternal() bool {
 	}
 	if diskStamp != m.snap.DiskStamp {
 		m.reloadAndRefreshRef(false)
+		m.pruneStaleManuscriptUndo("")
 		changed = true
 	}
 	if !m.state.Follow {
@@ -3096,6 +3200,7 @@ func (m *Model) toggleSplitPane() {
 }
 
 func (m *Model) openSplitPane() {
+	m.exitVisualMode()
 	m.state.View = ViewManuscript
 	if m.state.Width < minSplitWidth {
 		m.state.StatusBanner = fmt.Sprintf("split requires terminal width >= %d", minSplitWidth)
@@ -3111,6 +3216,7 @@ func (m *Model) openSplitPane() {
 }
 
 func (m *Model) closeSplitPane() {
+	m.exitVisualMode()
 	m.state.SplitOpen = false
 	m.state.FocusPane = PaneRight
 	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
@@ -3181,6 +3287,7 @@ func (m *Model) toggleRefAutoSync() {
 }
 
 func (m *Model) cycleRefBaseline(dir int) {
+	m.exitVisualMode()
 	var proj *storage.Project
 	if m.snap != nil {
 		proj = m.snap.Project
@@ -3194,6 +3301,9 @@ func (m *Model) cycleRefBaseline(dir int) {
 }
 
 func (m *Model) setRefTab(tab RefTab) {
+	if tab != RefTabProse {
+		m.exitVisualMode()
+	}
 	m.state.RefTab = tab
 	m.state.RefScrollOffset = 0
 	m.state.StatusBanner = ""
@@ -3210,6 +3320,7 @@ func (m *Model) setRefTab(tab RefTab) {
 }
 
 func (m *Model) executeCompareRef(rawRef string) {
+	m.exitVisualMode()
 	m.state.RefBaseline = ParseBaselineRef(rawRef)
 	if m.state.View == ViewManuscript && !m.state.SplitOpen && m.state.Width >= minSplitWidth {
 		m.state.SplitOpen = true

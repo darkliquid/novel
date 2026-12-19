@@ -28,11 +28,14 @@ type proseBuildOpts struct {
 	HighlightText    string
 	DiffTokensByPara [][]DiffToken
 	RemovedStyle     lipgloss.Style
+	SelectedRange    [2]int
+	HasSelectedRange bool
 }
 
 type proseBlockOpts struct {
 	Paragraph     core.Paragraph
 	Active        bool
+	Selected      bool
 	ProseWidth    int
 	Mentions      []linker.Mention
 	MaskSpans     []lofi.ByteSpan
@@ -84,7 +87,7 @@ func resolveBaselineMentions(
 func renderProseParagraphBlock(pal studioPalette, opts proseBlockOpts) []string {
 	gutter := "  "
 	proseStyle := pal.prose
-	if opts.Active {
+	if opts.Active || opts.Selected {
 		gutter = pal.cursorBar.Render("▌ ")
 		proseStyle = pal.proseActive
 	}
@@ -107,7 +110,14 @@ func renderProseParagraphBlock(pal studioPalette, opts proseBlockOpts) []string 
 		body = proseStyle.Width(w).Render(renderedText)
 	}
 	joined := strings.TrimRight(lipgloss.JoinHorizontal(lipgloss.Top, gutter, body), "\n")
-	return strings.Split(joined, "\n")
+	lines := strings.Split(joined, "\n")
+	if opts.Selected {
+		rowW := w + proseGutterWidth
+		for i, line := range lines {
+			lines[i] = paintSurfaceRow(line, pal.colors.BgSelected, rowW)
+		}
+	}
+	return lines
 }
 
 func buildProseParagraphLines(pal studioPalette, opts proseBuildOpts) ([]string, []paraLineSpan) {
@@ -125,10 +135,12 @@ func buildProseParagraphLines(pal studioPalette, opts proseBuildOpts) ([]string,
 		if useDiff {
 			diffTokens = opts.DiffTokensByPara[i]
 		}
+		selected := opts.HasSelectedRange && i >= opts.SelectedRange[0] && i <= opts.SelectedRange[1]
 		startLine := len(allLines)
 		pLines := renderProseParagraphBlock(pal, proseBlockOpts{
 			Paragraph:     p,
 			Active:        opts.ActiveIdx >= 0 && i == opts.ActiveIdx,
+			Selected:      selected,
 			ProseWidth:    opts.ProseWidth,
 			Mentions:      opts.MentionsByPara[i],
 			MaskSpans:     opts.MaskSpansByPara[i],
