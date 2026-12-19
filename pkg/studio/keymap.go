@@ -133,6 +133,33 @@ const (
 	actionEditorDeleteWordBack = "editor_delete_word_back"
 	actionEditorDeleteWordFwd  = "editor_delete_word_fwd"
 
+	actionEnterVisual               = "enter_visual"
+	actionYankPara                  = "yank_paragraph"
+	actionYankScene                 = "yank_scene"
+	actionCutPara                   = "cut_paragraph"
+	actionPasteBelow                = "paste_below"
+	actionPasteAbove                = "paste_above"
+	actionUndoEdit                  = "undo_edit"
+	actionRedoEdit                  = "redo_edit"
+	actionEditorSelectLeft          = "editor_select_left"
+	actionEditorSelectRight         = "editor_select_right"
+	actionEditorSelectUp            = "editor_select_up"
+	actionEditorSelectDown          = "editor_select_down"
+	actionEditorSelectWordLeft      = "editor_select_word_left"
+	actionEditorSelectWordRight     = "editor_select_word_right"
+	actionEditorSelectSentenceLeft  = "editor_select_sentence_left"
+	actionEditorSelectSentenceRight = "editor_select_sentence_right"
+	actionEditorSelectParaUp        = "editor_select_para_up"
+	actionEditorSelectParaDown      = "editor_select_para_down"
+	actionEditorSelectLineStart     = "editor_select_line_start"
+	actionEditorSelectLineEnd       = "editor_select_line_end"
+	actionEditorSelectAll           = "editor_select_all"
+	actionEditorCopy                = "editor_copy"
+	actionEditorCut                 = "editor_cut"
+	actionEditorPaste               = "editor_paste"
+	actionEditorUndo                = "editor_undo"
+	actionEditorRedo                = "editor_redo"
+
 	catCore       = "Core"
 	catPalette    = "Palette"
 	catNavigation = "Navigation"
@@ -280,6 +307,33 @@ type studioKeyMap struct {
 	Help                 key.Binding
 	Quit                 key.Binding
 
+	EnterVisual               key.Binding
+	YankPara                  key.Binding
+	YankScene                 key.Binding
+	CutPara                   key.Binding
+	PasteBelow                key.Binding
+	PasteAbove                key.Binding
+	UndoEdit                  key.Binding
+	RedoEdit                  key.Binding
+	EditorSelectLeft          key.Binding
+	EditorSelectRight         key.Binding
+	EditorSelectUp            key.Binding
+	EditorSelectDown          key.Binding
+	EditorSelectWordLeft      key.Binding
+	EditorSelectWordRight     key.Binding
+	EditorSelectSentenceLeft  key.Binding
+	EditorSelectSentenceRight key.Binding
+	EditorSelectParaUp        key.Binding
+	EditorSelectParaDown      key.Binding
+	EditorSelectLineStart     key.Binding
+	EditorSelectLineEnd       key.Binding
+	EditorSelectAll           key.Binding
+	EditorCopy                key.Binding
+	EditorCut                 key.Binding
+	EditorPaste               key.Binding
+	EditorUndo                key.Binding
+	EditorRedo                key.Binding
+
 	LeaderKey        string
 	Preset           string
 	HasLegacyAliases bool
@@ -329,8 +383,10 @@ func CanonicalActions() []ActionSpec {
 		rewriteActions(),
 		assetActions(),
 		commentNewBufferActions(),
+		clipboardAndUndoActions(),
 		reviewAndViewLocalActions(),
 		editorMotionActions(),
+		editorSelectionActions(),
 	)
 }
 
@@ -871,6 +927,115 @@ func editorMotionActions() []ActionSpec {
 	}
 }
 
+func clipboardAndUndoActions() []ActionSpec {
+	return []ActionSpec{
+		{
+			ID: actionEnterVisual, Category: catEditing, Title: "Visual Selection Mode",
+			Keywords:     actionKeywords("visual select range highlight paragraphs"),
+			Command:      ":visual",
+			ModalDefault: []string{"V"}, ClassicDef: []string{"V"},
+		},
+		{
+			ID: actionYankPara, Category: catBuffer, Title: "Yank Paragraph",
+			Keywords:     actionKeywords("copy yank clipboard paragraph selection"),
+			Command:      ":yank",
+			ModalDefault: []string{"y", "<leader> b y"}, ClassicDef: []string{"<leader> b y"},
+		},
+		{
+			ID: actionYankScene, Category: catBuffer, Title: "Yank Scene",
+			Keywords:     actionKeywords("copy yank clipboard full scene"),
+			Command:      ":yank-scene",
+			ModalDefault: []string{"Y", "<leader> b Y"}, ClassicDef: []string{"<leader> b Y"},
+		},
+		{
+			ID: actionCutPara, Category: catBuffer, Title: "Cut Paragraph",
+			Keywords:     actionKeywords("cut delete kill clipboard paragraph selection"),
+			Command:      ":cut",
+			ModalDefault: []string{"d", "x", "<leader> b d"}, ClassicDef: []string{"<leader> b d"},
+		},
+		{
+			ID: actionPasteBelow, Category: catBuffer, Title: "Paste Below",
+			Keywords:     actionKeywords("paste insert clipboard after below"),
+			Command:      ":paste",
+			ModalDefault: []string{"p", "<leader> b p"}, ClassicDef: []string{"<leader> b p"},
+		},
+		{
+			ID: actionPasteAbove, Category: catBuffer, Title: "Paste Above",
+			Keywords:     actionKeywords("paste insert clipboard before above"),
+			Command:      ":paste-above",
+			ModalDefault: []string{"P", "<leader> b P"}, ClassicDef: []string{"<leader> b P"},
+		},
+		{
+			ID: actionUndoEdit, Category: catBuffer, Title: "Undo Edit",
+			Keywords:     actionKeywords("undo revert history rollback"),
+			Command:      ":undo",
+			ModalDefault: []string{"u", "<leader> b u"}, ClassicDef: []string{"u"},
+		},
+		{
+			ID: actionRedoEdit, Category: catBuffer, Title: "Redo Edit",
+			Keywords:     actionKeywords("redo reapply history forward"),
+			Command:      ":redo",
+			ModalDefault: []string{"ctrl+r", "<leader> b R"}, ClassicDef: []string{"ctrl+r"},
+		},
+	}
+}
+
+func editorActionSpec(id, title, keywords string, keys ...string) ActionSpec {
+	return ActionSpec{
+		ID:           id,
+		Category:     catEditor,
+		Title:        title,
+		Keywords:     actionKeywords(keywords),
+		ModalDefault: keys,
+		ClassicDef:   slices.Clone(keys),
+	}
+}
+
+func editorSelectionActions() []ActionSpec {
+	return []ActionSpec{
+		editorActionSpec(actionEditorSelectLeft, "Select Left", "select highlight char left", "shift+left"),
+		editorActionSpec(actionEditorSelectRight, "Select Right", "select highlight char right", "shift+right"),
+		editorActionSpec(actionEditorSelectUp, "Select Up", "select highlight line up", "shift+up"),
+		editorActionSpec(actionEditorSelectDown, "Select Down", "select highlight line down", "shift+down"),
+		editorActionSpec(
+			actionEditorSelectWordLeft, "Select Word Left", "select highlight word back left", "alt+shift+left",
+		),
+		editorActionSpec(
+			actionEditorSelectWordRight, "Select Word Right", "select highlight word forward right", "alt+shift+right",
+		),
+		editorActionSpec(
+			actionEditorSelectSentenceLeft, "Select Sentence Left", "select highlight sentence back", "ctrl+shift+left",
+		),
+		editorActionSpec(
+			actionEditorSelectSentenceRight,
+			"Select Sentence Right",
+			"select highlight sentence forward",
+			"ctrl+shift+right",
+		),
+		editorActionSpec(
+			actionEditorSelectParaUp, "Select Paragraph Up", "select highlight paragraph previous up", "ctrl+shift+up",
+		),
+		editorActionSpec(
+			actionEditorSelectParaDown,
+			"Select Paragraph Down",
+			"select highlight paragraph next down",
+			"ctrl+shift+down",
+		),
+		editorActionSpec(
+			actionEditorSelectLineStart, "Select to Line Start", "select highlight line start home", "shift+home",
+		),
+		editorActionSpec(
+			actionEditorSelectLineEnd, "Select to Line End", "select highlight line end", "shift+end",
+		),
+		editorActionSpec(actionEditorSelectAll, "Select All", "select all buffer", "ctrl+a"),
+		editorActionSpec(actionEditorCopy, "Copy Selection", "copy clipboard selection", "ctrl+c"),
+		editorActionSpec(actionEditorCut, "Cut Selection", "cut clipboard selection", "ctrl+x"),
+		editorActionSpec(actionEditorPaste, "Paste Clipboard", "paste clipboard insert", "ctrl+v"),
+		editorActionSpec(actionEditorUndo, "Undo Editor Change", "undo editor history", "ctrl+z"),
+		editorActionSpec(actionEditorRedo, "Redo Editor Change", "redo editor history", "ctrl+y", "ctrl+shift+z"),
+	}
+}
+
 // DefaultKeybindings returns a copy of all canonical modal action IDs mapped to default keys.
 func DefaultKeybindings() map[string][]string {
 	return DefaultKeybindingsForPreset(KeymapPresetModal)
@@ -1131,6 +1296,13 @@ func bindKeyFields(k *studioKeyMap, overridden map[string]bool) {
 }
 
 func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
+	return slices.Concat(
+		coreKeyFieldTargets(k),
+		clipboardAndEditorKeyFieldTargets(k),
+	)
+}
+
+func coreKeyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 	return []keyFieldTarget{
 		{actionLeader, &k.Leader, "Space", "", "menus"},
 		{actionCommandPalette, &k.CommandPalette, "C-p", "C-p", "palette"},
@@ -1195,6 +1367,23 @@ func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 		{actionNewNote, &k.NewNote, "", "", "new note"},
 		{"add_comment", &k.AddComment, "C", "C", cmdNameComment},
 		{"resolve_comment", &k.ResolveComment, "R", "R", "resolve"},
+		{actionSearch, &k.Search, "/", "/", "search"},
+		{actionReload, &k.Reload, "r", "r", "reload"},
+		{actionHelp, &k.Help, "?", "?", "help"},
+		{actionQuit, &k.Quit, "q", "q", "quit"},
+	}
+}
+
+func clipboardAndEditorKeyFieldTargets(k *studioKeyMap) []keyFieldTarget {
+	return []keyFieldTarget{
+		{actionEnterVisual, &k.EnterVisual, "V", "V", "visual"},
+		{actionYankPara, &k.YankPara, "y", "", "yank"},
+		{actionYankScene, &k.YankScene, "Y", "", "yank scene"},
+		{actionCutPara, &k.CutPara, "d/x", "", "cut"},
+		{actionPasteBelow, &k.PasteBelow, "p", "", "paste below"},
+		{actionPasteAbove, &k.PasteAbove, "P", "", "paste above"},
+		{actionUndoEdit, &k.UndoEdit, "u", "u", "undo"},
+		{actionRedoEdit, &k.RedoEdit, "C-r", "C-r", "redo"},
 		{"editor_save", &k.EditorSave, "C-s", "C-s", "save"},
 		{"editor_cancel", &k.EditorCancel, "Esc", "Esc", "cancel"},
 		{actionEditorBold, &k.EditorBold, "C-b", "C-b", "bold"},
@@ -1207,10 +1396,24 @@ func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 		{actionEditorParaDown, &k.EditorParaDown, "C-↓", "C-↓", "para down"},
 		{actionEditorDeleteWordBack, &k.EditorDeleteWordBack, "M-Bksp/C-w", "M-Bksp/C-w", "del word back"},
 		{actionEditorDeleteWordFwd, &k.EditorDeleteWordFwd, "M-Del/M-d", "M-Del/M-d", "del word fwd"},
-		{actionSearch, &k.Search, "/", "/", "search"},
-		{actionReload, &k.Reload, "r", "r", "reload"},
-		{actionHelp, &k.Help, "?", "?", "help"},
-		{actionQuit, &k.Quit, "q", "q", "quit"},
+		{actionEditorSelectLeft, &k.EditorSelectLeft, "S-←", "S-←", "sel left"},
+		{actionEditorSelectRight, &k.EditorSelectRight, "S-→", "S-→", "sel right"},
+		{actionEditorSelectUp, &k.EditorSelectUp, "S-↑", "S-↑", "sel up"},
+		{actionEditorSelectDown, &k.EditorSelectDown, "S-↓", "S-↓", "sel down"},
+		{actionEditorSelectWordLeft, &k.EditorSelectWordLeft, "M-S-←", "M-S-←", "sel word left"},
+		{actionEditorSelectWordRight, &k.EditorSelectWordRight, "M-S-→", "M-S-→", "sel word right"},
+		{actionEditorSelectSentenceLeft, &k.EditorSelectSentenceLeft, "C-S-←", "C-S-←", "sel sent left"},
+		{actionEditorSelectSentenceRight, &k.EditorSelectSentenceRight, "C-S-→", "C-S-→", "sel sent right"},
+		{actionEditorSelectParaUp, &k.EditorSelectParaUp, "C-S-↑", "C-S-↑", "sel para up"},
+		{actionEditorSelectParaDown, &k.EditorSelectParaDown, "C-S-↓", "C-S-↓", "sel para down"},
+		{actionEditorSelectLineStart, &k.EditorSelectLineStart, "S-Home", "S-Home", "sel line start"},
+		{actionEditorSelectLineEnd, &k.EditorSelectLineEnd, "S-End", "S-End", "sel line end"},
+		{actionEditorSelectAll, &k.EditorSelectAll, "C-a", "C-a", "select all"},
+		{actionEditorCopy, &k.EditorCopy, "C-c", "C-c", "copy"},
+		{actionEditorCut, &k.EditorCut, "C-x", "C-x", "cut"},
+		{actionEditorPaste, &k.EditorPaste, "C-v", "C-v", "paste"},
+		{actionEditorUndo, &k.EditorUndo, "C-z", "C-z", "undo"},
+		{actionEditorRedo, &k.EditorRedo, "C-y/C-S-z", "C-y/C-S-z", "redo"},
 	}
 }
 
@@ -1429,8 +1632,23 @@ func inferLeaderGroupLabel(groupKey string, children []ActionSpec) string {
 }
 
 func shortWhichKeyLabel(sp ActionSpec) string {
-	if sp.ID == actionCommandPalette {
+	switch sp.ID {
+	case actionCommandPalette:
 		return catPalette
+	case actionYankPara:
+		return "Yank ¶"
+	case actionYankScene:
+		return "Yank Scene"
+	case actionCutPara:
+		return "Cut ¶"
+	case actionPasteBelow:
+		return "Paste Below"
+	case actionPasteAbove:
+		return "Paste Above"
+	case actionUndoEdit:
+		return "Undo"
+	case actionRedoEdit:
+		return "Redo"
 	}
 	if sp.Title != "" {
 		return sp.Title

@@ -28,6 +28,8 @@ const (
 	ModeReview
 	// ModeCommand is active when using the colon prompt, command palette, or search input.
 	ModeCommand
+	// ModeVisual is active when selecting one or more paragraphs for copy or cut.
+	ModeVisual
 
 	fuzzyScoreBaseMatch   = 10
 	fuzzyScoreConsecutive = 15
@@ -71,6 +73,8 @@ func (m StudioMode) Label() string {
 		return "REVIEW"
 	case ModeCommand:
 		return "COMMAND"
+	case ModeVisual:
+		return "VISUAL"
 	default:
 		return "NORMAL"
 	}
@@ -709,7 +713,8 @@ func isModalNonGlobalAction(actionID string) bool {
 	}
 	switch actionID {
 	case "filter_bible", "toggle_links", "toggle_corkboard", "back_note",
-		"next_link", "prev_link", "clear_tag", actionTogglePaneFocus:
+		"next_link", "prev_link", "clear_tag", actionTogglePaneFocus,
+		actionYankPara, actionCutPara, actionPasteBelow, actionPasteAbove:
 		return true
 	default:
 		return false

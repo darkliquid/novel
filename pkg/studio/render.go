@@ -202,6 +202,8 @@ type ViewState struct {
 	ShowFullHelp         bool
 	Layers               []DisplayLayer
 	QuickReview          bool
+	VisualActive         bool
+	VisualAnchorPara     int
 	ZenMode              bool
 	SpineOpen            bool
 	OutlineCorkboard     bool
@@ -392,6 +394,8 @@ func effectiveStudioMode(st ViewState) StudioMode {
 		return ModeCommand
 	case st.QuickReview && st.View == ViewManuscript:
 		return ModeReview
+	case st.VisualActive && (st.View == ViewManuscript || st.View == ViewReference):
+		return ModeVisual
 	case st.Mode != ModeNormal:
 		return st.Mode
 	default:
@@ -416,6 +420,8 @@ func renderModePill(pal studioPalette, mode StudioMode) string {
 		return pal.reviewActive.Render(label)
 	case ModeCommand:
 		return pal.widthBadge.Render(label)
+	case ModeVisual:
+		return pal.layerOn.Render(label)
 	case ModeNormal:
 		return pal.brand.Render(label)
 	default:
@@ -1228,6 +1234,7 @@ func buildModalCheatsheetModes(pal studioPalette, km studioKeyMap) []string {
 		pal.sectionHdr.Render("Modes"),
 		formatCheatsheetModeLine(pal, ModeNormal, strings.Join(normalParts, " · ")),
 		formatCheatsheetModeLine(pal, ModeInsert, editKey+" edit · o/O ¶ · Ctrl+S · Esc"),
+		formatCheatsheetModeLine(pal, ModeVisual, "V range · y copy · d/x cut · p/P paste · Esc"),
 		formatCheatsheetModeLine(pal, ModeReview, reviewKey+" mode · s/u/y tag · x clear"),
 		formatCheatsheetModeLine(pal, ModeCommand, cmdKey+" cmd/jump · "+searchKey+" search · "+paletteKey+" palette"),
 	}

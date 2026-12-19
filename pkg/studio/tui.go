@@ -527,6 +527,10 @@ func (m *Model) isReviewMode() bool {
 	return m.state.QuickReview && m.state.View == ViewManuscript
 }
 
+func (m *Model) isVisualMode() bool {
+	return m.state.VisualActive && (m.state.View == ViewManuscript || m.state.View == ViewReference)
+}
+
 func (m *Model) hasActiveSingleLineInput() bool {
 	return m.state.PromptMode != PromptNone ||
 		m.bibleFilterInput.Focused() ||
@@ -544,6 +548,8 @@ func (m *Model) syncMode() {
 		m.state.Mode = ModeCommand
 	case m.isReviewMode():
 		m.state.Mode = ModeReview
+	case m.isVisualMode():
+		m.state.Mode = ModeVisual
 	default:
 		m.state.Mode = ModeNormal
 	}
