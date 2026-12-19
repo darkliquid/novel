@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,21 +23,27 @@ import (
 const (
 	snapDirPerm  = 0o750
 	snapFilePerm = 0o640
+	snapMatter   = "matter"
 )
 
 // NEOSnapshotManifest matches NEO's snapshots/<dir>/snapshot.json schema.
 type NEOSnapshotManifest struct {
-	Version       int               `json:"v"`
-	At            string            `json:"at"`
-	Kind          string            `json:"kind"`
-	Title         string            `json:"title"`
-	ChapterOrder  []string          `json:"chapterOrder"`
-	ChapterTitles map[string]string `json:"chapterTitles"`
-	ChapterKinds  map[string]string `json:"chapterKinds"`
-	Hashes        map[string]string `json:"hashes"`
-	Words         map[string]int    `json:"words"`
-	Changed       []string          `json:"changed"`
-	Total         int               `json:"total"`
+	Version          int                             `json:"v"`
+	At               string                          `json:"at"`
+	Kind             string                          `json:"kind"`
+	Title            string                          `json:"title"`
+	ChapterOrder     []string                        `json:"chapterOrder"`
+	ChapterTitles    map[string]string               `json:"chapterTitles"`
+	ChapterKinds     map[string]string               `json:"chapterKinds"`
+	Hashes           map[string]string               `json:"hashes"`
+	Words            map[string]int                  `json:"words"`
+	Changed          []string                        `json:"changed"`
+	Total            int                             `json:"total"`
+	HasParatext      bool                            `json:"hasParatext,omitempty"`
+	FrontMatter      []core.MatterEntry              `json:"frontMatter,omitempty"`
+	BackMatter       []core.MatterEntry              `json:"backMatter,omitempty"`
+	ChapterEpigraphs map[string]core.ChapterEpigraph `json:"chapterEpigraphs,omitempty"`
+	MatterHashes     map[string]string               `json:"matterHashes,omitempty"`
 }
 
 // Info summarizes a created or listed snapshot.
@@ -92,18 +99,30 @@ func CreateSnapshot(proj *storage.Project, kind string) (Info, error) {
 		}
 	}
 
+	matterHashes, err := snapshotMatterFiles(proj, snapDir)
+	if err != nil {
+		return Info{}, err
+	}
+
 	manifest := NEOSnapshotManifest{
-		Version:       1,
-		At:            now.Format(time.RFC3339Nano),
-		Kind:          kind,
-		Title:         proj.Manifest.Title,
-		ChapterOrder:  proj.Manifest.ChapterOrder,
-		ChapterTitles: proj.Manifest.ChapterTitles,
-		ChapterKinds:  map[string]string{},
-		Hashes:        hashes,
-		Words:         words,
-		Changed:       changed,
-		Total:         total,
+		Version:          1,
+		At:               now.Format(time.RFC3339Nano),
+		Kind:             kind,
+		Title:            proj.Manifest.Title,
+		ChapterOrder:     proj.Manifest.ChapterOrder,
+		ChapterTitles:    proj.Manifest.ChapterTitles,
+		ChapterKinds:     map[string]string{},
+		Hashes:           hashes,
+		Words:            words,
+		Changed:          changed,
+		Total:            total,
+		HasParatext:      true,
+		FrontMatter:      proj.ListMatter(core.MatterFront),
+		BackMatter:       proj.ListMatter(core.MatterBack),
+		ChapterEpigraphs: snapshotChapterEpigraphs(proj),
+	}
+	if len(matterHashes) > 0 {
+		manifest.MatterHashes = matterHashes
 	}
 	mBytes, err := json.MarshalIndent(manifest, "", " ")
 	if err != nil {
@@ -163,7 +182,7 @@ func ListSnapshots(proj *storage.Project) ([]Info, error) {
 	return infos, nil
 }
 
-// RestoreSnapshot restores chapter files and chapter ordering from a named snapshot.
+// RestoreSnapshot restores chapter files, paratext, and manifest ordering from a named snapshot.
 func RestoreSnapshot(proj *storage.Project, snapshotName string) error {
 	snapDir := filepath.Join(proj.Root, "snapshots", snapshotName)
 	mBytes, err := os.ReadFile(filepath.Join(snapDir, "snapshot.json"))
@@ -174,6 +193,14 @@ func RestoreSnapshot(proj *storage.Project, snapshotName string) error {
 	if err := json.Unmarshal(mBytes, &m); err != nil {
 		return fmt.Errorf("snapshot: parse manifest: %w", err)
 	}
+
+	hasParatext := manifestHasParatext(m)
+	if hasParatext {
+		if err := validateParatextEntries(proj, m); err != nil {
+			return err
+		}
+	}
+
 	for _, chID := range m.ChapterOrder {
 		for _, ext := range []string{".html", ".md"} {
 			src := filepath.Join(snapDir, chID+ext)
@@ -187,12 +214,150 @@ func RestoreSnapshot(proj *storage.Project, snapshotName string) error {
 			}
 		}
 	}
+
+	if hasParatext {
+		if err := restoreParatextFiles(proj, snapDir, m); err != nil {
+			return err
+		}
+	}
+
 	proj.Manifest.ChapterOrder = m.ChapterOrder
 	if len(m.ChapterTitles) > 0 {
 		proj.Manifest.ChapterTitles = m.ChapterTitles
 	}
 	proj.Manifest.WordCount = m.Total
+	if hasParatext {
+		applyParatextManifest(proj, m)
+	}
 	return proj.SaveManifest()
+}
+
+func snapshotMatterFiles(proj *storage.Project, snapDir string) (map[string]string, error) {
+	entries := proj.ListMatter("")
+	hashes := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		src := proj.MatterPath(entry.ID)
+		if src == "" {
+			continue
+		}
+		data, err := os.ReadFile(src)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("snapshot: read matter %q: %w", entry.ID, err)
+		}
+		dst := filepath.Join(snapDir, snapMatter, filepath.Base(src))
+		if err := storage.WriteFileAtomic(dst, data, snapFilePerm); err != nil {
+			return nil, err
+		}
+		hashes[entry.ID] = fmt.Sprintf("%s:%d", storage.ContentHash(data), len(data))
+	}
+	return hashes, nil
+}
+
+func snapshotChapterEpigraphs(proj *storage.Project) map[string]core.ChapterEpigraph {
+	if proj == nil || proj.Manifest.Novel == nil || len(proj.Manifest.Novel.ChapterEpigraphs) == 0 {
+		return nil
+	}
+	return maps.Clone(proj.Manifest.Novel.ChapterEpigraphs)
+}
+
+func manifestHasParatext(m NEOSnapshotManifest) bool {
+	return m.HasParatext || len(m.FrontMatter) > 0 || len(m.BackMatter) > 0 || len(m.ChapterEpigraphs) > 0
+}
+
+func validateParatextEntries(proj *storage.Project, m NEOSnapshotManifest) error {
+	for _, entry := range m.FrontMatter {
+		if proj.MatterPath(entry.ID) == "" {
+			return fmt.Errorf("snapshot: invalid matter id %q", entry.ID)
+		}
+	}
+	for _, entry := range m.BackMatter {
+		if proj.MatterPath(entry.ID) == "" {
+			return fmt.Errorf("snapshot: invalid matter id %q", entry.ID)
+		}
+	}
+	return nil
+}
+
+func restoreParatextFiles(proj *storage.Project, snapDir string, m NEOSnapshotManifest) error {
+	expectedFiles := make(map[string]bool, len(m.FrontMatter)+len(m.BackMatter))
+	allEntries := make([]core.MatterEntry, 0, len(m.FrontMatter)+len(m.BackMatter))
+	allEntries = append(allEntries, m.FrontMatter...)
+	allEntries = append(allEntries, m.BackMatter...)
+
+	for _, entry := range allEntries {
+		for _, ext := range []string{".html", ".md"} {
+			fileName := entry.ID + ext
+			src := filepath.Join(snapDir, snapMatter, fileName)
+			data, readErr := os.ReadFile(src)
+			if readErr != nil {
+				if errors.Is(readErr, os.ErrNotExist) {
+					continue
+				}
+				return fmt.Errorf("snapshot: read matter %q: %w", entry.ID, readErr)
+			}
+			dst := filepath.Join(proj.Root, snapMatter, fileName)
+			if err := storage.WriteFileAtomic(dst, data, snapFilePerm); err != nil {
+				return err
+			}
+			expectedFiles[fileName] = true
+			break
+		}
+	}
+
+	return removeStaleMatterFiles(filepath.Join(proj.Root, snapMatter), expectedFiles)
+}
+
+func applyParatextManifest(proj *storage.Project, m NEOSnapshotManifest) {
+	if proj.Manifest.Novel == nil {
+		proj.Manifest.Novel = &core.NovelMeta{
+			ProseFormat: core.ProseFormatNEOHTML,
+			WritePolicy: core.WritePolicyAsk,
+		}
+	}
+	proj.Manifest.Novel.FrontMatter = cloneMatterEntries(m.FrontMatter)
+	proj.Manifest.Novel.BackMatter = cloneMatterEntries(m.BackMatter)
+	if len(m.ChapterEpigraphs) > 0 {
+		proj.Manifest.Novel.ChapterEpigraphs = maps.Clone(m.ChapterEpigraphs)
+	} else {
+		proj.Manifest.Novel.ChapterEpigraphs = nil
+	}
+}
+
+func removeStaleMatterFiles(matterDir string, expectedFiles map[string]bool) error {
+	dirEntries, err := os.ReadDir(matterDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("snapshot: read matter dir: %w", err)
+	}
+	for _, de := range dirEntries {
+		if de.IsDir() || expectedFiles[de.Name()] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(matterDir, de.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("snapshot: remove stale matter file %q: %w", de.Name(), err)
+		}
+	}
+	return nil
+}
+
+func cloneMatterEntries(entries []core.MatterEntry) []core.MatterEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]core.MatterEntry, len(entries))
+	for i, e := range entries {
+		if e.IncludeInTOC != nil {
+			v := *e.IncludeInTOC
+			e.IncludeInTOC = &v
+		}
+		out[i] = e
+	}
+	return out
 }
 
 // SaveChapterVersion saves a pre-edit version of a chapter under .novel/versions/<chapterID>/.

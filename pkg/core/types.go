@@ -259,19 +259,275 @@ func (c LocalConfig) EffectiveAuthor() string {
 
 // NovelMeta holds novel extensions embedded inside book.json under "novel".
 type NovelMeta struct {
-	ProseFormat   ProseFormat      `json:"proseFormat,omitempty"`
-	WritePolicy   WritePolicy      `json:"writePolicy,omitempty"`
-	ActiveOutline string           `json:"activeOutline,omitempty"`
-	SeriesRoot    string           `json:"seriesRoot,omitempty"` // Relative or absolute path to shared series/world root
-	Settings      []string         `json:"settings,omitempty"`   // Paths or @alias refs to shared settings
-	BookNumber    int              `json:"bookNumber,omitempty"` // 1-based book number within the series
-	Pitch         PitchInfo        `json:"pitch,omitzero"`
-	Goals         GoalsConfig      `json:"goals,omitzero"`
-	Embed         EmbedConfig      `json:"embed,omitzero"`
-	Beats         BeatsConfig      `json:"beats,omitzero"`
-	Sync          SyncConfig       `json:"sync,omitzero"`
-	ReviewSync    ReviewSyncConfig `json:"reviewSync,omitzero"`
-	EPUB          EPUBConfig       `json:"epub,omitzero"`
+	ProseFormat      ProseFormat                `json:"proseFormat,omitempty"`
+	WritePolicy      WritePolicy                `json:"writePolicy,omitempty"`
+	ActiveOutline    string                     `json:"activeOutline,omitempty"`
+	SeriesRoot       string                     `json:"seriesRoot,omitempty"` // Relative or absolute path to shared series/world root
+	Settings         []string                   `json:"settings,omitempty"`   // Paths or @alias refs to shared settings
+	BookNumber       int                        `json:"bookNumber,omitempty"` // 1-based book number within the series
+	Pitch            PitchInfo                  `json:"pitch,omitzero"`
+	Goals            GoalsConfig                `json:"goals,omitzero"`
+	Embed            EmbedConfig                `json:"embed,omitzero"`
+	Beats            BeatsConfig                `json:"beats,omitzero"`
+	Sync             SyncConfig                 `json:"sync,omitzero"`
+	ReviewSync       ReviewSyncConfig           `json:"reviewSync,omitzero"`
+	EPUB             EPUBConfig                 `json:"epub,omitzero"`
+	FrontMatter      []MatterEntry              `json:"frontMatter,omitempty"`
+	BackMatter       []MatterEntry              `json:"backMatter,omitempty"`
+	ChapterEpigraphs map[string]ChapterEpigraph `json:"chapterEpigraphs,omitempty"`
+}
+
+// MatterPlacement indicates whether a paratext section appears in front or back matter.
+type MatterPlacement string
+
+const (
+	MatterFront MatterPlacement = "front"
+	MatterBack  MatterPlacement = "back"
+)
+
+// MatterKind classifies standard front- and back-matter paratext sections.
+type MatterKind string
+
+const (
+	MatterCopyright        MatterKind = "copyright"
+	MatterDedication       MatterKind = "dedication"
+	MatterEpigraph         MatterKind = "epigraph"
+	MatterForeword         MatterKind = "foreword"
+	MatterPreface          MatterKind = "preface"
+	MatterIntroduction     MatterKind = "introduction"
+	MatterAuthorsNote      MatterKind = "authors_note"
+	MatterDramatisPersonae MatterKind = "dramatis_personae"
+	MatterAfterword        MatterKind = "afterword"
+	MatterAcknowledgments  MatterKind = "acknowledgments"
+	MatterAppendix         MatterKind = "appendix"
+	MatterGlossary         MatterKind = "glossary"
+	MatterAboutAuthor      MatterKind = "about_author"
+	MatterAlsoBy           MatterKind = "also_by"
+	MatterCustom           MatterKind = "custom"
+)
+
+// MatterEntry stores manifest metadata for a front- or back-matter section in book.json.
+type MatterEntry struct {
+	ID           string     `json:"id"`
+	Kind         MatterKind `json:"kind"`
+	Title        string     `json:"title,omitempty"`
+	Attribution  string     `json:"attribution,omitempty"`
+	IncludeInTOC *bool      `json:"includeInToc,omitempty"`
+}
+
+// ChapterEpigraph stores an optional epigraph quote displayed at the start of a chapter.
+type ChapterEpigraph struct {
+	Text        string `json:"text"`
+	Attribution string `json:"attribution,omitempty"`
+}
+
+// MatterSection represents a loaded front- or back-matter section and its parsed prose.
+type MatterSection struct {
+	ID           string          `json:"id"`
+	Placement    MatterPlacement `json:"placement"`
+	Kind         MatterKind      `json:"kind"`
+	Title        string          `json:"title"`
+	Attribution  string          `json:"attribution,omitempty"`
+	IncludeInTOC bool            `json:"includeInToc"`
+	PreTOC       bool            `json:"preToc"`
+	RawContent   string          `json:"rawContent"`
+	ContentHash  string          `json:"contentHash"`
+	WordCount    int             `json:"wordCount"`
+	Paragraphs   []Paragraph     `json:"paragraphs"`
+	HTML         string          `json:"html"`
+	PlainText    string          `json:"plainText"`
+}
+
+// AllMatterKinds returns all canonical MatterKind values in display order.
+func AllMatterKinds() []MatterKind {
+	return []MatterKind{
+		MatterCopyright,
+		MatterDedication,
+		MatterEpigraph,
+		MatterForeword,
+		MatterPreface,
+		MatterIntroduction,
+		MatterAuthorsNote,
+		MatterDramatisPersonae,
+		MatterAfterword,
+		MatterAcknowledgments,
+		MatterAppendix,
+		MatterGlossary,
+		MatterAboutAuthor,
+		MatterAlsoBy,
+		MatterCustom,
+	}
+}
+
+// ValidMatterKind reports whether k is a recognized MatterKind.
+func ValidMatterKind(k MatterKind) bool {
+	switch k {
+	case MatterCopyright,
+		MatterDedication,
+		MatterEpigraph,
+		MatterForeword,
+		MatterPreface,
+		MatterIntroduction,
+		MatterAuthorsNote,
+		MatterDramatisPersonae,
+		MatterAfterword,
+		MatterAcknowledgments,
+		MatterAppendix,
+		MatterGlossary,
+		MatterAboutAuthor,
+		MatterAlsoBy,
+		MatterCustom:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidMatterPlacement reports whether p is a recognized MatterPlacement.
+func ValidMatterPlacement(p MatterPlacement) bool {
+	switch p {
+	case MatterFront, MatterBack:
+		return true
+	default:
+		return false
+	}
+}
+
+// DefaultMatterPlacement returns the conventional front or back placement for k.
+func DefaultMatterPlacement(k MatterKind) MatterPlacement {
+	switch k {
+	case MatterAfterword,
+		MatterAcknowledgments,
+		MatterAppendix,
+		MatterGlossary,
+		MatterAboutAuthor,
+		MatterAlsoBy:
+		return MatterBack
+	case MatterCopyright,
+		MatterDedication,
+		MatterEpigraph,
+		MatterForeword,
+		MatterPreface,
+		MatterIntroduction,
+		MatterAuthorsNote,
+		MatterDramatisPersonae,
+		MatterCustom:
+		return MatterFront
+	default:
+		return MatterFront
+	}
+}
+
+// DefaultMatterTitle returns the default human-readable heading for k.
+func DefaultMatterTitle(k MatterKind) string {
+	switch k {
+	case MatterCopyright:
+		return "Copyright"
+	case MatterDedication:
+		return "Dedication"
+	case MatterEpigraph:
+		return "Epigraph"
+	case MatterForeword:
+		return "Foreword"
+	case MatterPreface:
+		return "Preface"
+	case MatterIntroduction:
+		return "Introduction"
+	case MatterAuthorsNote:
+		return "Author's Note"
+	case MatterDramatisPersonae:
+		return "Dramatis Personae"
+	case MatterAfterword:
+		return "Afterword"
+	case MatterAcknowledgments:
+		return "Acknowledgments"
+	case MatterAppendix:
+		return "Appendix"
+	case MatterGlossary:
+		return "Glossary"
+	case MatterAboutAuthor:
+		return "About the Author"
+	case MatterAlsoBy:
+		return "Also by the Author"
+	case MatterCustom:
+		return "Section"
+	default:
+		return "Section"
+	}
+}
+
+// IsPreTOCMatter reports whether a section appears before the Table of Contents.
+func IsPreTOCMatter(p MatterPlacement, k MatterKind) bool {
+	if p != MatterFront {
+		return false
+	}
+	switch k {
+	case MatterCopyright, MatterDedication, MatterEpigraph:
+		return true
+	case MatterForeword,
+		MatterPreface,
+		MatterIntroduction,
+		MatterAuthorsNote,
+		MatterDramatisPersonae,
+		MatterAfterword,
+		MatterAcknowledgments,
+		MatterAppendix,
+		MatterGlossary,
+		MatterAboutAuthor,
+		MatterAlsoBy,
+		MatterCustom:
+		return false
+	default:
+		return false
+	}
+}
+
+// EffectiveMatterIncludeInTOC resolves whether entry should appear in the Table of Contents.
+func EffectiveMatterIncludeInTOC(p MatterPlacement, entry MatterEntry) bool {
+	if entry.IncludeInTOC != nil {
+		return *entry.IncludeInTOC
+	}
+	return !IsPreTOCMatter(p, entry.Kind)
+}
+
+// MatterEPUBType returns the EPUB structural semantics (epub:type) value for a matter section.
+func MatterEPUBType(p MatterPlacement, k MatterKind) string {
+	switch k {
+	case MatterCopyright:
+		return "copyright-page"
+	case MatterDedication:
+		return "dedication"
+	case MatterEpigraph:
+		return "epigraph"
+	case MatterForeword:
+		return "foreword"
+	case MatterPreface:
+		return "preface"
+	case MatterIntroduction:
+		return "introduction"
+	case MatterAfterword:
+		return "afterword"
+	case MatterAcknowledgments:
+		return "acknowledgments"
+	case MatterAppendix:
+		return "appendix"
+	case MatterGlossary:
+		return "glossary"
+	case MatterAuthorsNote,
+		MatterDramatisPersonae,
+		MatterAboutAuthor,
+		MatterAlsoBy,
+		MatterCustom:
+		if p == MatterBack {
+			return "backmatter"
+		}
+		return "frontmatter"
+	default:
+		if p == MatterBack {
+			return "backmatter"
+		}
+		return "frontmatter"
+	}
 }
 
 // SeriesBookEntry records one novel linked into a shared-world series.
@@ -382,14 +638,15 @@ type Scene struct {
 
 // Chapter represents a loaded chapter file and its parsed scenes.
 type Chapter struct {
-	ID          string  `json:"id"`
-	Number      int     `json:"number"`
-	Title       string  `json:"title"`
-	Notes       string  `json:"notes,omitempty"`
-	RawContent  string  `json:"rawContent"`
-	ContentHash string  `json:"contentHash"`
-	WordCount   int     `json:"wordCount"`
-	Scenes      []Scene `json:"scenes"`
+	ID          string           `json:"id"`
+	Number      int              `json:"number"`
+	Title       string           `json:"title"`
+	Notes       string           `json:"notes,omitempty"`
+	Epigraph    *ChapterEpigraph `json:"epigraph,omitempty"`
+	RawContent  string           `json:"rawContent"`
+	ContentHash string           `json:"contentHash"`
+	WordCount   int              `json:"wordCount"`
+	Scenes      []Scene          `json:"scenes"`
 }
 
 // SceneSheet stores dramaturgical metadata for a scene in scenes/<chapter-id>.json.
