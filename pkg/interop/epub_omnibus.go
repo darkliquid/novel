@@ -27,23 +27,26 @@ type OmnibusExportOptions struct {
 	CoverImage        string
 	CompositeCover    *bool
 	IncludeBookCovers *bool
+	ExcludeMatter     bool
 	Config            core.EPUBConfig
 }
 
 type omnibusBookSection struct {
-	bookNum   int
-	label     string
-	title     string
-	subtitle  string
-	author    string
-	partID    string
-	partHref  string
-	partXHTML string
-	coverID   string
-	coverHref string
-	coverMIME string
-	coverData []byte
-	chapters  []epubChapterFile
+	bookNum    int
+	label      string
+	title      string
+	subtitle   string
+	author     string
+	partID     string
+	partHref   string
+	partXHTML  string
+	coverID    string
+	coverHref  string
+	coverMIME  string
+	coverData  []byte
+	frontFiles []epubChapterFile
+	chapters   []epubChapterFile
+	backFiles  []epubChapterFile
 }
 
 // ExportOmnibusEPUB exports an ordered list of novel projects as a single NEO-styled
@@ -65,7 +68,13 @@ func ExportOmnibusEPUB(books []*storage.Project, outPath string, opts OmnibusExp
 	meta := resolveOmnibusMeta(books, opts, cfg)
 
 	includeBookCovers := boolOrTrue(opts.IncludeBookCovers)
-	sections, rawBookCovers, totalWords, err := buildOmnibusBookSections(books, meta, cfg, includeBookCovers)
+	sections, rawBookCovers, totalWords, err := buildOmnibusBookSections(
+		books,
+		meta,
+		cfg,
+		includeBookCovers,
+		opts.ExcludeMatter,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -178,7 +187,7 @@ func buildOmnibusBookSections(
 	books []*storage.Project,
 	meta epubMeta,
 	cfg epubResolvedConfig,
-	includeBookCovers bool,
+	includeBookCovers, excludeMatter bool,
 ) ([]omnibusBookSection, [][]byte, int, error) {
 	sections := make([]omnibusBookSection, 0, len(books))
 	rawCovers := make([][]byte, 0, len(books))
@@ -188,71 +197,105 @@ func buildOmnibusBookSections(
 		if proj == nil {
 			continue
 		}
-		chapters, err := proj.LoadAllChapters()
+		sec, rawCov, bookWords, err := buildSingleOmnibusSection(
+			proj,
+			i+1,
+			meta,
+			cfg,
+			includeBookCovers,
+			excludeMatter,
+		)
 		if err != nil {
-			return nil, nil, 0, fmt.Errorf("interop: load chapters for %q: %w", proj.Manifest.Title, err)
+			return nil, nil, 0, err
 		}
-		bIdx := i + 1
-		bookNum := resolveEPUBBookNumber(proj, 0)
-		if bookNum <= 0 {
-			bookNum = bIdx
+		if len(rawCov) > 0 {
+			rawCovers = append(rawCovers, rawCov)
 		}
-		bookTitle := firstNonEmptyStr(proj.Manifest.Title, fmt.Sprintf("Book %d", bookNum))
-		bookAuthor := strings.TrimSpace(proj.Manifest.Author)
-		label := fmt.Sprintf("Book %d", bookNum)
-
-		var coverID, coverHref, coverMIME string
-		var coverData []byte
-		if data, ext, mime, ok := loadProjectCoverBytes(proj); ok {
-			rawCovers = append(rawCovers, data)
-			if includeBookCovers {
-				coverID = fmt.Sprintf("b%03d-cover-img", bIdx)
-				coverHref = fmt.Sprintf("b%03d-cover%s", bIdx, ext)
-				coverMIME = mime
-				coverData = data
-			}
-		}
-
-		chFiles := make([]epubChapterFile, 0, len(chapters))
-		for cIdx, ch := range chapters {
-			cNum := cIdx + 1
-			chTitle := strings.TrimSpace(ch.Title)
-			if chTitle == "" {
-				chTitle = fmt.Sprintf("Chapter %d", cNum)
-			}
-			chFiles = append(chFiles, epubChapterFile{
-				id:       fmt.Sprintf("b%03d-ch%03d", bIdx, cNum),
-				href:     fmt.Sprintf("b%03d-ch-%03d.xhtml", bIdx, cNum),
-				title:    chTitle,
-				navLabel: chTitle,
-				content:  renderEPUBChapterXHTML(ch, chTitle, meta.language, cfg),
-			})
-			totalWords += ch.WordCount
-		}
-
-		partHref := fmt.Sprintf("b%03d-part.xhtml", bIdx)
-		partAuthor := ""
-		if bookAuthor != "" && !strings.EqualFold(bookAuthor, meta.author) {
-			partAuthor = bookAuthor
-		}
-		sec := omnibusBookSection{
-			bookNum:   bookNum,
-			label:     label,
-			title:     bookTitle,
-			subtitle:  strings.TrimSpace(proj.Manifest.Subtitle),
-			author:    partAuthor,
-			partID:    fmt.Sprintf("b%03d-part", bIdx),
-			partHref:  partHref,
-			coverID:   coverID,
-			coverHref: coverHref,
-			coverMIME: coverMIME,
-			coverData: coverData,
-			chapters:  chFiles,
-		}
-		sec.partXHTML = renderOmnibusPartXHTML(sec, meta.language)
+		totalWords += bookWords
 		sections = append(sections, sec)
 	}
 	return sections, rawCovers, totalWords, nil
+}
+
+func buildSingleOmnibusSection(
+	proj *storage.Project,
+	bIdx int,
+	meta epubMeta,
+	cfg epubResolvedConfig,
+	includeBookCovers, excludeMatter bool,
+) (omnibusBookSection, []byte, int, error) {
+	chapters, err := proj.LoadAllChapters()
+	if err != nil {
+		return omnibusBookSection{}, nil, 0, fmt.Errorf("interop: load chapters for %q: %w", proj.Manifest.Title, err)
+	}
+	prefix := fmt.Sprintf("b%03d-", bIdx)
+	matterBundle, err := buildEPUBMatterFiles(proj, prefix, meta.language, excludeMatter)
+	if err != nil {
+		return omnibusBookSection{}, nil, 0, fmt.Errorf("interop: load matter for %q: %w", proj.Manifest.Title, err)
+	}
+
+	bookNum := resolveEPUBBookNumber(proj, 0)
+	if bookNum <= 0 {
+		bookNum = bIdx
+	}
+	bookTitle := firstNonEmptyStr(proj.Manifest.Title, fmt.Sprintf("Book %d", bookNum))
+	bookAuthor := strings.TrimSpace(proj.Manifest.Author)
+	label := fmt.Sprintf("Book %d", bookNum)
+
+	var rawCov []byte
+	var coverID, coverHref, coverMIME string
+	var coverData []byte
+	if data, ext, mime, ok := loadProjectCoverBytes(proj); ok {
+		rawCov = data
+		if includeBookCovers {
+			coverID = fmt.Sprintf("b%03d-cover-img", bIdx)
+			coverHref = fmt.Sprintf("b%03d-cover%s", bIdx, ext)
+			coverMIME = mime
+			coverData = data
+		}
+	}
+
+	chFiles := make([]epubChapterFile, 0, len(chapters))
+	bookWords := 0
+	for cIdx, ch := range chapters {
+		cNum := cIdx + 1
+		chTitle := strings.TrimSpace(ch.Title)
+		if chTitle == "" {
+			chTitle = fmt.Sprintf("Chapter %d", cNum)
+		}
+		chFiles = append(chFiles, epubChapterFile{
+			id:           fmt.Sprintf("b%03d-ch%03d", bIdx, cNum),
+			href:         fmt.Sprintf("b%03d-ch-%03d.xhtml", bIdx, cNum),
+			title:        chTitle,
+			navLabel:     chTitle,
+			includeInTOC: true,
+			content:      renderEPUBChapterXHTML(ch, chTitle, meta.language, cfg, cIdx == 0, excludeMatter),
+		})
+		bookWords += ch.WordCount
+	}
+
+	partAuthor := ""
+	if bookAuthor != "" && !strings.EqualFold(bookAuthor, meta.author) {
+		partAuthor = bookAuthor
+	}
+	sec := omnibusBookSection{
+		bookNum:    bookNum,
+		label:      label,
+		title:      bookTitle,
+		subtitle:   strings.TrimSpace(proj.Manifest.Subtitle),
+		author:     partAuthor,
+		partID:     fmt.Sprintf("b%03d-part", bIdx),
+		partHref:   fmt.Sprintf("b%03d-part.xhtml", bIdx),
+		coverID:    coverID,
+		coverHref:  coverHref,
+		coverMIME:  coverMIME,
+		coverData:  coverData,
+		frontFiles: matterBundle.front,
+		chapters:   chFiles,
+		backFiles:  matterBundle.back,
+	}
+	sec.partXHTML = renderOmnibusPartXHTML(sec, meta.language)
+	return sec, rawCov, bookWords, nil
 }
 
 func loadProjectCoverBytes(proj *storage.Project) ([]byte, string, string, bool) {
@@ -368,7 +411,7 @@ func renderOmnibusCSS(cfg epubResolvedConfig) string {
 `
 }
 
-func renderOmnibusNavXHTML(meta epubMeta, sections []omnibusBookSection) string {
+func renderOmnibusNavXHTML(meta epubMeta, cfg epubResolvedConfig, sections []omnibusBookSection) string {
 	var sb strings.Builder
 	sb.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	sb.WriteString(`<!DOCTYPE html>` + "\n")
@@ -392,13 +435,35 @@ func renderOmnibusNavXHTML(meta epubMeta, sections []omnibusBookSection) string 
 			stdhtml.EscapeString(sec.label),
 			stdhtml.EscapeString(sec.title),
 		)
-		for _, ch := range sec.chapters {
-			fmt.Fprintf(&sb, "        <li><a href=\"%s\">%s</a></li>\n", ch.href, stdhtml.EscapeString(ch.navLabel))
+		for _, item := range omnibusSectionTOCEntries(sec) {
+			fmt.Fprintf(&sb, "        <li><a href=\"%s\">%s</a></li>\n", item.href, stdhtml.EscapeString(item.navLabel))
 		}
 		sb.WriteString("      </ol>\n    </li>\n")
 	}
-	sb.WriteString("  </ol>\n</nav>\n</body>\n</html>\n")
+	sb.WriteString("  </ol>\n</nav>\n")
+	firstHref := ""
+	if len(sections) > 0 {
+		firstHref = sections[0].partHref
+	}
+	writeEPUBLandmarksNav(&sb, cfg, firstHref)
+	sb.WriteString("</body>\n</html>\n")
 	return sb.String()
+}
+
+func omnibusSectionTOCEntries(sec omnibusBookSection) []epubChapterFile {
+	out := make([]epubChapterFile, 0, len(sec.frontFiles)+len(sec.chapters)+len(sec.backFiles))
+	for _, fm := range sec.frontFiles {
+		if fm.includeInTOC {
+			out = append(out, fm)
+		}
+	}
+	out = append(out, sec.chapters...)
+	for _, bm := range sec.backFiles {
+		if bm.includeInTOC {
+			out = append(out, bm)
+		}
+	}
+	return out
 }
 
 func renderOmnibusNCX(meta epubMeta, sections []omnibusBookSection) string {
@@ -421,11 +486,11 @@ func renderOmnibusNCX(meta epubMeta, sections []omnibusBookSection) string {
 			stdhtml.EscapeString(sec.title),
 		)
 		fmt.Fprintf(&sb, "    <content src=\"%s\"/>\n", sec.partHref)
-		for _, ch := range sec.chapters {
-			fmt.Fprintf(&sb, "    <navPoint id=\"%s\" playOrder=\"%d\">\n", ch.id, playOrder)
+		for _, item := range omnibusSectionTOCEntries(sec) {
+			fmt.Fprintf(&sb, "    <navPoint id=\"%s\" playOrder=\"%d\">\n", item.id, playOrder)
 			playOrder++
-			fmt.Fprintf(&sb, "      <navLabel><text>%s</text></navLabel>\n", stdhtml.EscapeString(ch.navLabel))
-			fmt.Fprintf(&sb, "      <content src=\"%s\"/>\n", ch.href)
+			fmt.Fprintf(&sb, "      <navLabel><text>%s</text></navLabel>\n", stdhtml.EscapeString(item.navLabel))
+			fmt.Fprintf(&sb, "      <content src=\"%s\"/>\n", item.href)
 			sb.WriteString("    </navPoint>\n")
 		}
 		sb.WriteString("  </navPoint>\n")
@@ -455,7 +520,7 @@ func writeOmnibusEntries(
 	}{
 		{epubContainerPath, epubContainerXML()},
 		{epubStyleCSS, renderOmnibusCSS(cfg)},
-		{epubNavXHTML, renderOmnibusNavXHTML(meta, sections)},
+		{epubNavXHTML, renderOmnibusNavXHTML(meta, cfg, sections)},
 		{epubTOCNCX, renderOmnibusNCX(meta, sections)},
 		{epubContentOPF, renderOmnibusOPF(meta, cfg, sections)},
 	}
@@ -476,24 +541,10 @@ func writeOmnibusEntries(
 			return err
 		}
 	}
-	if err := writeOmnibusBinaryAssets(zw, cfg); err != nil {
+	if err := writeEPUBBinaryAssets(zw, cfg); err != nil {
 		return err
 	}
 	return writeOmnibusBookSectionEntries(zw, sections)
-}
-
-func writeOmnibusBinaryAssets(zw *zip.Writer, cfg epubResolvedConfig) error {
-	if cfg.coverHref != "" {
-		if err := writeZipBinaryEntry(zw, "OEBPS/"+cfg.coverHref, cfg.coverData); err != nil {
-			return err
-		}
-	}
-	if cfg.embeddedFontHref != "" {
-		if err := writeZipBinaryEntry(zw, "OEBPS/"+cfg.embeddedFontHref, cfg.embeddedFontData); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func writeOmnibusBookSectionEntries(zw *zip.Writer, sections []omnibusBookSection) error {
@@ -506,9 +557,11 @@ func writeOmnibusBookSectionEntries(zw *zip.Writer, sections []omnibusBookSectio
 				return err
 			}
 		}
-		for _, ch := range sec.chapters {
-			if err := writeZipTextEntry(zw, "OEBPS/"+ch.href, ch.content); err != nil {
-				return err
+		for _, group := range [][]epubChapterFile{sec.frontFiles, sec.chapters, sec.backFiles} {
+			for _, item := range group {
+				if err := writeZipTextEntry(zw, "OEBPS/"+item.href, item.content); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -520,11 +573,17 @@ func renderOmnibusOPF(meta epubMeta, cfg epubResolvedConfig, sections []omnibusB
 	sb.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	sb.WriteString(`<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="bookid" version="3.0">` + "\n")
 	writeEPUBOPFMetadata(&sb, meta, cfg)
+	writeOmnibusOPFManifest(&sb, cfg, sections)
+	writeOmnibusOPFSpineAndGuide(&sb, cfg, sections)
+	sb.WriteString("</package>\n")
+	return sb.String()
+}
 
+func writeOmnibusOPFManifest(sb *strings.Builder, cfg epubResolvedConfig, sections []omnibusBookSection) {
 	sb.WriteString("  <manifest>\n")
 	if cfg.coverHref != "" {
 		fmt.Fprintf(
-			&sb,
+			sb,
 			`    <item id="cover-image" href="%s" media-type="%s" properties="cover-image"/>`+"\n",
 			stdhtml.EscapeString(cfg.coverHref),
 			stdhtml.EscapeString(cfg.coverMIME),
@@ -539,7 +598,7 @@ func renderOmnibusOPF(meta epubMeta, cfg epubResolvedConfig, sections []omnibusB
 	sb.WriteString(`    <item id="css" href="style.css" media-type="text/css"/>` + "\n")
 	if cfg.embeddedFontHref != "" {
 		fmt.Fprintf(
-			&sb,
+			sb,
 			`    <item id="book-font" href="%s" media-type="%s"/>`+"\n",
 			stdhtml.EscapeString(cfg.embeddedFontHref),
 			stdhtml.EscapeString(cfg.embeddedFontMIME),
@@ -547,26 +606,35 @@ func renderOmnibusOPF(meta epubMeta, cfg epubResolvedConfig, sections []omnibusB
 	}
 	for _, sec := range sections {
 		fmt.Fprintf(
-			&sb,
+			sb,
 			`    <item id="%s" href="%s" media-type="application/xhtml+xml"/>`+"\n",
 			sec.partID,
 			sec.partHref,
 		)
 		if sec.coverHref != "" {
 			fmt.Fprintf(
-				&sb,
+				sb,
 				`    <item id="%s" href="%s" media-type="%s"/>`+"\n",
 				sec.coverID,
 				stdhtml.EscapeString(sec.coverHref),
 				stdhtml.EscapeString(sec.coverMIME),
 			)
 		}
-		for _, ch := range sec.chapters {
-			fmt.Fprintf(&sb, `    <item id="%s" href="%s" media-type="application/xhtml+xml"/>`+"\n", ch.id, ch.href)
+		for _, group := range [][]epubChapterFile{sec.frontFiles, sec.chapters, sec.backFiles} {
+			for _, item := range group {
+				fmt.Fprintf(
+					sb,
+					`    <item id="%s" href="%s" media-type="application/xhtml+xml"/>`+"\n",
+					item.id,
+					item.href,
+				)
+			}
 		}
 	}
 	sb.WriteString("  </manifest>\n")
+}
 
+func writeOmnibusOPFSpineAndGuide(sb *strings.Builder, cfg epubResolvedConfig, sections []omnibusBookSection) {
 	sb.WriteString("  <spine toc=\"ncx\">\n")
 	if cfg.coverHref != "" {
 		sb.WriteString(`    <itemref idref="cover" linear="no"/>` + "\n")
@@ -578,9 +646,11 @@ func renderOmnibusOPF(meta epubMeta, cfg epubResolvedConfig, sections []omnibusB
 		sb.WriteString(`    <itemref idref="nav"/>` + "\n")
 	}
 	for _, sec := range sections {
-		fmt.Fprintf(&sb, `    <itemref idref="%s"/>`+"\n", sec.partID)
-		for _, ch := range sec.chapters {
-			fmt.Fprintf(&sb, `    <itemref idref="%s"/>`+"\n", ch.id)
+		fmt.Fprintf(sb, `    <itemref idref="%s"/>`+"\n", sec.partID)
+		for _, group := range [][]epubChapterFile{sec.frontFiles, sec.chapters, sec.backFiles} {
+			for _, item := range group {
+				fmt.Fprintf(sb, `    <itemref idref="%s"/>`+"\n", item.id)
+			}
 		}
 	}
 	sb.WriteString("  </spine>\n  <guide>\n")
@@ -592,8 +662,7 @@ func renderOmnibusOPF(meta epubMeta, cfg epubResolvedConfig, sections []omnibusB
 	}
 	sb.WriteString(`    <reference type="toc" title="Table of Contents" href="nav.xhtml"/>` + "\n")
 	if len(sections) > 0 {
-		fmt.Fprintf(&sb, `    <reference type="text" title="Beginning" href="%s"/>`+"\n", sections[0].partHref)
+		fmt.Fprintf(sb, `    <reference type="text" title="Beginning" href="%s"/>`+"\n", sections[0].partHref)
 	}
-	sb.WriteString("  </guide>\n</package>\n")
-	return sb.String()
+	sb.WriteString("  </guide>\n")
 }
