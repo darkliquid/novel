@@ -6,6 +6,7 @@ import (
 	"fmt"
 	stdhtml "html"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -18,6 +19,14 @@ import (
 
 const sceneBreakHTML = `<p class="scene-break">***</p>`
 
+type sceneBreakKind int
+
+const (
+	breakNone sceneBreakKind = iota
+	breakLoose
+	breakExplicit
+)
+
 var (
 	wikiAliasRe  = regexp.MustCompile(`\[\[([^\]|\n]+)\|([^\]\n]+)\]\]`)
 	wikiSimpleRe = regexp.MustCompile(`\[\[([^\]\n]+)\]\]`)
@@ -29,13 +38,32 @@ var (
 // scenes and paragraphs.
 func ParseChapterContent(chapterID string, chapterNum int, raw string, format core.ProseFormat) ([]core.Scene, error) {
 	if format == core.ProseFormatMarkdown {
-		htmlStr, err := MarkdownToNEOHTML(raw)
+		return parseMarkdownChapter(chapterID, chapterNum, raw)
+	}
+	return ParseNEOHTML(chapterID, chapterNum, raw)
+}
+
+func parseMarkdownChapter(chapterID string, chapterNum int, raw string) ([]core.Scene, error) {
+	raw, _ = SanitizeText(raw)
+	if strings.TrimSpace(raw) == "" {
+		return []core.Scene{newScene(chapterID, chapterNum, 1)}, nil
+	}
+	sections := sceneBreakRe.Split(raw, -1)
+	var out strings.Builder
+	for i, sec := range sections {
+		if i > 0 {
+			out.WriteString(sceneBreakHTML)
+		}
+		if strings.TrimSpace(sec) == "" {
+			continue
+		}
+		htmlChunk, err := MarkdownToNEOHTML(sec)
 		if err != nil {
 			return nil, err
 		}
-		return ParseNEOHTML(chapterID, chapterNum, htmlStr)
+		out.WriteString(htmlChunk)
 	}
-	return ParseNEOHTML(chapterID, chapterNum, raw)
+	return ParseNEOHTML(chapterID, chapterNum, out.String())
 }
 
 // ParseNEOHTML parses a NEO Editor HTML chapter file into scenes split by
@@ -43,12 +71,7 @@ func ParseChapterContent(chapterID string, chapterNum int, raw string, format co
 func ParseNEOHTML(chapterID string, chapterNum int, rawHTML string) ([]core.Scene, error) {
 	trimmed := strings.TrimSpace(rawHTML)
 	if trimmed == "" {
-		return []core.Scene{{
-			ID:          fmt.Sprintf("%s#s1", chapterID),
-			ChapterID:   chapterID,
-			ChapterNum:  chapterNum,
-			SceneInChap: 1,
-		}}, nil
+		return []core.Scene{newScene(chapterID, chapterNum, 1)}, nil
 	}
 
 	wrapped := "<div>" + rawHTML + "</div>"
@@ -64,26 +87,35 @@ func ParseNEOHTML(chapterID string, chapterNum int, rawHTML string) ([]core.Scen
 
 	var scenes []core.Scene
 	current := newScene(chapterID, chapterNum, 1)
+	endedWithExplicitBreak := false
 
 	for child := container.FirstChild; child != nil; child = child.NextSibling {
-		isBreak, p, ok, err := parseChildNode(child, len(current.Paragraphs))
+		bKind, p, ok, err := parseChildNode(child, len(current.Paragraphs))
 		if err != nil {
 			return nil, err
 		}
-		if isBreak {
+		switch bKind {
+		case breakExplicit:
+			finalizeScene(&current)
+			scenes = append(scenes, current)
+			current = newScene(chapterID, chapterNum, len(scenes)+1)
+			endedWithExplicitBreak = true
+		case breakLoose:
 			if len(current.Paragraphs) > 0 || len(scenes) == 0 {
 				finalizeScene(&current)
 				scenes = append(scenes, current)
 				current = newScene(chapterID, chapterNum, len(scenes)+1)
 			}
-			continue
-		}
-		if ok {
-			current.Paragraphs = append(current.Paragraphs, p)
+			endedWithExplicitBreak = false
+		case breakNone:
+			if ok {
+				current.Paragraphs = append(current.Paragraphs, p)
+				endedWithExplicitBreak = false
+			}
 		}
 	}
 
-	if len(current.Paragraphs) > 0 || len(scenes) == 0 {
+	if len(current.Paragraphs) > 0 || len(scenes) == 0 || endedWithExplicitBreak {
 		finalizeScene(&current)
 		scenes = append(scenes, current)
 	}
@@ -91,33 +123,33 @@ func ParseNEOHTML(chapterID string, chapterNum int, rawHTML string) ([]core.Scen
 	return scenes, nil
 }
 
-func parseChildNode(child *xhtml.Node, idx int) (bool, core.Paragraph, bool, error) {
+func parseChildNode(child *xhtml.Node, idx int) (sceneBreakKind, core.Paragraph, bool, error) {
 	if child.Type == xhtml.TextNode {
 		text := strings.TrimSpace(child.Data)
 		if text == "" {
-			return false, core.Paragraph{}, false, nil
+			return breakNone, core.Paragraph{}, false, nil
 		}
 		if isSceneBreakText(text) {
-			return true, core.Paragraph{}, false, nil
+			return breakLoose, core.Paragraph{}, false, nil
 		}
-		return false, buildParagraph(idx, "<p>"+stdhtml.EscapeString(text)+"</p>", text, nil), true, nil
+		return breakNone, buildParagraph(idx, "<p>"+stdhtml.EscapeString(text)+"</p>", text, nil), true, nil
 	}
 	if child.Type != xhtml.ElementNode {
-		return false, core.Paragraph{}, false, nil
+		return breakNone, core.Paragraph{}, false, nil
 	}
-	if isSceneBreakNode(child) {
-		return true, core.Paragraph{}, false, nil
+	if bKind := classifySceneBreakNode(child); bKind != breakNone {
+		return bKind, core.Paragraph{}, false, nil
 	}
 	plain, refs := extractPlainAndRefs(child)
 	plain = strings.TrimSpace(plain)
 	if plain == "" {
-		return false, core.Paragraph{}, false, nil
+		return breakNone, core.Paragraph{}, false, nil
 	}
 	var buf bytes.Buffer
 	if err := xhtml.Render(&buf, child); err != nil {
-		return false, core.Paragraph{}, false, fmt.Errorf("storage: render paragraph: %w", err)
+		return breakNone, core.Paragraph{}, false, fmt.Errorf("storage: render paragraph: %w", err)
 	}
-	return false, buildParagraph(idx, buf.String(), plain, refs), true, nil
+	return breakNone, buildParagraph(idx, buf.String(), plain, refs), true, nil
 }
 
 // RenderNEOHTML serializes scenes back into sanitized NEO-compatible chapter HTML.
@@ -351,9 +383,13 @@ func writeEntityLinkMarkdown(sb *strings.Builder, ent, surface string) {
 	sb.WriteString("]]")
 }
 
+func sceneID(chapterID string, sceneInChap int) string {
+	return fmt.Sprintf("%s#s%d", chapterID, sceneInChap)
+}
+
 func newScene(chapterID string, chapterNum, sceneInChap int) core.Scene {
 	return core.Scene{
-		ID:          fmt.Sprintf("%s#s%d", chapterID, sceneInChap),
+		ID:          sceneID(chapterID, sceneInChap),
 		ChapterID:   chapterID,
 		ChapterNum:  chapterNum,
 		SceneInChap: sceneInChap,
@@ -397,20 +433,22 @@ func findDivContainer(n *xhtml.Node) *xhtml.Node {
 	return nil
 }
 
-func isSceneBreakNode(n *xhtml.Node) bool {
+func classifySceneBreakNode(n *xhtml.Node) sceneBreakKind {
 	if n.Data == "hr" {
-		return true
+		return breakLoose
 	}
 	if n.Data == "p" {
 		cls := attrVal(n, "class")
-		if strings.Contains(cls, "scene-break") {
-			return true
+		if slices.Contains(strings.Fields(cls), "scene-break") {
+			return breakExplicit
 		}
 		var sb strings.Builder
 		collectText(n, &sb)
-		return isSceneBreakText(strings.TrimSpace(sb.String()))
+		if isSceneBreakText(strings.TrimSpace(sb.String())) {
+			return breakLoose
+		}
 	}
-	return false
+	return breakNone
 }
 
 func isSceneBreakText(t string) bool {

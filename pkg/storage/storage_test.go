@@ -354,6 +354,370 @@ func TestGlobalDenylistAndSettingAliases(t *testing.T) {
 	}
 }
 
+func TestPersistentEmptyScenesAndInPlaceChapterSceneOps(t *testing.T) {
+	t.Parallel()
+
+	t.Run("canonical scene breaks preserve empty scenes and loose hr does not", func(t *testing.T) {
+		t.Parallel()
+
+		raw := `<p>Scene one.</p><p class="scene-break">***</p><p class="scene-break">***</p>` +
+			`<p>Scene three.</p><p class="scene-break">***</p>`
+		scenes, err := storage.ParseNEOHTML("ch-1", 1, raw)
+		if err != nil {
+			t.Fatalf("ParseNEOHTML failed: %v", err)
+		}
+		if len(scenes) != 4 {
+			t.Fatalf("expected 4 scenes, got %d", len(scenes))
+		}
+		if scenes[0].PlainText != "Scene one." {
+			t.Fatalf("scenes[0] = %q, want %q", scenes[0].PlainText, "Scene one.")
+		}
+		if len(scenes[1].Paragraphs) != 0 || scenes[1].PlainText != "" {
+			t.Fatalf("expected scenes[1] empty, got %+v", scenes[1])
+		}
+		if scenes[2].PlainText != "Scene three." {
+			t.Fatalf("scenes[2] = %q, want %q", scenes[2].PlainText, "Scene three.")
+		}
+		if len(scenes[3].Paragraphs) != 0 || scenes[3].PlainText != "" {
+			t.Fatalf("expected scenes[3] empty, got %+v", scenes[3])
+		}
+
+		// Leading empty scene before content.
+		leading, err := storage.ParseNEOHTML("ch-lead", 1, `<p class="scene-break">***</p><p>Scene two.</p>`)
+		if err != nil {
+			t.Fatalf("ParseNEOHTML leading empty failed: %v", err)
+		}
+		if len(leading) != 2 || len(leading[0].Paragraphs) != 0 || leading[1].PlainText != "Scene two." {
+			t.Fatalf("unexpected leading empty scenes: %+v", leading)
+		}
+
+		// Lone canonical break represents two empty scenes and round-trips cleanly.
+		twoEmpty, err := storage.ParseNEOHTML("ch-empty", 1, `<p class="scene-break">***</p>`)
+		if err != nil {
+			t.Fatalf("ParseNEOHTML lone break failed: %v", err)
+		}
+		if len(twoEmpty) != 2 || len(twoEmpty[0].Paragraphs) != 0 || len(twoEmpty[1].Paragraphs) != 0 {
+			t.Fatalf("expected 2 empty scenes, got %+v", twoEmpty)
+		}
+		rendered := storage.RenderNEOHTML(twoEmpty)
+		reparsed, err := storage.ParseNEOHTML("ch-empty", 1, rendered)
+		if err != nil {
+			t.Fatalf("ParseNEOHTML round-trip failed: %v", err)
+		}
+		if len(reparsed) != 2 || len(reparsed[0].Paragraphs) != 0 || len(reparsed[1].Paragraphs) != 0 {
+			t.Fatalf("expected 2 empty scenes after round-trip (%q), got %+v", rendered, reparsed)
+		}
+
+		// Loose trailing <hr/> does not create a phantom empty scene.
+		loose, err := storage.ParseNEOHTML("ch-loose", 1, `<p>Only scene.</p><hr/>`)
+		if err != nil {
+			t.Fatalf("ParseNEOHTML loose hr failed: %v", err)
+		}
+		if len(loose) != 1 || loose[0].PlainText != "Only scene." {
+			t.Fatalf("expected 1 scene for loose trailing hr, got %+v", loose)
+		}
+
+		// Substring class like "not-scene-break" is not treated as an explicit scene break.
+		nonBreak, err := storage.ParseNEOHTML("ch-cls", 1, `<p class="not-scene-break">Hello.</p>`)
+		if err != nil {
+			t.Fatalf("ParseNEOHTML non-scene-break class failed: %v", err)
+		}
+		if len(nonBreak) != 1 || nonBreak[0].PlainText != "Hello." {
+			t.Fatalf("expected 1 scene with paragraph Hello., got %+v", nonBreak)
+		}
+	})
+
+	t.Run("markdown empty scenes round-trip through SaveChapter and LoadChapter", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name   string
+			plains []string
+		}{
+			{name: "leading empty", plains: []string{"", "Opening."}},
+			{name: "middle empty", plains: []string{"Opening.", "", "Closing."}},
+			{name: "trailing empty", plains: []string{"Opening.", ""}},
+			{name: "two empty", plains: []string{"", ""}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := filepath.Join(t.TempDir(), "md-rt")
+				proj, err := storage.InitProject(dir, "MD RT", "Author", core.ProseFormatMarkdown)
+				if err != nil {
+					t.Fatalf("InitProject failed: %v", err)
+				}
+				chID := proj.Manifest.ChapterOrder[0]
+				scenes := make([]core.Scene, len(tc.plains))
+				for i, plain := range tc.plains {
+					scenes[i] = core.Scene{
+						ID:          chID + "#s" + string(rune('1'+i)),
+						ChapterID:   chID,
+						ChapterNum:  1,
+						SceneInChap: i + 1,
+						PlainText:   plain,
+					}
+				}
+				if _, err := proj.SaveChapter(chID, scenes); err != nil {
+					t.Fatalf("SaveChapter failed: %v", err)
+				}
+				loaded, err := proj.LoadChapter(chID, 1)
+				if err != nil {
+					t.Fatalf("LoadChapter failed: %v", err)
+				}
+				if len(loaded.Scenes) != len(tc.plains) {
+					t.Fatalf("got %d scenes, want %d (raw=%q)", len(loaded.Scenes), len(tc.plains), loaded.RawContent)
+				}
+				for i, want := range tc.plains {
+					if loaded.Scenes[i].PlainText != want {
+						t.Fatalf("scene %d = %q, want %q", i+1, loaded.Scenes[i].PlainText, want)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("insert scene after in neo-html and markdown projects", func(t *testing.T) {
+		t.Parallel()
+
+		dir := filepath.Join(t.TempDir(), "neo-book")
+		proj, err := storage.InitProject(dir, "Harbour Tales", "Author", core.ProseFormatNEOHTML)
+		if err != nil {
+			t.Fatalf("InitProject failed: %v", err)
+		}
+		ch1 := proj.Manifest.ChapterOrder[0]
+		htmlStr, err := storage.MarkdownToNEOHTML("Opening.\n\n***\n\nClosing.")
+		if err != nil {
+			t.Fatalf("MarkdownToNEOHTML failed: %v", err)
+		}
+		initialScenes, err := storage.ParseNEOHTML(ch1, 1, htmlStr)
+		if err != nil {
+			t.Fatalf("ParseNEOHTML failed: %v", err)
+		}
+		if _, err := proj.SaveChapter(ch1, initialScenes); err != nil {
+			t.Fatalf("SaveChapter failed: %v", err)
+		}
+		if err := proj.SaveSceneSheets(ch1, []core.SceneSheet{
+			{ID: ch1 + "#s1", ChapterID: ch1, SceneInChap: 1, Title: "Open"},
+			{ID: ch1 + "#s2", ChapterID: ch1, SceneInChap: 2, Title: "Close"},
+		}); err != nil {
+			t.Fatalf("SaveSceneSheets failed: %v", err)
+		}
+
+		inserted, err := proj.InsertSceneAfter(ch1, 1, "Bridge")
+		if err != nil {
+			t.Fatalf("InsertSceneAfter failed: %v", err)
+		}
+		if inserted.SceneInChap != 2 || inserted.ID != ch1+"#s2" || inserted.Title != "Bridge" {
+			t.Fatalf("unexpected inserted scene: %+v", inserted)
+		}
+
+		reloaded, err := proj.LoadChapter(ch1, 1)
+		if err != nil {
+			t.Fatalf("LoadChapter failed: %v", err)
+		}
+		if len(reloaded.Scenes) != 3 {
+			t.Fatalf("expected 3 scenes after insert, got %d", len(reloaded.Scenes))
+		}
+		if reloaded.Scenes[0].Title != "Open" || reloaded.Scenes[0].PlainText != "Opening." {
+			t.Fatalf("unexpected scene 1: %+v", reloaded.Scenes[0])
+		}
+		if reloaded.Scenes[1].Title != "Bridge" || len(reloaded.Scenes[1].Paragraphs) != 0 {
+			t.Fatalf("expected empty middle scene titled Bridge, got %+v", reloaded.Scenes[1])
+		}
+		if reloaded.Scenes[2].Title != "Close" || reloaded.Scenes[2].PlainText != "Closing." {
+			t.Fatalf("unexpected scene 3: %+v", reloaded.Scenes[2])
+		}
+
+		// Clamping: negative afterSceneInChap inserts at index 0; >len appends at end.
+		clampedStart, err := proj.InsertSceneAfter(ch1, -3, "Prologue")
+		if err != nil {
+			t.Fatalf("InsertSceneAfter clamped start failed: %v", err)
+		}
+		if clampedStart.SceneInChap != 1 || clampedStart.ID != ch1+"#s1" {
+			t.Fatalf("expected clamped start scene 1, got %+v", clampedStart)
+		}
+		clampedEnd, err := proj.InsertSceneAfter(ch1, 99, "Epilogue")
+		if err != nil {
+			t.Fatalf("InsertSceneAfter clamped end failed: %v", err)
+		}
+		if clampedEnd.SceneInChap != 5 || clampedEnd.ID != ch1+"#s5" {
+			t.Fatalf("expected clamped end scene 5, got %+v", clampedEnd)
+		}
+
+		// Markdown project leading and middle InsertSceneAfter keep prose aligned with SceneSheet titles.
+		mdDir := filepath.Join(t.TempDir(), "md-book")
+		mdProj, err := storage.InitProject(mdDir, "MD Book", "Author", core.ProseFormatMarkdown)
+		if err != nil {
+			t.Fatalf("InitProject markdown failed: %v", err)
+		}
+		mdCh1 := mdProj.Manifest.ChapterOrder[0]
+		mdScenes, err := storage.ParseChapterContent(mdCh1, 1, "Opening.\n\n***\n\nClosing.", core.ProseFormatMarkdown)
+		if err != nil {
+			t.Fatalf("ParseChapterContent failed: %v", err)
+		}
+		if _, err := mdProj.SaveChapter(mdCh1, mdScenes); err != nil {
+			t.Fatalf("SaveChapter markdown failed: %v", err)
+		}
+		if err := mdProj.SaveSceneSheets(mdCh1, []core.SceneSheet{
+			{ID: mdCh1 + "#s1", ChapterID: mdCh1, SceneInChap: 1, Title: "Open"},
+			{ID: mdCh1 + "#s2", ChapterID: mdCh1, SceneInChap: 2, Title: "Close"},
+		}); err != nil {
+			t.Fatalf("SaveSceneSheets markdown failed: %v", err)
+		}
+		if _, err := mdProj.InsertSceneAfter(mdCh1, 1, "Middle"); err != nil {
+			t.Fatalf("InsertSceneAfter middle markdown failed: %v", err)
+		}
+		if _, err := mdProj.InsertSceneAfter(mdCh1, 0, "Lead"); err != nil {
+			t.Fatalf("InsertSceneAfter leading markdown failed: %v", err)
+		}
+		mdReloaded, err := mdProj.LoadChapter(mdCh1, 1)
+		if err != nil {
+			t.Fatalf("LoadChapter markdown failed: %v", err)
+		}
+		wantTitles := []string{"Lead", "Open", "Middle", "Close"}
+		wantPlains := []string{"", "Opening.", "", "Closing."}
+		if len(mdReloaded.Scenes) != len(wantTitles) {
+			t.Fatalf("expected %d markdown scenes, got %d", len(wantTitles), len(mdReloaded.Scenes))
+		}
+		for i := range wantTitles {
+			sc := mdReloaded.Scenes[i]
+			if sc.Title != wantTitles[i] || sc.PlainText != wantPlains[i] {
+				t.Fatalf(
+					"md scene %d = (%q, %q), want (%q, %q)",
+					i+1,
+					sc.Title,
+					sc.PlainText,
+					wantTitles[i],
+					wantPlains[i],
+				)
+			}
+		}
+
+		// Corrupted SceneSheets file prevents partial chapter write on InsertSceneAfter.
+		chBefore, err := os.ReadFile(mdProj.ChapterPath(mdCh1))
+		if err != nil {
+			t.Fatalf("read chapter before corrupt sheet: %v", err)
+		}
+		sheetPath := filepath.Join(mdDir, "scenes", mdCh1+".json")
+		if err := os.WriteFile(sheetPath, []byte("{not valid json"), 0o600); err != nil {
+			t.Fatalf("write corrupt sheet: %v", err)
+		}
+		if _, err := mdProj.InsertSceneAfter(mdCh1, 1, "ShouldFail"); err == nil {
+			t.Fatal("expected error when scenes json is corrupted")
+		}
+		chAfter, err := os.ReadFile(mdProj.ChapterPath(mdCh1))
+		if err != nil {
+			t.Fatalf("read chapter after failed insert: %v", err)
+		}
+		if string(chAfter) != string(chBefore) {
+			t.Fatalf("chapter file mutated despite corrupt SceneSheets: before=%q after=%q", chBefore, chAfter)
+		}
+	})
+
+	t.Run("insert chapter after, rename chapter, rename scene, and error paths", func(t *testing.T) {
+		t.Parallel()
+
+		dir := filepath.Join(t.TempDir(), "rename-book")
+		proj, err := storage.InitProject(dir, "Storm Book", "Author", core.ProseFormatNEOHTML)
+		if err != nil {
+			t.Fatalf("InitProject failed: %v", err)
+		}
+		ch1 := proj.Manifest.ChapterOrder[0]
+
+		// Clearing an already-unset scene title does not create an empty scene sheet file.
+		if err := proj.RenameScene(ch1, 1, ""); err != nil {
+			t.Fatalf("RenameScene no-op clear failed: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "scenes", ch1+".json")); !os.IsNotExist(err) {
+			t.Fatalf("expected no scene sheet file to be created on no-op clear, stat err=%v", err)
+		}
+
+		if _, err := proj.InsertSceneAfter(ch1, 1, "Initial Bridge"); err != nil {
+			t.Fatalf("InsertSceneAfter failed: %v", err)
+		}
+
+		ch3, err := proj.CreateChapter("Chapter 3", "")
+		if err != nil {
+			t.Fatalf("CreateChapter failed: %v", err)
+		}
+		ch2, err := proj.InsertChapterAfter(ch1, "")
+		if err != nil {
+			t.Fatalf("InsertChapterAfter failed: %v", err)
+		}
+		ch4, err := proj.InsertChapterAfter("", "Appendix")
+		if err != nil {
+			t.Fatalf("InsertChapterAfter append failed: %v", err)
+		}
+		wantOrder := []string{ch1, ch2, ch3, ch4}
+		if !slices.Equal(proj.Manifest.ChapterOrder, wantOrder) {
+			t.Fatalf("ChapterOrder = %v, want %v", proj.Manifest.ChapterOrder, wantOrder)
+		}
+		if proj.Manifest.ChapterTitles[ch2] != "Chapter 2" {
+			t.Fatalf("default title = %q, want %q", proj.Manifest.ChapterTitles[ch2], "Chapter 2")
+		}
+		if proj.Manifest.ChapterTitles[ch4] != "Appendix" {
+			t.Fatalf("appended title = %q, want %q", proj.Manifest.ChapterTitles[ch4], "Appendix")
+		}
+
+		if err := proj.RenameChapter(ch2, "The Storm"); err != nil {
+			t.Fatalf("RenameChapter failed: %v", err)
+		}
+		if err := proj.RenameScene(ch1, 2, "The Harbour Bridge"); err != nil {
+			t.Fatalf("RenameScene failed: %v", err)
+		}
+
+		reopened, err := storage.OpenProject(dir)
+		if err != nil {
+			t.Fatalf("OpenProject failed: %v", err)
+		}
+		if reopened.Manifest.ChapterTitles[ch2] != "The Storm" {
+			t.Fatalf("persisted chapter title = %q, want %q", reopened.Manifest.ChapterTitles[ch2], "The Storm")
+		}
+		reloadedCh1, err := reopened.LoadChapter(ch1, 1)
+		if err != nil {
+			t.Fatalf("LoadChapter failed: %v", err)
+		}
+		if len(reloadedCh1.Scenes) != 2 || reloadedCh1.Scenes[1].Title != "The Harbour Bridge" {
+			t.Fatalf("persisted scene 2 = %+v, want title The Harbour Bridge", reloadedCh1.Scenes)
+		}
+
+		if err := reopened.RenameScene(ch1, 2, ""); err != nil {
+			t.Fatalf("RenameScene clear title failed: %v", err)
+		}
+		clearedCh1, err := reopened.LoadChapter(ch1, 1)
+		if err != nil {
+			t.Fatalf("LoadChapter after clear failed: %v", err)
+		}
+		if clearedCh1.Scenes[1].Title != "" {
+			t.Fatalf("expected cleared scene title, got %q", clearedCh1.Scenes[1].Title)
+		}
+
+		if err := reopened.RenameChapter(ch2, "   "); err == nil {
+			t.Fatal("expected error when renaming chapter to whitespace-only title")
+		}
+		if _, err := reopened.InsertChapterAfter("ch-missing", "Ghost"); err == nil {
+			t.Fatal("expected error for InsertChapterAfter unknown chapter ID")
+		}
+		if _, err := reopened.InsertSceneAfter("ch-missing", 1, "Ghost"); err == nil {
+			t.Fatal("expected error for InsertSceneAfter unknown chapter ID")
+		}
+		if err := reopened.RenameChapter("ch-missing", "Ghost"); err == nil {
+			t.Fatal("expected error for RenameChapter unknown chapter ID")
+		}
+		if err := reopened.RenameScene("ch-missing", 1, "Ghost"); err == nil {
+			t.Fatal("expected error for RenameScene unknown chapter ID")
+		}
+		if err := reopened.RenameScene(ch1, 0, "Zero"); err == nil {
+			t.Fatal("expected error for RenameScene sceneInChap=0")
+		}
+		if err := reopened.RenameScene(ch1, 3, "OutOfRange"); err == nil {
+			t.Fatal("expected error for RenameScene out-of-range sceneInChap")
+		}
+	})
+}
+
 func FuzzHTMLCodec(f *testing.F) {
 	f.Add(
 		`<p>Hello <i>world</i>.</p><p class="scene-break">***</p><p><span data-entity="character:gavin">Gav</span> ran.</p>`,
