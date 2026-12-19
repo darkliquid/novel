@@ -66,7 +66,7 @@ novel studio keys migrate --dry-run
 | Mode Pill | Purpose | How to Enter / Exit |
 | :--- | :--- | :--- |
 | **`NORMAL`** | Default browsing, reading, navigation, and `Space` Which-Key menus. Keeps single-key bindings small and predictable (~15 core keys, zero required `Alt+` chords). | Default on launch · `Esc` from any other mode |
-| **`INSERT`** | In-place prose editor (`textarea`), full-scene / clean-sheet rewrite editor, or interactive Story Bible / Outline `huh` form. All printable keys go straight into your text buffer; `Ctrl+S` saves, `Esc` cancels (or pauses without discarding during a scene rewrite). | `Enter` / `i` (edit active paragraph or resume paused rewrite; `i` for Story Bible / Outline forms), `o` / `O` (insert ¶ below/above), `Space r w` / `Space r c` (scene rewrite) · `Esc` or `Ctrl+S` exits |
+| **`INSERT`** | In-place prose editor (`textarea`), single-pane continuous scene drafter, full-scene / clean-sheet rewrite editor, or interactive Story Bible / Outline `huh` form. All printable keys go straight into your text buffer; `Ctrl+S` saves (honoring inline scene/chapter breaks), `Esc` cancels (or pauses without discarding on dirty full-scene drafts/rewrites). | `Enter` / `i` (edit active paragraph or resume paused draft/rewrite; `i` for Story Bible / Outline forms), `o` / `O` (insert ¶ below/above), `A` / `Space b d` (continuous scene drafting), `Space r w` / `Space r c` (scene rewrite) · `Esc` or `Ctrl+S` exits |
 | **`REVIEW`** | Fast pacing & revision pass in Manuscript view with single-key paragraph tagging (`s` `SLOW`, `u` `CONFUSING`, `y` `CLUNKY`, `c` comment, `r` resolve, `x`/`Bksp` clear, `n`/`p` jump tags). Comments remain visible. | `v` (or `Space c v`) in Manuscript · `Esc` or `v` exits |
 | **`COMMAND`** | Active while typing in the unified `:` command/jump bar, `Ctrl+P` / `Space Space` Command Palette, `/` search or Bible filter input, or inline comment/creation prompts. | `:`, `Ctrl+P`, `Space Space`, `/`, or prompt actions · `Enter` submits, `Esc` cancels |
 
@@ -106,10 +106,11 @@ Every `NORMAL` binding works reliably across Linux, macOS, and Windows terminals
 | `)` / `>`, `(` / `<` | Next / previous **act** (`Act I` / `II` / `III`) |
 | `Ctrl+H`, `Ctrl+L` | Focus **Left** (Reference) / **Right** (Manuscript) pane in Dual-Pane Split mode |
 | `Tab`, `Shift+Tab` | Flip **Left/Right** pane focus when Dual-Pane Split is active; cycle views forward / backward when Split is closed |
-| `Enter` | Edit active paragraph (or resume paused rewrite) in Manuscript; follow selected graph link in Story Bible; open selected scene/chapter/hit in Outline, Stats, and Search (safe no-op in Left Reference pane) |
-| `i` | Enter **`INSERT`** mode: alias for `Enter` in Manuscript (edit active paragraph or resume paused rewrite), or open interactive `huh` form for Story Bible note / Outline Scene Sheet |
+| `Enter` | Edit active paragraph (or resume paused draft/rewrite) in Manuscript; on a blank (0-paragraph) scene, enters single-pane continuous drafting directly; follow selected graph link in Story Bible; open selected scene/chapter/hit in Outline, Stats, and Search (safe no-op in Left Reference pane) |
+| `i` | Enter **`INSERT`** mode: alias for `Enter` in Manuscript (edit active paragraph, resume paused draft/rewrite, or start continuous drafting on a blank scene), or open interactive `huh` form for Story Bible note / Outline Scene Sheet |
 | `K` | Inspect active paragraph's entity in Story Bible (also `Space v e` / `:inspect`) |
-| `o`, `O` | Enter **`INSERT`** mode: insert a new paragraph **below** (`o`) or **above** (`O`) active paragraph |
+| `o`, `O` | Enter **`INSERT`** mode: insert a new paragraph **below** (`o`) or **above** (`O`) active paragraph (on a blank scene, enters single-pane continuous drafting directly) |
+| `A` | Enter **`INSERT`** mode: single-pane **continuous full-scene drafting** (also `Space b d` / `:draft`) without opening Dual-Pane Reference Split; also resumes a paused scene draft |
 | `v` | Toggle **`REVIEW`** mode (Quick Review) in Manuscript view |
 | `/` | Search manuscript (or live-filter Story Bible entities when in Bible view) |
 | `:` | Open unified **`COMMAND`** & Quick-Jump bar |
@@ -136,8 +137,8 @@ Pressing **`Space`** in `NORMAL` mode displays a live **Which-Key** footer bar g
 | **`Space r`** | **Rewrite & Reference:** `s` Toggle Split · `w` Full-Scene Rewrite · `c` Clean-Sheet Rewrite · `d` Toggle Word Diff · `y` Toggle Auto-Sync · `b` Cycle Baseline · `k` Stash ¶ to Darlings · `1` Prose Tab · `2` Feedback Tab · `3` Context Tab |
 | **`Space a`** | **Assets:** `p` Preview Lightbox (`:asset`) · `o` Open Externally (`:open-asset`) · `n` Next Asset · `b` Previous Asset |
 | **`Space c`** | **Comments & Review:** `a` Add Comment · `r` Resolve Open Comment · `v` Toggle Quick Review · `n` Next Tagged ¶ · `p` Previous Tagged ¶ |
-| **`Space n`** | **New:** `s` New Scene · `n` New Story Bible Note · `a` Link Local Asset (`:link-asset`) |
-| **`Space b`** | **Buffer:** `r` Reload Project from Disk · `w` Save Active Rewrite Draft · `x` Discard Unsaved Rewrite Draft |
+| **`Space n`** | **New & Structure:** `s` New Scene (`:new-scene [title]`, inserts immediately **after** active scene—`Enter` on empty prompt for untitled—and starts continuous drafting) · `c` New Chapter (`:new-chapter [title]`, inserts immediately **after** active chapter—`Enter` on empty prompt for `"Chapter N"`, also works on empty 0-chapter projects—and starts continuous drafting) · `r` Rename Chapter (`:rename [title]` / `:rename-chapter [title]`, pre-filled prompt) · `t` Rename Scene (`:rename-scene [title]`, pre-filled prompt; empty clears title) · `n` New Story Bible Note · `a` Link Local Asset (`:link-asset`) |
+| **`Space b`** | **Buffer:** `d` Continuous Scene Drafting (`:draft`) · `r` Reload Project from Disk · `w` Save Active Draft/Rewrite · `x` Discard Unsaved Draft/Rewrite |
 
 ### 3. Global `Ctrl+P` Fuzzy Command Palette
 
@@ -156,13 +157,14 @@ Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jum
 - **Navigation & Review Jumps:** `start`, `end`, `ch2` (or `c2`), `2.1` (chapter.scene), `#5` (or `5` / `s5`), `act2` (or `a2`), `p8` (or `¶8`, `:8`), `tag` / `next-tag` / `review` (next tagged ¶), `prev-tag`, `slow`, `confusing`, `clunky`.
 - **Views & Layout Commands:** `:manuscript`, `:bible`, `:outline`, `:stats`, `:search`, `:reference` (or `:ref`), `:corkboard`, `:entities`, `:attribution`, `:comments`, `:tags`, `:lint`, `:zen`, `:spine` (or `:toc`), `:width`, `:follow`.
 - **Rewrite & Reference Commands:** `:split`, `:nosplit`, `:rewrite`, `:clean`, `:diff`, `:sync`, `:baseline`, `:compare <auto|pre-edit|latest|<snapshot>>`, `:filter [full|blur|masked|beats]`, `:darling`, `:w` (save active draft), `:q!` (discard unsaved rewrite draft).
-- **Actions & Themes:** `:inspect`, `:comment`, `:resolve`, `:new-scene`, `:new-note`, `:link-asset`, `:asset`, `:open-asset`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
+- **Drafting & Structure Commands:** `:draft`, `:new-scene [title]`, `:new-chapter [title]`, `:rename [title]`, `:rename-chapter [title]`, `:rename-scene [title]` *(passing an inline title argument executes directly without opening a second prompt)*.
+- **Actions & Themes:** `:inspect`, `:comment`, `:resolve`, `:new-note`, `:link-asset`, `:asset`, `:open-asset`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
 
 ### 5. `INSERT` & `REVIEW` Mode Shortcuts
 
 - **`INSERT` (Prose Editor, Scene Rewrite & `huh` Forms):**
-  - `Ctrl+S` *(or `Alt+Enter`)* — Save human-attributed edit/rewrite/form (acquires cooperative lock lease, creates a session snapshot before first save, records 2D `Author × human` / `human_edited_ai` attribution).
-  - `Esc` — Cancel single-paragraph/form edit and return to `NORMAL`; during a **Full-Scene** or **Clean-Sheet Rewrite**, pauses the editor without discarding your draft and displays `[MODIFIED]` (press `Enter`, `i`, or `Space r w` to resume, `:w` / `Space b w` to save, or `:q!` / `Space b x` to discard).
+  - `Ctrl+S` *(or `Alt+Enter`)* — Save human-attributed edit/draft/rewrite/form (acquires cooperative lock lease, creates a session snapshot before first save, honors inline scene/chapter breaks in prose editors, and records 2D `Author × human` / `human_edited_ai` attribution).
+  - `Esc` — Cancel single-paragraph/form edit and return to `NORMAL`; in **Continuous Scene Drafting** (`A` / `Space b d`), an unmodified `Esc` exits immediately to `NORMAL` and releases the lease, while a dirty `Esc` pauses without discarding and shows `[MODIFIED]`; during a **Full-Scene** or **Clean-Sheet Rewrite**, pauses without discarding and shows `[MODIFIED]` (press `Enter`, `i`, `A`, or `Space r w` to resume, `:w` / `Space b w` to save, or `:q!` / `Space b x` to discard).
   - `Alt+←` / `Alt+→` *(or `Alt+b` / `Alt+f`)* — Jump backward / forward by **word** (crosses line breaks; also works in `huh` forms).
   - `Ctrl+←` / `Ctrl+→` — Jump backward / forward by **sentence** (abbreviation- and dialogue-aware).
   - `Ctrl+↑` / `Ctrl+↓` — Jump backward / forward by **paragraph**.
@@ -176,6 +178,54 @@ Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jum
   - `c` — Add anchored comment; `r` / `R` — Resolve open comment; `x` / `X` / `Bksp` — Clear review tags.
   - `n` / `.` — Next tagged paragraph; `p` / `,` — Previous tagged paragraph.
   - `j`/`k`, arrows, page/scene/chapter navigation, `:`, `Ctrl+P`, `?`, `q` remain active; `Esc` or `v` exits to `NORMAL`.
+
+---
+
+## Blank-Slate Drafting & Inline Scene/Chapter Breaks
+
+`novel studio` supports uninterrupted, distraction-free first-drafting from an empty project or blank scene—letting you write continuously across paragraphs, scenes, and chapters without leaving the editor.
+
+### 1. Blank-Slate Drafting Card
+
+- **Empty Scene (0 Paragraphs):** In both normal and Zen Manuscript modes, an empty scene displays a **Blank-Slate Drafting Card** with quick-start keys, inline break syntax, and structure shortcuts. Pressing **`Enter`**, **`i`**, **`o`**, **`O`**, or **`A`** on any blank scene drops directly into single-pane continuous drafting.
+- **Empty Project (0 Chapters / 0 Scenes):** A freshly initialized project displays a starter card pointing to **`Space n c`** / **`:new-chapter`** (create your first chapter and start drafting immediately), **`Space n n`** / **`:new-note`** (add a Story Bible note), and **`Ctrl+P`** (Command Palette).
+
+### 2. Single-Pane Continuous Drafting (`A` / `Space b d` / `:draft`)
+
+- Press **`A`**, **`Space b d`**, or run **`:draft`** to edit the entire active scene in place inside your single-pane reading column—unlike **`Space r w`** (Full-Scene Rewrite), continuous drafting does **not** open Dual-Pane Reference Split.
+- **Clean vs. Dirty `Esc`:** Pressing `Esc` before making edits exits straight back to `NORMAL` mode and releases the cooperative edit lease. Pressing `Esc` after modifying the buffer pauses the draft without discarding it and shows **`[MODIFIED]`**; press **`Enter`**, **`i`**, or **`A`** to resume, **`:w`** / **`Space b w`** to save, or **`:q!`** / **`Space b x`** to discard (with confirmation).
+
+### 3. Inline Scene & Chapter Breaks
+
+When you press **`Ctrl+S`** in **any** manuscript prose editor—paragraph edits (`Enter` / `i` / `o` / `O`) as well as full-scene editors (`A` / `Space b d`, `Space r w`, `Space r c`)—`novel studio` parses inline structural breaks and updates chapters, scenes, and `SceneSheet`s automatically:
+
+| Input Pattern | Effect on Save (`Ctrl+S`) |
+| :--- | :--- |
+| **`Enter×2`** *(1 blank line, `\n\n`)* | **New paragraph (`¶`).** |
+| **`Enter×3`** *(2 blank lines, `\n\n\n`)* or standalone **`***`** / **`* * *`** / **`---`** / **`___`** | **Scene break:** creates a new scene within the active chapter. An optional **`## Scene Title`** line immediately after a break sets `SceneSheet.Title`. |
+| **`Enter×4+`** *(3+ blank lines, `\n\n\n\n+`)* or **`# Chapter Title`** | **Chapter break:** a leading `# Title` at the very start of a buffer renames the active chapter; a mid-buffer `# Title` or 3+ blank lines inserts a new chapter immediately after the active chapter, migrating any trailing paragraphs, subsequent scenes, and their `SceneSheet`s while preserving prior attribution. |
+
+### 4. Live Break Indicators
+
+While typing in a drafting or rewrite editor, `novel studio` runs a lightweight live break scan without compiling HTML:
+
+- **Ghost Dividers:** Non-cursor blank break rows display subtle muted guides—`── scene break ──`, `══ chapter break ══`, or `══ chapter break: <Title> ══`—that stay out of your cursor line and never alter the saved text.
+- **Header Summary Badge:** Whenever the buffer contains pending structural changes, the editor card header displays a live summary badge such as **`[→ +1 scene]`**, **`[→ +2 scenes · +1 chapter]`**, or **`[→ rename ch · +1 scene]`**.
+
+### 5. In-Place Structure Shortcuts & CLI Parity
+
+Create and rename chapters or scenes directly from Studio—or script the exact same operations from the CLI:
+
+- **Studio Prompts & Inline Commands:** Use **`Space n s`** (`:new-scene [title]`), **`Space n c`** (`:new-chapter [title]`), **`Space n r`** (`:rename [title]` / `:rename-chapter [title]`), and **`Space n t`** (`:rename-scene [title]`). Passing an inline title to the colon command executes immediately without opening a second prompt; submitting an empty prompt creates an untitled scene (`:new-scene`), `"Chapter N"` (`:new-chapter`), or clears the scene title (`:rename-scene`).
+- **CLI Parity:**
+
+```bash
+# Create a chapter (optionally titled and positioned relative to an existing chapter)
+novel chapter create [--title <t>] [--after <ch> | --before <ch>]
+
+# Create a scene (defaults to appending to the last chapter; --after 0 inserts at chapter start)
+novel scene create [--chapter <ch>] [--after <n>] [--title <t>]
+```
 
 ---
 
