@@ -53,7 +53,7 @@ var initCmd = &cobra.Command{
 var overviewCmd = &cobra.Command{
 	Use:   "overview",
 	Short: "Show project overview, chapters, scenes, and word counts",
-	RunE: func(_ *cobra.Command, _ []string) error {
+	RunE: func(cmd *cobra.Command, _ []string) error {
 		proj, err := openProj()
 		if err != nil {
 			return err
@@ -62,35 +62,65 @@ var overviewCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		front, back, err := proj.LoadAllMatter()
+		if err != nil {
+			return err
+		}
+		out := cmd.OutOrStdout()
 		if flagJSON {
-			return printJSON(map[string]any{
+			payload := map[string]any{
 				"manifest": proj.Manifest,
 				"chapters": chapters,
-			})
+			}
+			if len(front) > 0 {
+				payload["frontMatter"] = front
+			}
+			if len(back) > 0 {
+				payload["backMatter"] = back
+			}
+			return writeCLIOutput(out, payload, "")
 		}
-		fmt.Printf(
+		fmt.Fprintf(
+			out,
 			"# %s (by %s) — %d words across %d chapters\n",
 			proj.Manifest.Title,
 			proj.Manifest.Author,
 			proj.Manifest.WordCount,
 			len(chapters),
 		)
+		epigraphCount := 0
+		for _, ch := range chapters {
+			if ch.Epigraph != nil {
+				epigraphCount++
+			}
+		}
+		if len(front) > 0 || len(back) > 0 || epigraphCount > 0 {
+			matterWords := sumMatterWords(front) + sumMatterWords(back)
+			fmt.Fprintf(
+				out,
+				"Paratext: %d front, %d back (%d words) · %d chapter epigraph(s)\n",
+				len(front),
+				len(back),
+				matterWords,
+				epigraphCount,
+			)
+		}
 		if proj.HasSharedBible() {
 			bookNum := 0
 			if proj.Manifest.Novel != nil {
 				bookNum = proj.Manifest.Novel.BookNumber
 			}
-			fmt.Printf("Series: %s (Book %d) | Shared World Bible: %s\n",
+			fmt.Fprintf(out, "Series: %s (Book %d) | Shared World Bible: %s\n",
 				proj.Manifest.Series, bookNum, proj.BibleRoot())
 		}
 		for _, ch := range chapters {
-			fmt.Printf("\nChapter %d: %s (`%s`, %d words)\n", ch.Number, ch.Title, ch.ID, ch.WordCount)
+			fmt.Fprintf(out, "\nChapter %d: %s (`%s`, %d words)\n", ch.Number, ch.Title, ch.ID, ch.WordCount)
 			for _, sc := range ch.Scenes {
 				title := sc.Title
 				if title == "" {
 					title = fmt.Sprintf("Scene %d", sc.SceneInChap)
 				}
-				fmt.Printf("  #%d [%s] %s (%d words)\n", sc.GlobalNum, sc.ID, title, sc.WordCount)
+				fmt.Fprintf(out, "  #%d [%s] %s (%d words)\n", sc.GlobalNum, sc.ID, title, sc.WordCount)
 			}
 		}
 		return nil
