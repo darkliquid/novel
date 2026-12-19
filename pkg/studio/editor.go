@@ -77,6 +77,7 @@ func (m *Model) initEditorAndPrompt(w, h, colW int) {
 	ed := textarea.New()
 	ed.Prompt = ""
 	ed.ShowLineNumbers = false
+	ed.MaxHeight = 0
 	ed.KeyMap.WordBackward = m.keys.EditorWordLeft
 	ed.KeyMap.WordForward = m.keys.EditorWordRight
 	ed.KeyMap.DeleteWordBackward = m.keys.EditorDeleteWordBack
@@ -571,6 +572,12 @@ func (m *Model) updateEditorLivePreview() {
 		m.state.SplitOpen && m.state.RefAutoSync && !m.state.RefManualScroll {
 		m.alignRefScrollIfSynced()
 	}
+}
+
+func (m *Model) insertEditorPastedText(text string) {
+	m.editor.InsertString(text)
+	m.confirmEscSingle = false
+	m.updateEditorLivePreview()
 }
 
 func (m *Model) archiveActiveParagraphDarling() {

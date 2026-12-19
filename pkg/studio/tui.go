@@ -98,6 +98,7 @@ type Model struct {
 	activeLeaseToken      string
 	sessionSnapTaken      bool
 	media                 *mediaCache
+	clipboard             ClipboardProvider
 }
 
 func resolveModelPreset(snap *DataSnapshot, opts Options) string {
@@ -229,6 +230,7 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 		keys:             km,
 		lofiCache:        lofi.NewCacheWithSummarizer(resolveModelBeatsSummarizer(snap, opts)),
 		media:            newMediaCache(os.Getenv("TMUX") != ""),
+		clipboard:        newHybridClipboard(),
 		state: ViewState{
 			View:              view,
 			Mode:              ModeNormal,
@@ -299,6 +301,22 @@ func (m *Model) State() ViewState {
 	return m.state
 }
 
+// SetClipboard overrides the model's clipboard provider (used for isolated testing).
+func (m *Model) SetClipboard(p ClipboardProvider) {
+	if p == nil {
+		m.clipboard = newHybridClipboard()
+		return
+	}
+	m.clipboard = p
+}
+
+func (m *Model) activeClipboard() ClipboardProvider {
+	if m.clipboard == nil {
+		m.clipboard = newHybridClipboard()
+	}
+	return m.clipboard
+}
+
 // Init starts the periodic file/focus synchronization ticker.
 func (m *Model) Init() tea.Cmd {
 	return batchNonNilCmds(scheduleTick(), m.syncAssetPreviews())
@@ -346,20 +364,111 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleMouseClick(ev)
 	case tea.MouseWheelMsg:
 		return m.handleMouseWheelMsg(ev)
+	case tea.PasteMsg:
+		return m.handlePasteMsg(ev)
 	case tea.KeyPressMsg:
 		return m.handleKey(ev)
 	default:
-		if m.state.PaletteOpen {
-			var cmd tea.Cmd
-			m.paletteInput, cmd = m.paletteInput.Update(msg)
-			m.state.PaletteView = m.paletteInput.View()
-			return m, cmd
-		}
-		if m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet {
-			return m, m.updateActiveFormMsg(msg)
-		}
+		return m, m.forwardAuxMsgToFocusedInput(msg)
 	}
-	return m, nil
+}
+
+func (m *Model) handlePasteMsg(ev tea.PasteMsg) (tea.Model, tea.Cmd) {
+	clean := sanitizeClipboardText(ev.Content)
+	if clean == "" {
+		return m, nil
+	}
+	paste := tea.PasteMsg{Content: clean}
+	switch {
+	case m.state.PaletteOpen:
+		prevQuery := m.paletteInput.Value()
+		var cmd tea.Cmd
+		m.paletteInput, cmd = m.paletteInput.Update(paste)
+		if m.paletteInput.Value() != prevQuery {
+			m.state.PaletteIdx = 0
+		}
+		m.refreshPaletteEntries()
+		return m, cmd
+	case m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet:
+		return m, m.updateActiveFormMsg(paste)
+	case isManuscriptEditMode(m.state.EditMode) && !m.state.DraftPaused:
+		m.insertEditorPastedText(clean)
+		return m, nil
+	case m.state.PromptMode != PromptNone:
+		var cmd tea.Cmd
+		m.promptInput, cmd = m.promptInput.Update(paste)
+		m.state.PromptView = m.promptInput.View()
+		return m, cmd
+	case m.bibleFilterInput.Focused():
+		var cmd tea.Cmd
+		m.bibleFilterInput, cmd = m.bibleFilterInput.Update(paste)
+		m.syncBibleFilterState()
+		m.snapToFirstFilteredNote()
+		return m, batchNonNilCmds(cmd, m.syncAssetPreviews())
+	case m.searchInput.Focused():
+		var cmd tea.Cmd
+		m.searchInput, cmd = m.searchInput.Update(paste)
+		m.state.SearchIdx = 0
+		m.syncSearchState()
+		return m, cmd
+	case m.jumpInput.Focused():
+		var cmd tea.Cmd
+		m.jumpInput, cmd = m.jumpInput.Update(paste)
+		m.syncJumpState()
+		return m, cmd
+	default:
+		return m, nil
+	}
+}
+
+func (m *Model) forwardAuxMsgToFocusedInput(msg tea.Msg) tea.Cmd {
+	switch {
+	case m.state.PaletteOpen:
+		prevQuery := m.paletteInput.Value()
+		var cmd tea.Cmd
+		m.paletteInput, cmd = m.paletteInput.Update(msg)
+		if m.paletteInput.Value() != prevQuery {
+			m.state.PaletteIdx = 0
+			m.refreshPaletteEntries()
+		} else {
+			m.state.PaletteView = m.paletteInput.View()
+		}
+		return cmd
+	case m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet:
+		return m.updateActiveFormMsg(msg)
+	case isManuscriptEditMode(m.state.EditMode) && !m.state.DraftPaused && m.editor.Focused():
+		var cmd tea.Cmd
+		m.editor, cmd = m.editor.Update(msg)
+		m.updateEditorLivePreview()
+		return cmd
+	case m.state.PromptMode != PromptNone && m.promptInput.Focused():
+		var cmd tea.Cmd
+		m.promptInput, cmd = m.promptInput.Update(msg)
+		m.state.PromptView = m.promptInput.View()
+		return cmd
+	case m.bibleFilterInput.Focused():
+		prevFilter := m.bibleFilterInput.Value()
+		var cmd tea.Cmd
+		m.bibleFilterInput, cmd = m.bibleFilterInput.Update(msg)
+		m.syncBibleFilterState()
+		if m.bibleFilterInput.Value() != prevFilter {
+			m.snapToFirstFilteredNote()
+			return batchNonNilCmds(cmd, m.syncAssetPreviews())
+		}
+		return cmd
+	case m.searchInput.Focused():
+		var cmd tea.Cmd
+		m.searchInput, cmd = m.searchInput.Update(msg)
+		m.syncSearchState()
+		return cmd
+	case m.jumpInput.Focused():
+		var cmd tea.Cmd
+		m.jumpInput, cmd = m.jumpInput.Update(msg)
+		m.syncJumpState()
+		return cmd
+	default:
+		return nil
+	}
 }
 
 // View returns the Bubble Tea v2 View rendered from the current DataSnapshot and ViewState.
