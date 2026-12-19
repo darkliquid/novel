@@ -134,6 +134,7 @@ type RefPaneRenderOpts struct {
 	Filtered         []lofi.Result
 	HasSelectedRange bool
 	SelectedRange    [2]int
+	CanvasSel        canvasDragState
 }
 
 // SplitRewriteWidths computes left and right pane widths for dual-pane rewrite mode.
@@ -439,6 +440,11 @@ func renderRefProseBody(
 	bodyLines, spans, activePara, scrollItems := buildRefProseContent(pal, opts, diffRes, proseWidth)
 
 	hasParas := opts.Resolved.HasScene && len(opts.Resolved.Scene.Paragraphs) > 0
+	if hasParas {
+		bodyLines = highlightCanvasSelectionLines(
+			pal, bodyLines, 0, proseGutterWidth, proseWidth, opts.CanvasSel, canvasSurfaceReference,
+		)
+	}
 	availLines := bodyH
 	showScrollFooter := false
 	if !opts.ZenMode && len(bodyLines) > bodyH && bodyH > 1 && hasParas {

@@ -7,6 +7,9 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	lipgloss "charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/rivo/uniseg"
 
 	"github.com/darkliquid/novel/pkg/attribution"
 	"github.com/darkliquid/novel/pkg/core"
@@ -169,6 +172,7 @@ func (m *Model) exitVisualMode() {
 }
 
 func (m *Model) enterOrToggleVisualMode() {
+	m.clearCanvasSelection()
 	if m.state.VisualActive {
 		m.exitVisualMode()
 		m.state.StatusBanner = ""
@@ -648,6 +652,7 @@ func (m *Model) applySceneParagraphMutation(
 	})
 
 	m.clearSnapCacheForChapter(ch.ID)
+	m.clearCanvasSelection()
 	m.forceReloadSnapshot()
 	m.state.SceneIdx = clampIndex(sIdx, len(m.snap.Scenes))
 	m.state.OutlineIdx = m.state.SceneIdx
@@ -781,6 +786,7 @@ func (m *Model) commitUndoRedoEntry(
 	}
 
 	m.clearSnapCacheForChapter(entry.chapterID)
+	m.clearCanvasSelection()
 	m.forceReloadSnapshot()
 	if idx := m.snap.FindSceneIndex(entry.sceneID); idx >= 0 {
 		m.state.SceneIdx = idx
@@ -873,4 +879,258 @@ func scenePlainByNum(scenes []core.Scene, sceneInChap int) string {
 		}
 	}
 	return ""
+}
+
+type canvasSurface int
+
+const (
+	canvasSurfaceNone canvasSurface = iota
+	canvasSurfaceManuscript
+	canvasSurfaceReference
+	canvasSurfaceBible
+)
+
+type canvasDragState struct {
+	surface   canvasSurface
+	active    bool
+	dragging  bool
+	startLine int
+	startCol  int
+	endLine   int
+	endCol    int
+}
+
+func (s canvasDragState) normalized() (int, int, int, int) {
+	sl, sc, el, ec := s.startLine, s.startCol, s.endLine, s.endCol
+	if sl > el || (sl == el && sc > ec) {
+		return el, ec, sl, sc
+	}
+	return sl, sc, el, ec
+}
+
+type canvasSurfaceRect struct {
+	surface    canvasSurface
+	x          int
+	y          int
+	w          int
+	h          int
+	scrollOff  int
+	totalLines int
+	plainLines []string
+	paraBreaks map[int]bool
+}
+
+func (r canvasSurfaceRect) contains(x, y int) bool {
+	return r.w > 0 && r.h > 0 && x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h
+}
+
+func (m *Model) clearCanvasSelection() {
+	m.pendingCanvasClick = nil
+	m.pendingCanvasRect = canvasSurfaceRect{}
+	m.state.CanvasSel = canvasDragState{}
+}
+
+// sliceLineByVisualCols extracts the substring of a plain (ANSI-free) line whose
+// grapheme clusters overlap visual cell columns [fromCol, toCol). A negative toCol
+// slices through the end of the line.
+func sliceLineByVisualCols(line string, fromCol, toCol int) string {
+	if line == "" {
+		return ""
+	}
+	if fromCol < 0 {
+		fromCol = 0
+	}
+	if toCol >= 0 && fromCol >= toCol {
+		return ""
+	}
+	var sb strings.Builder
+	col := 0
+	gr := uniseg.NewGraphemes(line)
+	for gr.Next() {
+		cluster := gr.Str()
+		w := ansi.StringWidth(cluster)
+		if w == 0 {
+			if col >= fromCol && (toCol < 0 || col < toCol) {
+				sb.WriteString(cluster)
+			}
+			continue
+		}
+		if toCol >= 0 && col >= toCol {
+			break
+		}
+		if col+w > fromCol {
+			sb.WriteString(cluster)
+		}
+		col += w
+	}
+	return sb.String()
+}
+
+func buildCanvasPlainLines(lines []string, gutterCols, proseW int) ([]string, map[int]bool) {
+	if len(lines) == 0 {
+		return nil, nil
+	}
+	plain := make([]string, len(lines))
+	var breaks map[int]bool
+	endCol := gutterCols + proseW
+	for i, raw := range lines {
+		stripped := ansi.Strip(raw)
+		sliced := strings.TrimRight(sliceLineByVisualCols(stripped, gutterCols, endCol), " ")
+		plain[i] = sliced
+		if strings.TrimSpace(sliced) == "" {
+			if breaks == nil {
+				breaks = make(map[int]bool)
+			}
+			breaks[i] = true
+		}
+	}
+	return plain, breaks
+}
+
+func extractCanvasSelectionText(plainLines []string, paraBreaks map[int]bool, sel canvasDragState) string {
+	if !sel.active || len(plainLines) == 0 {
+		return ""
+	}
+	sl, sc, el, ec := sel.normalized()
+	if sl >= len(plainLines) || el < 0 {
+		return ""
+	}
+	if sl < 0 {
+		sl = 0
+		sc = 0
+	}
+	if el >= len(plainLines) {
+		el = len(plainLines) - 1
+		ec = -1
+	}
+	if sl == el && ec >= 0 && sc >= ec {
+		return ""
+	}
+
+	var paragraphs []string
+	var curPara []string
+	flushPara := func() {
+		if len(curPara) == 0 {
+			return
+		}
+		paragraphs = append(paragraphs, strings.Join(curPara, " "))
+		curPara = curPara[:0]
+	}
+
+	for l := sl; l <= el; l++ {
+		if paraBreaks[l] {
+			flushPara()
+			continue
+		}
+		seg := sliceCanvasLineSegment(plainLines[l], l, sl, sc, el, ec)
+		if len(curPara) > 0 {
+			seg = strings.TrimLeft(seg, " ")
+		}
+		if seg != "" {
+			curPara = append(curPara, seg)
+		}
+	}
+	flushPara()
+	return strings.Join(paragraphs, "\n\n")
+}
+
+func sliceCanvasLineSegment(line string, lineIdx, sl, sc, el, ec int) string {
+	switch {
+	case sl == el:
+		return sliceLineByVisualCols(line, sc, ec)
+	case lineIdx == sl:
+		return sliceLineByVisualCols(line, sc, -1)
+	case lineIdx == el:
+		return sliceLineByVisualCols(line, 0, ec)
+	default:
+		return line
+	}
+}
+
+func canvasLineColBounds(docLine, sl, sc, el, ec, proseW int) (int, int) {
+	var from, to int
+	switch {
+	case sl == el:
+		from, to = sc, ec
+	case docLine == sl:
+		from, to = sc, proseW
+	case docLine == el:
+		from, to = 0, ec
+	default:
+		from, to = 0, proseW
+	}
+	from = clampRange(from, 0, proseW)
+	to = clampRange(to, from, proseW)
+	return from, to
+}
+
+func highlightLineVisualSpan(line string, absFrom, absTo int, selStyle lipgloss.Style) (string, bool) {
+	lineW := ansi.StringWidth(line)
+	if lineW == 0 || absFrom >= lineW || absFrom >= absTo {
+		return line, false
+	}
+	start := max(0, absFrom)
+	end := min(absTo, lineW)
+	if start >= end {
+		return line, false
+	}
+	prefix := ""
+	if start > 0 {
+		prefix = ansi.Cut(line, 0, start)
+	}
+	midPlain := ansi.Strip(ansi.Cut(line, start, end))
+	if midPlain == "" {
+		return line, false
+	}
+	suffix := ""
+	if end < lineW {
+		suffix = ansi.Cut(line, end, lineW)
+	}
+	if prefix != "" {
+		return prefix + ansiReset + selStyle.Render(midPlain) + suffix, true
+	}
+	return selStyle.Render(midPlain) + suffix, true
+}
+
+func highlightCanvasSelectionLines(
+	pal studioPalette,
+	lines []string,
+	scrollY, gutterCols, proseW int,
+	sel canvasDragState,
+	target canvasSurface,
+) []string {
+	if !sel.active || sel.surface != target || len(lines) == 0 || proseW <= 0 {
+		return lines
+	}
+	sl, sc, el, ec := sel.normalized()
+	if sl == el && sc == ec {
+		return lines
+	}
+	selStyle := lipgloss.NewStyle().
+		Background(lipgloss.Color(pal.colors.BgSelected)).
+		Foreground(lipgloss.Color(pal.colors.FgBright))
+
+	var out []string
+	for i, line := range lines {
+		docLine := scrollY + i
+		if docLine < sl || docLine > el {
+			continue
+		}
+		from, to := canvasLineColBounds(docLine, sl, sc, el, ec, proseW)
+		if from >= to {
+			continue
+		}
+		highlighted, changed := highlightLineVisualSpan(line, gutterCols+from, gutterCols+to, selStyle)
+		if !changed {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(lines)
+		}
+		out[i] = highlighted
+	}
+	if out == nil {
+		return lines
+	}
+	return out
 }

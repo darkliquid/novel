@@ -225,6 +225,7 @@ func (m *Model) beginManuscriptEdit(kind EditKind) tea.Cmd {
 	m.editorOriginal = initial
 	m.draftSceneID = sv.Scene.ID
 	m.confirmEscSingle = false
+	m.clearCanvasSelection()
 	m.exitVisualMode()
 	m.clearEditorSelection()
 	m.editorMouseDragging = false
@@ -285,6 +286,7 @@ func (m *Model) beginSceneRewrite(clean bool) tea.Cmd {
 	m.editorOriginal = initial
 	m.draftSceneID = sv.Scene.ID
 	m.confirmEscSingle = false
+	m.clearCanvasSelection()
 	m.exitVisualMode()
 	m.clearEditorSelection()
 	m.editorMouseDragging = false
@@ -337,6 +339,7 @@ func (m *Model) resumeSceneRewrite() tea.Cmd {
 		}
 	}
 	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
+	m.clearCanvasSelection()
 	cmd := m.editor.Focus()
 	m.confirmDiscard = false
 	m.state.DraftPaused = false
@@ -682,6 +685,7 @@ func (m *Model) beginBibleNoteEditWithFocus(focusBody bool) tea.Cmd {
 	w, h := formDimensionsForState(m.snap, editSt)
 	m.bibleForm = newBibleFormState(n, w, h, focusBody)
 	m.sceneSheetForm = nil
+	m.clearCanvasSelection()
 	m.state.EditMode = EditBibleNote
 	m.state.DraftPaused = false
 	m.state.EditorTitle = fmt.Sprintf("Editing Note Form: %s (%s)", n.Title, n.ID)
@@ -707,6 +711,7 @@ func (m *Model) beginSceneSheetEdit() tea.Cmd {
 	w, h := formDimensionsForState(m.snap, editSt)
 	m.sceneSheetForm = newSceneSheetFormState(sv, w, h)
 	m.bibleForm = nil
+	m.clearCanvasSelection()
 	m.state.EditMode = EditSceneSheet
 	m.state.DraftPaused = false
 	m.state.EditorTitle = fmt.Sprintf("Editing Scene Sheet Form: %s", sv.Scene.ID)

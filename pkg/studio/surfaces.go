@@ -373,6 +373,54 @@ func resolveBibleViewportMetrics(
 	return activeNote, true, spanW, maxCardLines
 }
 
+func resolveBibleDossierDragRect(
+	pal studioPalette,
+	snap *DataSnapshot,
+	st ViewState,
+	width, colWidth, innerHeight, bodyY int,
+) (canvasSurfaceRect, bool) {
+	if snap == nil || len(snap.Notes) == 0 || st.EditMode == EditBibleNote {
+		return canvasSurfaceRect{}, false
+	}
+	filtered := snap.FilterNoteIndices(st.BibleFilter)
+	if len(filtered) == 0 {
+		return canvasSurfaceRect{}, false
+	}
+	activeNote, hasActive, vpColW, maxCardLines := resolveBibleViewportMetrics(
+		pal, snap, st, filtered, width, colWidth, innerHeight,
+	)
+	if !hasActive {
+		return canvasSurfaceRect{}, false
+	}
+	spanW := wideSurfaceWidth(width, colWidth, st.CustomWidthSet)
+	outerLeftPad := centerBlockLeftPad(width, spanW)
+	var rectX, rectY int
+	if spanW >= splitViewMinWidth {
+		listW := resolveBibleListWidth(spanW)
+		rectX = outerLeftPad + listW + proseGutterWidth + proseGutterWidth
+		rectY = bodyY + panelPadTopRows
+	} else {
+		selectorBlock, _, _ := renderBibleSelector(pal, snap, st, filtered)
+		rectX = outerLeftPad + proseGutterWidth
+		rectY = bodyY + countLines(selectorBlock) + panelPadTopRows
+	}
+	vp, totalLines, availLines := buildBibleViewport(pal, snap, st, activeNote, vpColW, maxCardLines)
+	contentW := vp.Width()
+	formLines := buildBibleFormLines(pal, snap, st, activeNote, contentW)
+	plainLines, paraBreaks := buildCanvasPlainLines(formLines, 0, contentW)
+	return canvasSurfaceRect{
+		surface:    canvasSurfaceBible,
+		x:          rectX,
+		y:          rectY,
+		w:          contentW,
+		h:          availLines,
+		scrollOff:  vp.YOffset(),
+		totalLines: totalLines,
+		plainLines: plainLines,
+		paraBreaks: paraBreaks,
+	}, true
+}
+
 func renderBibleView(
 	pal studioPalette,
 	snap *DataSnapshot,

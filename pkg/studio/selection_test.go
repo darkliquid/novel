@@ -1,12 +1,15 @@
 package studio
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/darkliquid/novel/pkg/bible"
+	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -707,4 +710,631 @@ func TestCleanAndDirtyPausedRewriteMutations(t *testing.T) {
 		}
 	}
 	m.discardSceneRewrite()
+}
+
+func findTokenPosInFrame(frame, token string) (int, int, bool) {
+	for y, rawLine := range strings.Split(frame, "\n") {
+		clean := ansi.Strip(rawLine)
+		if before, _, ok := strings.Cut(clean, token); ok {
+			return ansi.StringWidth(before), y, true
+		}
+	}
+	return 0, 0, false
+}
+
+func bgRGBParams(hex string) string {
+	sgr := bgSGRSeq(hex)
+	sgr = strings.TrimPrefix(sgr, "\x1b[")
+	return strings.TrimSuffix(sgr, "m")
+}
+
+func TestReadOnlyCanvasMouseDragAutoCopiesCleanProseAndPreservesClick(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	chID := proj.Manifest.ChapterOrder[0]
+	wrappedPara := "Clara Vance heard the brass bell chime across the cobbled courtyard—a sharp " +
+		"“resonance” that echoed beneath the iron archway and rattled every windowpane."
+	secondPara := "Marcus held the rusted key beside the lantern while mist curled over the steps."
+	thirdPara := "A distant clocktower struck midnight through the harbor fog."
+	sc := makeRichTestScene(chID, "Clockwork Alley", []string{
+		"<p>Clara Vance heard the <em>brass</em> bell chime across the cobbled courtyard—a sharp " +
+			"“resonance” that echoed beneath the iron archway and rattled every windowpane.</p>",
+		"<p>Marcus held the <strong>rusted</strong> key beside the lantern while mist curled over the steps.</p>",
+		"<p>A distant clocktower struck midnight through the harbor fog.</p>",
+	})
+	if _, err := proj.SaveChapter(chID, []core.Scene{sc}); err != nil {
+		t.Fatal(err)
+	}
+
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	if _, err := bible.UpsertNote(proj, g, core.Note{
+		Type:  core.NoteTypeCharacter,
+		Title: "Clara Vance",
+		Body:  "Watchmaker of the North Spire who repairs brass chronometers.\n\nCarries a silver loupe everywhere.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := comments.SetReviewTag(proj, sc.ID, 0, core.ReviewTagSlow, "editor", "Pacing"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := comments.AddComment(proj, core.Comment{
+		Scope:        core.ScopeParagraph,
+		TargetID:     sc.ID,
+		SceneNum:     1,
+		ParagraphIdx: 0,
+		Author:       "editor",
+		Kind:         "note",
+		Body:         "Tighten the courtyard cadence.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := BuildDataSnapshot(reloaded, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Manuscript single-pane (wide 140 cols with Entities, Comments, and Tags in right margin).
+	m := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  140,
+		Height: 32,
+		Layers: []DisplayLayer{LayerEntities, LayerComments, LayerTags},
+	})
+	cb := newMemoryClipboard()
+	m.SetClipboard(cb)
+
+	frame := RenderFrame(m.snap, m.State())
+	tokX, tokY, found := findTokenPosInFrame(frame, "Clara Vance heard")
+	if !found {
+		t.Fatalf("could not locate manuscript first line in RenderFrame:\n%s", ansi.Strip(frame))
+	}
+	// Verify right-margin tag and comment are actually rendered on this wide screen.
+	if !strings.Contains(ansi.Strip(frame), "SLOW") ||
+		!strings.Contains(ansi.Strip(frame), "Tighten") ||
+		!strings.Contains(ansi.Strip(frame), "the courtyard cadence.") {
+		t.Fatalf("expected wide manuscript frame to render right-margin tag & comment:\n%s", ansi.Strip(frame))
+	}
+	rect, ok := m.resolveReadOnlyDragSurface(tokX, tokY)
+	if !ok || rect.surface != canvasSurfaceManuscript {
+		t.Fatalf("resolveReadOnlyDragSurface(%d,%d) = (%+v, %v), want manuscript", tokX, tokY, rect, ok)
+	}
+	if rect.x != tokX || rect.y != tokY {
+		t.Fatalf("manuscript rect origin = (%d,%d), want exact first prose char (%d,%d)", rect.x, rect.y, tokX, tokY)
+	}
+
+	// Single click + release on paragraph 2 focuses paragraph 2 without writing to clipboard.
+	p2X, p2Y, foundP2 := findTokenPosInFrame(frame, "Marcus held")
+	if !foundP2 {
+		t.Fatalf("could not locate paragraph 2 in RenderFrame:\n%s", ansi.Strip(frame))
+	}
+	_, _ = m.Update(tea.MouseClickMsg{X: p2X + 2, Y: p2Y, Button: tea.MouseLeft})
+	_, _ = m.Update(tea.MouseReleaseMsg{X: p2X + 2, Y: p2Y, Button: tea.MouseLeft})
+	if m.State().ParaIdx != 1 {
+		t.Fatalf("single click should focus ¶2 (ParaIdx=1), got %d", m.State().ParaIdx)
+	}
+	if cb.copyCalls != 0 {
+		t.Fatalf("single click + release must not copy, got copyCalls=%d", cb.copyCalls)
+	}
+	if m.State().CanvasSel.active {
+		t.Fatal("single click + release must leave CanvasSel inactive")
+	}
+
+	// Forward drag across line 0 AND far right past right-margin tags/comments and scrollbar.
+	_, _ = m.Update(tea.MouseClickMsg{X: rect.x, Y: rect.y, Button: tea.MouseLeft})
+	_, _ = m.Update(tea.MouseMotionMsg{X: rect.x + rect.w + 30, Y: rect.y, Button: tea.MouseLeft})
+	if !m.State().CanvasSel.active || !m.State().CanvasSel.dragging {
+		t.Fatalf("expected active dragging state during motion, got %+v", m.State().CanvasSel)
+	}
+	dragFrame := RenderFrame(m.snap, m.State())
+	selRGB := bgRGBParams(DeriveThemeColors(m.State().Theme).BgSelected)
+	if !strings.Contains(dragFrame, selRGB) {
+		t.Fatalf("expected live drag RenderFrame to contain BgSelected RGB %q", selRGB)
+	}
+	// Stripped line must preserve right-margin annotations intact at the same width.
+	dragLines := strings.Split(dragFrame, "\n")
+	origLines := strings.Split(frame, "\n")
+	if ansi.Strip(dragLines[rect.y]) != ansi.Strip(origLines[rect.y]) {
+		t.Fatalf("highlighting altered stripped prose/margin line:\ngot:  %q\nwant: %q",
+			ansi.Strip(dragLines[rect.y]), ansi.Strip(origLines[rect.y]))
+	}
+	_, cmd := m.Update(tea.MouseReleaseMsg{X: rect.x + rect.w + 30, Y: rect.y, Button: tea.MouseLeft})
+	if cmd == nil {
+		t.Fatal("expected OSC 52 SetClipboard cmd on drag release")
+	}
+	if cb.copyCalls != 1 {
+		t.Fatalf("expected copyCalls=1 on drag release, got %d", cb.copyCalls)
+	}
+	if m.State().CanvasSel.dragging || !m.State().CanvasSel.active {
+		t.Fatalf("after release expected active=true dragging=false, got %+v", m.State().CanvasSel)
+	}
+	if !strings.HasPrefix(m.State().StatusBanner, "Copied selection (") {
+		t.Fatalf("StatusBanner = %q, want prefix %q", m.State().StatusBanner, "Copied selection (")
+	}
+	for _, forbidden := range []string{"▌", "┃", "│", "SLOW", "Tighten", "\x1b["} {
+		if strings.Contains(cb.lastCopied, forbidden) {
+			t.Fatalf("copied prose leaked chrome %q: %q", forbidden, cb.lastCopied)
+		}
+	}
+	if !strings.HasPrefix(cb.lastCopied, "Clara Vance heard") {
+		t.Fatalf("copied line 0 = %q, want prefix %q", cb.lastCopied, "Clara Vance heard")
+	}
+
+	// Multi-paragraph forward drag (wrapped paragraph 1 + paragraph 2) joins wrapped lines with " " and splits paras with "\n\n".
+	p2EndY := p2Y
+	for i, pl := range rect.plainLines {
+		if strings.Contains(pl, "steps.") {
+			p2EndY = rect.y + (i - rect.scrollOff)
+			break
+		}
+	}
+	_, _ = m.Update(tea.MouseClickMsg{X: rect.x, Y: rect.y, Button: tea.MouseLeft})
+	_, _ = m.Update(tea.MouseMotionMsg{X: rect.x + rect.w + 20, Y: p2EndY, Button: tea.MouseLeft})
+	_, _ = m.Update(tea.MouseReleaseMsg{X: rect.x + rect.w + 20, Y: p2EndY, Button: tea.MouseLeft})
+	wantMulti := wrappedPara + "\n\n" + secondPara
+	if cb.lastCopied != wantMulti {
+		t.Fatalf("multi-paragraph forward drag copied:\ngot:  %q\nwant: %q", cb.lastCopied, wantMulti)
+	}
+
+	// Reverse drag (bottom-right to top-left) copies cleanly in reading order.
+	_, _ = m.Update(tea.MouseClickMsg{X: rect.x + rect.w + 20, Y: p2EndY, Button: tea.MouseLeft})
+	_, _ = m.Update(tea.MouseMotionMsg{X: rect.x, Y: rect.y, Button: tea.MouseLeft})
+	_, _ = m.Update(tea.MouseReleaseMsg{X: rect.x, Y: rect.y, Button: tea.MouseLeft})
+	if cb.lastCopied != wantMulti {
+		t.Fatalf("reverse drag copied:\ngot:  %q\nwant: %q", cb.lastCopied, wantMulti)
+	}
+
+	// Esc in NORMAL mode clears CanvasSel.active.
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.State().CanvasSel.active {
+		t.Fatal("expected Esc in NORMAL mode to clear CanvasSel.active")
+	}
+
+	// Non-left MouseMotionMsg while dragging cancels and clears selection cleanly without copying.
+	callsBefore := cb.copyCalls
+	_, _ = m.Update(tea.MouseClickMsg{X: rect.x, Y: rect.y, Button: tea.MouseLeft})
+	_, _ = m.Update(tea.MouseMotionMsg{X: rect.x + 11, Y: rect.y, Button: tea.MouseLeft})
+	_, _ = m.Update(tea.MouseMotionMsg{X: rect.x + 15, Y: rect.y, Button: tea.MouseNone})
+	if m.State().CanvasSel.active || m.State().CanvasSel.dragging || m.pendingCanvasClick != nil {
+		t.Fatalf(
+			"expected non-left MouseMotionMsg to clear CanvasSel immediately, got sel=%+v pending=%v",
+			m.State().CanvasSel, m.pendingCanvasClick != nil,
+		)
+	}
+	_, _ = m.Update(tea.MouseReleaseMsg{X: rect.x + 15, Y: rect.y, Button: tea.MouseLeft})
+	if cb.copyCalls != callsBefore {
+		t.Fatalf("cancelled drag should not copy on release, got %d want %d", cb.copyCalls, callsBefore)
+	}
+
+	// 2. Dual-Pane Split: lock BOTH Left Reference 1·Prose AND Right Manuscript bounding boxes.
+	mSplit := NewModel(snap, Options{
+		View:   ViewManuscript,
+		Width:  140,
+		Height: 32,
+		Layers: []DisplayLayer{LayerEntities, LayerComments, LayerTags},
+	})
+	cbSplit := newMemoryClipboard()
+	mSplit.SetClipboard(cbSplit)
+	mSplit.openSplitPane()
+	mSplit.state.RefTab = RefTabProse
+	mSplit.refreshRefPaneState(true)
+
+	// Make live manuscript distinct from baseline so cross-pane leaks are unmistakable.
+	mSplit.snap.Scenes[0].Scene.Paragraphs = slices.Clone(mSplit.snap.Scenes[0].Scene.Paragraphs)
+	mSplit.snap.Scenes[0].Scene.Paragraphs[0].PlainText = "LIVE_RIGHT_ONLY: " + thirdPara
+	mSplit.snap.Scenes[0].Scene.Paragraphs[0].HTML = "<p>LIVE_RIGHT_ONLY: " + thirdPara + "</p>"
+	mSplit.state.RefResolved.Scene.Paragraphs = slices.Clone(mSplit.state.RefResolved.Scene.Paragraphs)
+	mSplit.state.RefResolved.Scene.Paragraphs[0].PlainText = "REF_LEFT_ONLY: Clara heard the brass bell."
+	mSplit.state.RefResolved.Scene.Paragraphs[0].HTML = "<p>REF_LEFT_ONLY: Clara heard the brass bell.</p>"
+
+	splitFrame := RenderFrame(mSplit.snap, mSplit.State())
+	leftX, leftY, foundLeft := findTokenPosInFrame(splitFrame, "REF_LEFT_ONLY:")
+	if !foundLeft {
+		t.Fatalf("could not locate Left Reference prose in split frame:\n%s", ansi.Strip(splitFrame))
+	}
+	rightX, rightY, foundRight := findTokenPosInFrame(splitFrame, "LIVE_RIGHT_ONLY:")
+	if !foundRight {
+		t.Fatalf("could not locate Right Manuscript prose in split frame:\n%s", ansi.Strip(splitFrame))
+	}
+
+	leftRect, okL := mSplit.resolveReadOnlyDragSurface(leftX, leftY)
+	if !okL || leftRect.surface != canvasSurfaceReference || leftRect.x != leftX || leftRect.y != leftY {
+		t.Fatalf("split Left rect = (%+v, %v), want ref at (%d,%d)", leftRect, okL, leftX, leftY)
+	}
+	rightRect, okR := mSplit.resolveReadOnlyDragSurface(rightX, rightY)
+	if !okR || rightRect.surface != canvasSurfaceManuscript || rightRect.x != rightX || rightRect.y != rightY {
+		t.Fatalf("split Right rect = (%+v, %v), want manuscript at (%d,%d)", rightRect, okR, rightX, rightY)
+	}
+
+	// Drag Left Reference past the split gutter into the Right pane — must copy ONLY Left Reference text.
+	_, _ = mSplit.Update(tea.MouseClickMsg{X: leftRect.x, Y: leftRect.y, Button: tea.MouseLeft})
+	_, _ = mSplit.Update(tea.MouseMotionMsg{X: rightRect.x + 20, Y: leftRect.y, Button: tea.MouseLeft})
+	splitDragLeftFrame := RenderFrame(mSplit.snap, mSplit.State())
+	if !strings.Contains(splitDragLeftFrame, selRGB) {
+		t.Fatal("expected split Left Reference drag highlight in RenderFrame")
+	}
+	_, _ = mSplit.Update(tea.MouseReleaseMsg{X: rightRect.x + 20, Y: leftRect.y, Button: tea.MouseLeft})
+	wantLeft := "REF_LEFT_ONLY: Clara heard the brass bell."
+	if cbSplit.lastCopied != wantLeft {
+		t.Fatalf("split Left drag copied = %q, want %q", cbSplit.lastCopied, wantLeft)
+	}
+	if strings.Contains(cbSplit.lastCopied, "LIVE_RIGHT_ONLY") {
+		t.Fatalf("split Left drag leaked Right pane text: %q", cbSplit.lastCopied)
+	}
+
+	// Drag Right Manuscript past the left gutter into Left pane — must copy ONLY Right Manuscript text.
+	_, _ = mSplit.Update(tea.MouseClickMsg{X: rightRect.x + 15, Y: rightRect.y, Button: tea.MouseLeft})
+	_, _ = mSplit.Update(tea.MouseMotionMsg{X: leftRect.x, Y: rightRect.y, Button: tea.MouseLeft})
+	_, _ = mSplit.Update(tea.MouseReleaseMsg{X: leftRect.x, Y: rightRect.y, Button: tea.MouseLeft})
+	if cbSplit.lastCopied != "LIVE_RIGHT_ONLY" {
+		t.Fatalf("split Right drag copied = %q, want %q", cbSplit.lastCopied, "LIVE_RIGHT_ONLY")
+	}
+
+	// 3. Story Bible right-hand dossier viewport bounding box and drag-to-copy.
+	mBible := NewModel(snap, Options{View: ViewBible, Width: 140, Height: 32})
+	cbBible := newMemoryClipboard()
+	mBible.SetClipboard(cbBible)
+
+	bibleFrame := RenderFrame(mBible.snap, mBible.State())
+	noteX, noteY, foundNote := findTokenPosInFrame(bibleFrame, "Watchmaker of the North Spire")
+	if !foundNote {
+		t.Fatalf("could not locate Bible Notes text in RenderFrame:\n%s", ansi.Strip(bibleFrame))
+	}
+	bibleRect, okB := mBible.resolveReadOnlyDragSurface(noteX, noteY)
+	if !okB || bibleRect.surface != canvasSurfaceBible {
+		t.Fatalf("resolveReadOnlyDragSurface Bible = (%+v, %v), want bible", bibleRect, okB)
+	}
+	if bibleRect.x != noteX {
+		t.Fatalf("bible rect.x = %d, want exact first char col %d", bibleRect.x, noteX)
+	}
+	note2X, note2Y, foundNote2 := findTokenPosInFrame(bibleFrame, "Carries a silver loupe")
+	if !foundNote2 || note2X != bibleRect.x {
+		t.Fatalf(
+			"could not locate second Bible Notes para at x=%d (got %d,%d,%v)",
+			bibleRect.x, note2X, note2Y, foundNote2,
+		)
+	}
+
+	_, _ = mBible.Update(tea.MouseClickMsg{X: bibleRect.x, Y: noteY, Button: tea.MouseLeft})
+	_, _ = mBible.Update(tea.MouseMotionMsg{X: bibleRect.x + bibleRect.w + 10, Y: note2Y, Button: tea.MouseLeft})
+	bibleDragFrame := RenderFrame(mBible.snap, mBible.State())
+	if !strings.Contains(bibleDragFrame, selRGB) {
+		t.Fatal("expected Story Bible drag highlight in RenderFrame")
+	}
+	_, _ = mBible.Update(tea.MouseReleaseMsg{X: bibleRect.x + bibleRect.w + 10, Y: note2Y, Button: tea.MouseLeft})
+	wantBibleNotes := "Watchmaker of the North Spire who repairs brass chronometers.\n\nCarries a silver loupe everywhere."
+	if cbBible.lastCopied != wantBibleNotes {
+		t.Fatalf("Bible dossier drag copied:\ngot:  %q\nwant: %q", cbBible.lastCopied, wantBibleNotes)
+	}
+	for _, forbidden := range []string{"┃", "│", "STORY BIBLE", "\x1b["} {
+		if strings.Contains(cbBible.lastCopied, forbidden) {
+			t.Fatalf("Bible drag leaked chrome %q: %q", forbidden, cbBible.lastCopied)
+		}
+	}
+}
+
+func TestCanvasSelectionUnicodeAndHighlightWidth(t *testing.T) {
+	t.Parallel()
+
+	// Em-dashes, curly quotes, and wide CJK characters must slice by visual cell column without panics.
+	plainLines := []string{
+		"Clara—日本語“quote” end",
+		"wrapped tail",
+		"",
+		"Second ¶ paragraph.",
+	}
+	paraBreaks := map[int]bool{2: true}
+
+	// "Clara—" is 6 cells, "日本語" is 6 cells (cols 6..12), “quote” is 7 cells (cols 12..19).
+	gotCJK := sliceLineByVisualCols(plainLines[0], 6, 12)
+	if gotCJK != "日本語" {
+		t.Fatalf("sliceLineByVisualCols CJK = %q, want %q", gotCJK, "日本語")
+	}
+	gotQuote := sliceLineByVisualCols(plainLines[0], 12, 19)
+	if gotQuote != "“quote”" {
+		t.Fatalf("sliceLineByVisualCols curly quote = %q, want %q", gotQuote, "“quote”")
+	}
+
+	sel := canvasDragState{
+		surface:   canvasSurfaceManuscript,
+		active:    true,
+		startLine: 0,
+		startCol:  6,
+		endLine:   3,
+		endCol:    6,
+	}
+	got := extractCanvasSelectionText(plainLines, paraBreaks, sel)
+	want := "日本語“quote” end wrapped tail\n\nSecond"
+	if got != want {
+		t.Fatalf("extractCanvasSelectionText = %q, want %q", got, want)
+	}
+
+	// Highlighting preserves exact visual width and untouched right-margin ANSI annotations.
+	pal := newPalette(120, core.StudioThemeConfig{})
+	prosePart := pal.cursorBar.Render("▌ ") + pal.prose.Render("Clara—日本語“quote”   ")
+	marginPart := "  " + pal.tagSlow.Render("SLOW")
+	line := prosePart + marginPart
+	origW := ansi.StringWidth(line)
+	origStripped := ansi.Strip(line)
+
+	highlighted := highlightCanvasSelectionLines(
+		pal,
+		[]string{line},
+		0,
+		proseGutterWidth,
+		22,
+		canvasDragState{
+			surface:   canvasSurfaceManuscript,
+			active:    true,
+			startLine: 0,
+			startCol:  6,
+			endLine:   0,
+			endCol:    19,
+		},
+		canvasSurfaceManuscript,
+	)
+	if gotW := ansi.StringWidth(highlighted[0]); gotW != origW {
+		t.Fatalf("highlighted width = %d, want %d", gotW, origW)
+	}
+	if gotStripped := ansi.Strip(highlighted[0]); gotStripped != origStripped {
+		t.Fatalf("highlighted stripped = %q, want %q", gotStripped, origStripped)
+	}
+	if !strings.Contains(highlighted[0], bgRGBParams(pal.colors.BgSelected)) {
+		t.Fatal("expected BgSelected in highlighted line")
+	}
+	if !strings.Contains(highlighted[0], bgRGBParams(pal.colors.TagSlowBg)) {
+		t.Fatal("expected right-margin SLOW tag ANSI color preserved outside selection")
+	}
+
+	// Non-zero scrollY maps visual index i to docLine = scrollY + i.
+	scrolled := highlightCanvasSelectionLines(
+		pal,
+		[]string{line},
+		3,
+		proseGutterWidth,
+		22,
+		canvasDragState{
+			surface:   canvasSurfaceManuscript,
+			active:    true,
+			startLine: 3,
+			startCol:  0,
+			endLine:   3,
+			endCol:    5,
+		},
+		canvasSurfaceManuscript,
+	)
+	if !strings.Contains(scrolled[0], bgRGBParams(pal.colors.BgSelected)) {
+		t.Fatal("expected highlightCanvasSelectionLines with non-zero scrollY to highlight docLine 3")
+	}
+}
+
+func TestReadOnlyCanvasMouseDragLayoutsAutoScrollAndClearGuards(t *testing.T) {
+	t.Parallel()
+
+	proj := initRewriteTestProject(t)
+	chID := proj.Manifest.ChapterOrder[0]
+	var paras []string
+	for i := range 20 {
+		paras = append(paras, "<p>Paragraph line number "+strings.Repeat("x", i+1)+" with distinct prose.</p>")
+	}
+	sc1 := makeRichTestScene(chID, "Long Scene", paras)
+	sc2 := makeRichTestScene(chID, "Second Scene", []string{"<p>Second scene prose here.</p>"})
+	sc2.ID = chID + "#s2"
+	sc2.SceneInChap = 2
+	sc2.GlobalNum = 2
+	if _, err := proj.SaveChapter(chID, []core.Scene{sc1, sc2}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := bible.LoadGraph(proj)
+	if err != nil {
+		g = &bible.Graph{Notes: map[string]core.Note{}}
+	}
+	if _, err := bible.UpsertNote(proj, g, core.Note{
+		Type:  core.NoteTypeCharacter,
+		Title: "Elena",
+		Body:  "Compact bible dossier prose for testing.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bible.UpsertNote(proj, g, core.Note{
+		Type:  core.NoteTypeLocation,
+		Title: "North Spire",
+		Body:  "Second note body.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := storage.OpenProject(proj.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := BuildDataSnapshot(reloaded, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Manuscript with Spine rail open: pixel-exact rect & clean drag copy.
+	mSpine := NewModel(snap, Options{View: ViewManuscript, Width: 140, Height: 26})
+	cbSpine := newMemoryClipboard()
+	mSpine.SetClipboard(cbSpine)
+	mSpine.state.SpineOpen = true
+	spineFrame := RenderFrame(mSpine.snap, mSpine.State())
+	spX, spY, ok := findTokenPosInFrame(spineFrame, "Paragraph line number x ")
+	if !ok {
+		t.Fatalf("could not locate prose with spine open:\n%s", ansi.Strip(spineFrame))
+	}
+	spRect, okRect := mSpine.resolveReadOnlyDragSurface(spX, spY)
+	if !okRect || spRect.surface != canvasSurfaceManuscript || spRect.x != spX || spRect.y != spY {
+		t.Fatalf("spine manuscript rect = (%+v, %v), want (%d,%d)", spRect, okRect, spX, spY)
+	}
+	_, _ = mSpine.Update(tea.MouseClickMsg{X: spRect.x, Y: spRect.y, Button: tea.MouseLeft})
+	_, _ = mSpine.Update(tea.MouseMotionMsg{X: spRect.x + 9, Y: spRect.y, Button: tea.MouseLeft})
+	_, _ = mSpine.Update(tea.MouseReleaseMsg{X: spRect.x + 9, Y: spRect.y, Button: tea.MouseLeft})
+	if cbSpine.lastCopied != "Paragraph" {
+		t.Fatalf("spine drag copied = %q, want %q", cbSpine.lastCopied, "Paragraph")
+	}
+
+	// 2. Manuscript in Zen mode: pixel-exact rect & edge auto-scroll down/up during drag.
+	mZen := NewModel(snap, Options{View: ViewManuscript, Width: 120, Height: 16})
+	cbZen := newMemoryClipboard()
+	mZen.SetClipboard(cbZen)
+	mZen.state.ZenMode = true
+	zenFrame := RenderFrame(mZen.snap, mZen.State())
+	zX, zY, okZ := findTokenPosInFrame(zenFrame, "Paragraph line number x ")
+	if !okZ {
+		t.Fatalf("could not locate zen prose:\n%s", ansi.Strip(zenFrame))
+	}
+	zRect, okZRect := mZen.resolveReadOnlyDragSurface(zX, zY)
+	if !okZRect || zRect.surface != canvasSurfaceManuscript || zRect.x != zX || zRect.y != zY {
+		t.Fatalf("zen manuscript rect = (%+v, %v), want (%d,%d)", zRect, okZRect, zX, zY)
+	}
+	_, _ = mZen.Update(tea.MouseClickMsg{X: zRect.x, Y: zRect.y, Button: tea.MouseLeft})
+	_, _ = mZen.Update(tea.MouseMotionMsg{X: zRect.x + 9, Y: zRect.y + zRect.h + 2, Button: tea.MouseLeft})
+	if mZen.State().ScrollOffset <= 0 {
+		t.Fatalf("expected downward edge drag to auto-scroll, ScrollOffset=%d", mZen.State().ScrollOffset)
+	}
+	scrollAfterDown := mZen.State().ScrollOffset
+	_, _ = mZen.Update(tea.MouseMotionMsg{X: zRect.x + 9, Y: zRect.y - 1, Button: tea.MouseLeft})
+	if mZen.State().ScrollOffset >= scrollAfterDown {
+		t.Fatalf(
+			"expected upward edge drag to auto-scroll up, got %d was %d",
+			mZen.State().ScrollOffset, scrollAfterDown,
+		)
+	}
+	_, _ = mZen.Update(tea.MouseReleaseMsg{X: zRect.x + 9, Y: zRect.y, Button: tea.MouseLeft})
+
+	// 3. Standalone ViewReference 1·Prose: pixel-exact rect & drag copy.
+	mRef := NewModel(snap, Options{View: ViewReference, Width: 120, Height: 24})
+	cbRef := newMemoryClipboard()
+	mRef.SetClipboard(cbRef)
+	mRef.state.RefTab = RefTabProse
+	mRef.refreshRefPaneState(true)
+	refFrame := RenderFrame(mRef.snap, mRef.State())
+	rX, rY, okR := findTokenPosInFrame(refFrame, "Paragraph line number x ")
+	if !okR {
+		t.Fatalf("could not locate standalone ref prose:\n%s", ansi.Strip(refFrame))
+	}
+	rRect, okRRect := mRef.resolveReadOnlyDragSurface(rX, rY)
+	if !okRRect || rRect.surface != canvasSurfaceReference || rRect.x != rX || rRect.y != rY {
+		t.Fatalf("standalone ref rect = (%+v, %v), want (%d,%d)", rRect, okRRect, rX, rY)
+	}
+	_, _ = mRef.Update(tea.MouseClickMsg{X: rRect.x, Y: rRect.y, Button: tea.MouseLeft})
+	_, _ = mRef.Update(tea.MouseMotionMsg{X: rRect.x + 14, Y: rRect.y, Button: tea.MouseLeft})
+	_, _ = mRef.Update(tea.MouseReleaseMsg{X: rRect.x + 14, Y: rRect.y, Button: tea.MouseLeft})
+	if cbRef.lastCopied != "Paragraph line" {
+		t.Fatalf("standalone ref drag copied = %q, want %q", cbRef.lastCopied, "Paragraph line")
+	}
+
+	// 4. Compact Story Bible (width < splitViewMinWidth): pixel-exact rect & drag copy.
+	mCompactBible := NewModel(snap, Options{View: ViewBible, Width: 84, Height: 30})
+	cbCB := newMemoryClipboard()
+	mCompactBible.SetClipboard(cbCB)
+	cbFrame := RenderFrame(mCompactBible.snap, mCompactBible.State())
+	bX, bY, okB := findTokenPosInFrame(cbFrame, "Compact bible dossier")
+	if !okB {
+		t.Fatalf("could not locate compact bible notes:\n%s", ansi.Strip(cbFrame))
+	}
+	bRect, okBRect := mCompactBible.resolveReadOnlyDragSurface(bX, bY)
+	if !okBRect || bRect.surface != canvasSurfaceBible || bRect.x != bX {
+		t.Fatalf("compact bible rect = (%+v, %v), want x=%d", bRect, okBRect, bX)
+	}
+	_, _ = mCompactBible.Update(tea.MouseClickMsg{X: bRect.x, Y: bY, Button: tea.MouseLeft})
+	_, _ = mCompactBible.Update(tea.MouseMotionMsg{X: bRect.x + bRect.w + 5, Y: bY, Button: tea.MouseLeft})
+	_, _ = mCompactBible.Update(tea.MouseReleaseMsg{X: bRect.x + bRect.w + 5, Y: bY, Button: tea.MouseLeft})
+	if cbCB.lastCopied != "Compact bible dossier prose for testing." {
+		t.Fatalf("compact bible drag copied = %q", cbCB.lastCopied)
+	}
+
+	// 5. Clear guards: Palette, VISUAL, REVIEW, INSERT edit, view/scene/note switch all clear CanvasSel.
+	armSelection := func(m *Model, surf canvasSurface) {
+		m.state.CanvasSel = canvasDragState{
+			surface: surf, active: true, startLine: 0, startCol: 0, endLine: 0, endCol: 5,
+		}
+		click := tea.MouseClickMsg{X: 1, Y: 1, Button: tea.MouseLeft}
+		m.pendingCanvasClick = &click
+	}
+
+	// Command Palette clears CanvasSel.
+	armSelection(mSpine, canvasSurfaceManuscript)
+	mSpine.openCommandPalette()
+	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("openCommandPalette must clear CanvasSel and pendingCanvasClick")
+	}
+	mSpine.closeCommandPalette(false)
+
+	// VISUAL mode clears CanvasSel.
+	armSelection(mSpine, canvasSurfaceManuscript)
+	mSpine.enterOrToggleVisualMode()
+	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("enterOrToggleVisualMode must clear CanvasSel and pendingCanvasClick")
+	}
+	mSpine.exitVisualMode()
+
+	// REVIEW mode enter and Esc exit both clear CanvasSel.
+	armSelection(mSpine, canvasSurfaceManuscript)
+	mSpine.toggleQuickReviewMode()
+	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("toggleQuickReviewMode must clear CanvasSel and pendingCanvasClick")
+	}
+	armSelection(mSpine, canvasSurfaceManuscript)
+	_, _ = mSpine.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if mSpine.State().QuickReview || mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("Esc exiting REVIEW mode must clear CanvasSel and pendingCanvasClick")
+	}
+
+	// Resuming a paused scene rewrite into INSERT mode clears CanvasSel.
+	mSpine.beginSceneRewrite(false)
+	mSpine.pauseSceneRewrite()
+	armSelection(mSpine, canvasSurfaceReference)
+	mSpine.resumeSceneRewrite()
+	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("resumeSceneRewrite must clear CanvasSel and pendingCanvasClick")
+	}
+	mSpine.discardSceneRewrite()
+
+	// INSERT edit (beginManuscriptEdit) clears CanvasSel.
+	armSelection(mSpine, canvasSurfaceManuscript)
+	mSpine.beginManuscriptEdit(EditParagraph)
+	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("beginManuscriptEdit must clear CanvasSel and pendingCanvasClick")
+	}
+	mSpine.cancelActiveEdit()
+
+	// Switching scene clears CanvasSel.
+	armSelection(mSpine, canvasSurfaceManuscript)
+	mSpine.stepScene(1)
+	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("stepScene must clear CanvasSel and pendingCanvasClick")
+	}
+
+	// Switching view clears CanvasSel.
+	armSelection(mSpine, canvasSurfaceManuscript)
+	mSpine.setView(ViewBible)
+	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("setView must clear CanvasSel and pendingCanvasClick")
+	}
+
+	// Switching Bible note clears CanvasSel.
+	armSelection(mSpine, canvasSurfaceBible)
+	mSpine.moveBibleCursor(1, scopePara)
+	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("moveBibleCursor must clear CanvasSel and pendingCanvasClick")
+	}
+
+	// Entering Bible note form edit clears CanvasSel.
+	armSelection(mSpine, canvasSurfaceBible)
+	mSpine.beginBibleNoteEdit()
+	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("beginBibleNoteEdit must clear CanvasSel and pendingCanvasClick")
+	}
+	mSpine.cancelActiveEdit()
 }

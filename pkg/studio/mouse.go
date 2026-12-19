@@ -219,19 +219,24 @@ func subBarLayerPillBounds(pal studioPalette, st ViewState) []xHitSpan {
 func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	m.confirmDiscard = false
 	if m.state.PaletteOpen {
+		m.clearCanvasSelection()
 		return m.handlePaletteMouseClick(msg)
 	}
 	if m.state.AssetPreviewOpen {
+		m.clearCanvasSelection()
 		return m.handleLightboxMouseClick(msg)
 	}
 	if isManuscriptEditMode(m.state.EditMode) && !m.state.DraftPaused {
+		m.clearCanvasSelection()
 		if m.handleEditorMouseClick(msg) {
 			return m, nil
 		}
 	}
 	if msg.Button != tea.MouseLeft || m.hasActiveModalInput() {
+		m.clearCanvasSelection()
 		return m, nil
 	}
+	m.clearCanvasSelection()
 	m.state.StatusBanner = ""
 	pal, width, colWidth, innerHeight := measureInnerHeight(m.snap, m.state)
 
@@ -248,8 +253,9 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	if !m.state.ZenMode {
 		bodyY = measureTopChromeLines(m.snap, width)
 	}
+	var cmd tea.Cmd
 	if msg.Y >= bodyY && msg.Y < bodyY+innerHeight {
-		handled, preserveScroll, cmd := m.handleBodyClick(msg.X, msg.Y-bodyY, pal, width, colWidth, innerHeight)
+		handled, preserveScroll, bodyCmd := m.handleBodyClick(msg.X, msg.Y-bodyY, pal, width, colWidth, innerHeight)
 		if handled {
 			m.state.LeaderPrefix = nil
 			m.syncMode()
@@ -257,10 +263,15 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 				m.keepManuscriptCursorVisible()
 			}
 			m.broadcastFocus()
-			return m, cmd
+			cmd = bodyCmd
 		}
 	}
-	return m, nil
+	if rect, ok := m.resolveReadOnlyDragSurface(msg.X, msg.Y); ok {
+		msgCopy := msg
+		m.pendingCanvasClick = &msgCopy
+		m.pendingCanvasRect = rect
+	}
+	return m, cmd
 }
 
 func (m *Model) handleLightboxMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
@@ -402,12 +413,281 @@ func (m *Model) handleMouseMotion(msg tea.MouseMotionMsg) (tea.Model, tea.Cmd) {
 	if m.handleEditorMouseMotion(msg) {
 		return m, nil
 	}
+	m.handleCanvasMouseMotion(msg)
 	return m, nil
 }
 
 func (m *Model) handleMouseRelease(_ tea.MouseReleaseMsg) (tea.Model, tea.Cmd) {
 	m.editorMouseDragging = false
+	if m.state.CanvasSel.dragging {
+		m.state.CanvasSel.dragging = false
+		m.pendingCanvasClick = nil
+		text := extractCanvasSelectionText(
+			m.pendingCanvasRect.plainLines,
+			m.pendingCanvasRect.paraBreaks,
+			m.state.CanvasSel,
+		)
+		if text == "" {
+			m.state.CanvasSel = canvasDragState{}
+			return m, nil
+		}
+		cmd := m.activeClipboard().Copy(text)
+		m.state.StatusBanner = "Copied selection (" + formatTextMeasure(text) + ")"
+		return m, cmd
+	}
+	m.pendingCanvasClick = nil
 	return m, nil
+}
+
+func (m *Model) handleCanvasMouseMotion(msg tea.MouseMotionMsg) bool {
+	if !m.state.CanvasSel.dragging && m.pendingCanvasClick == nil {
+		return false
+	}
+	if msg.Button != tea.MouseLeft {
+		m.clearCanvasSelection()
+		return false
+	}
+	if !m.state.CanvasSel.dragging {
+		if msg.X == m.pendingCanvasClick.X && msg.Y == m.pendingCanvasClick.Y {
+			return false
+		}
+		m.exitVisualMode()
+		rect := m.pendingCanvasRect
+		startLine := clampRange(rect.scrollOff+(m.pendingCanvasClick.Y-rect.y), 0, max(0, rect.totalLines-1))
+		startCol := clampRange(m.pendingCanvasClick.X-rect.x, 0, rect.w)
+		m.state.CanvasSel = canvasDragState{
+			surface:   rect.surface,
+			active:    true,
+			dragging:  true,
+			startLine: startLine,
+			startCol:  startCol,
+		}
+	}
+	rect := m.pendingCanvasRect
+	if msg.Y < rect.y {
+		m.autoScrollCanvasSurface(-1)
+	} else if msg.Y >= rect.y+rect.h {
+		m.autoScrollCanvasSurface(1)
+	}
+	rect = m.pendingCanvasRect
+	clampedY := clampRange(msg.Y, rect.y, rect.y+rect.h-1)
+	clampedX := clampRange(msg.X, rect.x, rect.x+rect.w)
+	m.state.CanvasSel.endLine = clampRange(rect.scrollOff+(clampedY-rect.y), 0, max(0, rect.totalLines-1))
+	m.state.CanvasSel.endCol = clampedX - rect.x
+	return true
+}
+
+func (m *Model) autoScrollCanvasSurface(delta int) {
+	rect := &m.pendingCanvasRect
+	maxOff := max(0, rect.totalLines-rect.h)
+	nextOff := clampRange(rect.scrollOff+delta, 0, maxOff)
+	if nextOff == rect.scrollOff {
+		return
+	}
+	rect.scrollOff = nextOff
+	switch rect.surface {
+	case canvasSurfaceManuscript:
+		m.state.ManualScroll = true
+		m.state.ScrollOffset = nextOff
+	case canvasSurfaceReference:
+		m.state.RefManualScroll = true
+		m.state.RefScrollOffset = nextOff
+	case canvasSurfaceBible:
+		m.state.BibleScrollOffset = nextOff
+	case canvasSurfaceNone:
+	}
+}
+
+func (m *Model) resolveReadOnlyDragSurface(x, y int) (canvasSurfaceRect, bool) {
+	if m.snap == nil || m.state.PaletteOpen || m.state.AssetPreviewOpen || m.hasActiveModalInput() {
+		return canvasSurfaceRect{}, false
+	}
+	pal, width, colWidth, innerHeight := measureInnerHeight(m.snap, m.state)
+	bodyY := 0
+	if !m.state.ZenMode {
+		bodyY = measureTopChromeLines(m.snap, width)
+	}
+	switch m.state.View {
+	case ViewManuscript:
+		return m.resolveManuscriptSurfaceAt(pal, x, y, width, colWidth, innerHeight, bodyY)
+	case ViewReference:
+		rect, ok := m.resolveReferenceDragRect(pal, 0, width, innerHeight, bodyY)
+		if ok && rect.contains(x, y) {
+			return rect, true
+		}
+		return canvasSurfaceRect{}, false
+	case ViewBible:
+		rect, ok := resolveBibleDossierDragRect(pal, m.snap, m.state, width, colWidth, innerHeight, bodyY)
+		if ok && rect.contains(x, y) {
+			return rect, true
+		}
+		return canvasSurfaceRect{}, false
+	case ViewOutline, ViewStats, ViewSearch:
+		return canvasSurfaceRect{}, false
+	default:
+		return canvasSurfaceRect{}, false
+	}
+}
+
+func (m *Model) resolveManuscriptSurfaceAt(
+	pal studioPalette,
+	x, y, width, colWidth, innerHeight, bodyY int,
+) (canvasSurfaceRect, bool) {
+	if !isSplitLayoutActive(m.state, width) {
+		rect, ok := m.resolveSingleManuscriptDragRect(pal, width, colWidth, innerHeight, bodyY)
+		if ok && rect.contains(x, y) {
+			return rect, true
+		}
+		return canvasSurfaceRect{}, false
+	}
+	leftW, rightW, ok := SplitRewriteWidths(width)
+	if !ok {
+		return canvasSurfaceRect{}, false
+	}
+	var rect canvasSurfaceRect
+	var resolved bool
+	if x < leftW {
+		rect, resolved = m.resolveReferenceDragRect(pal, 0, leftW, innerHeight, bodyY)
+	} else {
+		rect, resolved = m.resolveSplitRightManuscriptDragRect(pal, leftW, rightW, innerHeight, bodyY)
+	}
+	if resolved && rect.contains(x, y) {
+		return rect, true
+	}
+	return canvasSurfaceRect{}, false
+}
+
+func (m *Model) resolveSingleManuscriptDragRect(
+	pal studioPalette,
+	width, colWidth, innerHeight, bodyY int,
+) (canvasSurfaceRect, bool) {
+	if isShowingManuscriptDraft(m.state) || len(m.snap.Scenes) == 0 {
+		return canvasSurfaceRect{}, false
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if len(sv.Scene.Paragraphs) == 0 {
+		return canvasSurfaceRect{}, false
+	}
+	showSpine := m.state.SpineOpen && !m.state.ZenMode && width >= spineSplitMinWidth
+	spineW := resolveSpineWidth(width)
+	proseOriginX := 0
+	proseTotalW := width
+	if showSpine {
+		proseOriginX = spineW + proseGutterWidth
+		proseTotalW = max(minProseWidth, width-spineW-proseGutterWidth)
+	}
+	var headerLines, drawerLines int
+	if !m.state.ZenMode {
+		_, headerLines = renderManuscriptHeader(pal, sv, m.state, colWidth)
+		drawerLines = countLines(renderManuscriptDrawers(pal, m.snap, m.state, sIdx, colWidth))
+	}
+	leftPad, rightMargin, sideAnnotations := manuscriptMarginLayout(proseTotalW, colWidth, m.state)
+	vp, _, availLines, _ := buildManuscriptViewportWithLayout(
+		pal, sv, m.state, colWidth, innerHeight, headerLines, drawerLines, rightMargin, sideAnnotations,
+	)
+	proseWidth := manuscriptProseWidth(colWidth, m.state.ZenMode, sideAnnotations)
+	allLines, _, _, _ := buildManuscriptProseLines(
+		pal, sv, m.state, proseWidth, colWidth, rightMargin, sideAnnotations,
+	)
+	plainLines, paraBreaks := buildCanvasPlainLines(allLines, proseGutterWidth, proseWidth)
+	colLeft := centerBlockLeftPad(proseTotalW, colWidth)
+	if sideAnnotations {
+		colLeft = leftPad
+	}
+	return canvasSurfaceRect{
+		surface:    canvasSurfaceManuscript,
+		x:          proseOriginX + colLeft + proseGutterWidth,
+		y:          bodyY + headerLines,
+		w:          proseWidth,
+		h:          availLines,
+		scrollOff:  vp.YOffset(),
+		totalLines: len(allLines),
+		plainLines: plainLines,
+		paraBreaks: paraBreaks,
+	}, true
+}
+
+func (m *Model) resolveSplitRightManuscriptDragRect(
+	pal studioPalette,
+	leftW, rightW, innerHeight, bodyY int,
+) (canvasSurfaceRect, bool) {
+	if isShowingManuscriptDraft(m.state) || len(m.snap.Scenes) == 0 {
+		return canvasSurfaceRect{}, false
+	}
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+	if len(sv.Scene.Paragraphs) == 0 {
+		return canvasSurfaceRect{}, false
+	}
+	rightBodyH := max(1, innerHeight-1)
+	rightColW := resolveColumnWidth(rightW, m.state.ColumnWidth)
+	lay := buildSplitManuscriptViewport(pal, m.snap, sv, m.state, sIdx, rightW, rightColW, rightBodyH)
+	_, rightMargin, sideAnnotations := splitRightMarginLayout(rightW, rightColW, m.state)
+	proseWidth := manuscriptProseWidth(rightColW, m.state.ZenMode, sideAnnotations)
+	allLines, _, _, _ := buildManuscriptProseLines(
+		pal, sv, m.state, proseWidth, rightColW, rightMargin, sideAnnotations,
+	)
+	plainLines, paraBreaks := buildCanvasPlainLines(allLines, proseGutterWidth, proseWidth)
+	colLeft := centerBlockLeftPad(rightW, rightColW)
+	if lay.sideAnnotations {
+		colLeft = lay.leftPad
+	}
+	visH := min(lay.availLines, max(0, rightBodyH-lay.headerLines))
+	return canvasSurfaceRect{
+		surface:    canvasSurfaceManuscript,
+		x:          leftW + splitGutterWidth + colLeft + proseGutterWidth,
+		y:          bodyY + 1 + lay.headerLines,
+		w:          proseWidth,
+		h:          visH,
+		scrollOff:  lay.vp.YOffset(),
+		totalLines: len(allLines),
+		plainLines: plainLines,
+		paraBreaks: paraBreaks,
+	}, true
+}
+
+func (m *Model) resolveReferenceDragRect(
+	pal studioPalette,
+	paneOriginX, paneW, innerHeight, bodyY int,
+) (canvasSurfaceRect, bool) {
+	if m.state.RefTab != RefTabProse {
+		return canvasSurfaceRect{}, false
+	}
+	opts := refOptsFromState(m.snap, m.state, m.isRefPaneFocused())
+	if !opts.Resolved.HasScene || len(opts.Resolved.Scene.Paragraphs) == 0 {
+		return canvasSurfaceRect{}, false
+	}
+	if paneW <= 0 {
+		paneW = defaultWidth
+	}
+	paneH := max(refPaneMinHeight, innerHeight)
+	bodyH := max(1, paneH-refPaneHeaderLines)
+	var diffRes DiffResult
+	if opts.DiffEnabled && !opts.Filter.Active() {
+		diffRes = DiffWords(sceneBaselinePlain(opts.Resolved.Scene), opts.LivePlain)
+	}
+	colW := min(paneW, resolveColumnWidth(paneW, opts.ColumnWidth))
+	proseWidth := max(1, colW-proseGutterWidth-scrollbarGutter)
+	bodyLines, _, _, _ := buildRefProseContent(pal, opts, diffRes, proseWidth)
+	availLines := bodyH
+	if !opts.ZenMode && len(bodyLines) > bodyH && bodyH > 1 {
+		availLines = bodyH - 1
+	}
+	scrollOff := clampRange(opts.ScrollOffset, 0, max(0, len(bodyLines)-availLines))
+	plainLines, paraBreaks := buildCanvasPlainLines(bodyLines, proseGutterWidth, proseWidth)
+	colLeft := centerBlockLeftPad(paneW, colW)
+	return canvasSurfaceRect{
+		surface:    canvasSurfaceReference,
+		x:          paneOriginX + colLeft + proseGutterWidth,
+		y:          bodyY + refPaneHeaderLines,
+		w:          proseWidth,
+		h:          availLines,
+		scrollOff:  scrollOff,
+		totalLines: len(bodyLines),
+		plainLines: plainLines,
+		paraBreaks: paraBreaks,
+	}, true
 }
 
 func (m *Model) handleTopChromeClick(x, y int, pal studioPalette, width int) bool {
@@ -474,6 +754,7 @@ func (m *Model) handleSubBarRowClick(x int, pal studioPalette) bool {
 }
 
 func (m *Model) toggleQuickReviewMode() {
+	m.clearCanvasSelection()
 	m.exitVisualMode()
 	if m.state.View != ViewManuscript {
 		m.state.View = ViewManuscript
@@ -626,6 +907,7 @@ func (m *Model) handleStatsTrendsClick(x, relY, _, spanW, leftPad int) bool {
 }
 
 func (m *Model) selectBibleNote(noteIdx int) tea.Cmd {
+	m.clearCanvasSelection()
 	if noteIdx != m.state.NoteIdx {
 		m.state.AssetIdx = 0
 	}
@@ -791,6 +1073,9 @@ func (m *Model) selectOutlineScene(idx int) bool {
 		return false
 	}
 	sceneChanged := idx != m.state.SceneIdx
+	if sceneChanged {
+		m.clearCanvasSelection()
+	}
 	m.state.OutlineIdx = idx
 	m.state.SceneIdx = idx
 	m.state.ParaIdx = 0

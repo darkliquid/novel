@@ -204,6 +204,7 @@ type ViewState struct {
 	QuickReview          bool
 	VisualActive         bool
 	VisualAnchorPara     int
+	CanvasSel            canvasDragState
 	ZenMode              bool
 	SpineOpen            bool
 	OutlineCorkboard     bool
@@ -638,6 +639,7 @@ func refOptsFromState(snap *DataSnapshot, st ViewState, focused bool) RefPaneRen
 		OtherDarlings:    otherDarlings,
 		HasSelectedRange: hasSelRange,
 		SelectedRange:    selRange,
+		CanvasSel:        st.CanvasSel,
 	}
 }
 
@@ -720,6 +722,17 @@ func centerColumnBlock(block string, colWidth, termWidth int) string {
 	}
 	aligned := lipgloss.PlaceHorizontal(colWidth, lipgloss.Left, block)
 	return lipgloss.PlaceHorizontal(termWidth, lipgloss.Center, aligned)
+}
+
+func centerBlockLeftPad(termWidth, colWidth int) int {
+	if termWidth <= colWidth+1 {
+		return 0
+	}
+	sample := lipgloss.PlaceHorizontal(termWidth, lipgloss.Center, strings.Repeat("x", max(1, colWidth)))
+	if idx := strings.IndexByte(sample, 'x'); idx >= 0 {
+		return idx
+	}
+	return centeredSpanLeftPad(termWidth, colWidth)
 }
 
 func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewState, width int) string {
@@ -1900,6 +1913,14 @@ func buildManuscriptViewportWithSpans(
 	return vp, totalLines, availLines, leftPad, sideAnnotations, spans
 }
 
+func manuscriptProseWidth(colWidth int, zenMode, sideAnnotations bool) int {
+	proseWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	if !zenMode && !sideAnnotations {
+		proseWidth = max(minProseWidth-proseGutterWidth-scrollbarGutter, proseWidth-scrollbarGutter)
+	}
+	return proseWidth
+}
+
 func buildManuscriptViewportWithLayout(
 	pal studioPalette,
 	sv SceneViewData,
@@ -1907,10 +1928,7 @@ func buildManuscriptViewportWithLayout(
 	colWidth, innerHeight, headerLines, drawerLines, rightMargin int,
 	sideAnnotations bool,
 ) (viewport.Model, int, int, []paraLineSpan) {
-	proseWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
-	if !st.ZenMode && !sideAnnotations {
-		proseWidth = max(minProseWidth-proseGutterWidth-scrollbarGutter, proseWidth-scrollbarGutter)
-	}
+	proseWidth := manuscriptProseWidth(colWidth, st.ZenMode, sideAnnotations)
 	allLines, activeStart, activeEnd, spans := buildManuscriptProseLines(
 		pal, sv, st, proseWidth, colWidth, rightMargin, sideAnnotations,
 	)
@@ -1932,6 +1950,9 @@ func buildManuscriptViewportWithLayout(
 	)
 	vp.SoftWrap = false
 	vp.FillHeight = false
+	allLines = highlightCanvasSelectionLines(
+		pal, allLines, 0, proseGutterWidth, proseWidth, st.CanvasSel, canvasSurfaceManuscript,
+	)
 	vp.SetContentLines(allLines)
 
 	yOffset := clampRange(st.ScrollOffset, 0, max(0, len(allLines)-availLines))
@@ -2700,6 +2721,9 @@ func buildBibleViewport(
 	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
 	contentWidth := max(minProseWidth-cardBorderPad-scrollbarGutter, innerWidth-cardBorderPad-scrollbarGutter)
 	lines := buildBibleFormLines(pal, snap, st, n, contentWidth)
+	lines = highlightCanvasSelectionLines(
+		pal, lines, 0, 0, contentWidth, st.CanvasSel, canvasSurfaceBible,
+	)
 	availLines := maxCardLines
 	if len(lines) > maxCardLines {
 		availLines = max(minBibleViewportLines, maxCardLines-1)
