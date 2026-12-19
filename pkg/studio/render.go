@@ -971,7 +971,7 @@ func formatCompactWords(words int) string {
 func shouldShowOnboardingTip(st ViewState) bool {
 	return st.ShowOnboardingTip && effectiveKeymapPreset(st) == KeymapPresetModal &&
 		!st.ShowFullHelp && !st.PaletteOpen && !st.AssetPreviewOpen && len(st.LeaderPrefix) == 0 &&
-		st.EditMode == EditNone && st.PromptMode == PromptNone && !st.QuickReview &&
+		st.EditMode == EditNone && st.PromptMode == PromptNone && !st.QuickReview && !st.VisualActive &&
 		!st.JumpInputActive && !st.SearchInputActive && !st.BibleFilterActive
 }
 
@@ -1028,14 +1028,7 @@ func renderFooterContent(
 		return fullWidthRow(left, right, width)
 	}
 	if st.EditMode != EditNone && !st.DraftPaused {
-		left := modePill + " " + pal.sectionHdr.Render("EDIT MODE: "+nonEmpty(st.EditorTitle, "Draft"))
-		rightText := "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Cancel"
-		if isSceneRewriteMode(st.EditMode) {
-			rightText = "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Pause"
-		} else if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
-			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
-		}
-		return fullWidthRow(left, pal.muted.Render(rightText), width)
+		return renderInsertFooterRow(pal, st, modePill, width)
 	}
 	if st.DraftPaused && st.EditorDirty {
 		modePill = modePill + " " + pal.tagSlow.Render(modifiedPillText)
@@ -1044,6 +1037,9 @@ func renderFooterContent(
 		return row
 	}
 	right := renderFooterRight(pal, snap, st)
+	if st.VisualActive && (st.View == ViewManuscript || st.View == ViewReference) && !st.ShowFullHelp {
+		return renderVisualFooterRow(pal, st, modePill, right, width)
+	}
 	if st.QuickReview && st.View == ViewManuscript && !st.ShowFullHelp {
 		left := modePill + " " + pal.sectionHdr.Render("QUICK REVIEW") + " " +
 			pal.muted.Render(quickReviewFooterHint(st))
@@ -1059,6 +1055,32 @@ func renderFooterContent(
 	pal.help.SetWidth(avail)
 	helpText := pal.help.View(km)
 	return fullWidthRow(modePill+" "+helpText, right, width)
+}
+
+func renderInsertFooterRow(pal studioPalette, st ViewState, modePill string, width int) string {
+	left := modePill + " " + pal.sectionHdr.Render("EDIT MODE: "+nonEmpty(st.EditorTitle, "Draft"))
+	hintText := "Shift+arrows:sel  Ctrl+C/X/V:clip  Ctrl+Z/Y:undo  Ctrl+S:save  Esc:cancel"
+	if isSceneRewriteMode(st.EditMode) {
+		hintText = "Shift+arrows:sel  Ctrl+C/X/V:clip  Ctrl+Z/Y:undo  Ctrl+S:save  Esc:pause"
+	} else if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
+		hintText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
+	}
+	if st.StatusBanner != "" {
+		right := pal.followOn.Render("● " + st.StatusBanner)
+		return fullWidthRow(left+"  "+pal.muted.Render(hintText), right, width)
+	}
+	return fullWidthRow(left, pal.muted.Render(hintText), width)
+}
+
+func renderVisualFooterRow(pal studioPalette, st ViewState, modePill, right string, width int) string {
+	isRefVisual := st.View == ViewReference ||
+		(st.View == ViewManuscript && isSplitLayoutActive(st, width) && st.FocusPane == PaneLeft)
+	hint := "j/k:extend  y:copy  Y:scene  d/x:cut  p/P:replace  Esc/V:exit"
+	if isRefVisual {
+		hint = "j/k:extend  y:copy  Y:scene  Esc/V:exit"
+	}
+	left := modePill + " " + pal.muted.Render(hint)
+	return fullWidthRow(left, right, width)
 }
 
 func renderFooterInputPrompt(

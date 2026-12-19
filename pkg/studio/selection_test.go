@@ -104,7 +104,8 @@ func TestNormalAndVisualCopyCutPasteAndDiskUndoRedo(t *testing.T) {
 		t.Fatalf("Y copied = %q, want %q", cb.lastCopied, wantFull)
 	}
 
-	// 3. VISUAL V + j highlights selected range in RenderFrame.
+	// 3. VISUAL V + j highlights selected range in RenderFrame, shows VISUAL footer hint, and suppresses onboarding tip.
+	m.state.ShowOnboardingTip = true
 	sendKeyRunes(m, "V")
 	if !m.State().VisualActive || m.State().Mode != ModeVisual {
 		t.Fatalf("expected VISUAL mode after V, got active=%v mode=%v", m.State().VisualActive, m.State().Mode)
@@ -119,6 +120,15 @@ func TestNormalAndVisualCopyCutPasteAndDiskUndoRedo(t *testing.T) {
 	if selBg == "" || !strings.Contains(visFrame, selBg) {
 		t.Fatalf("expected VISUAL RenderFrame to contain BgSelected SGR %q", selBg)
 	}
+	visStripped := ansi.Strip(visFrame)
+	wantVisHint := "j/k:extend  y:copy  Y:scene  d/x:cut  p/P:replace  Esc/V:exit"
+	if !strings.Contains(visStripped, wantVisHint) {
+		t.Fatalf("expected Manuscript VISUAL footer hint %q:\n%s", wantVisHint, visStripped)
+	}
+	if strings.Contains(visStripped, "Tip: ") {
+		t.Fatalf("expected onboarding tip suppressed during VISUAL mode:\n%s", visStripped)
+	}
+	m.state.ShowOnboardingTip = false
 
 	// 4. VISUAL d cuts paragraphs 0..1, writes clean Markdown to clipboard, persists to disk, exits VISUAL.
 	cmd = sendKeyRunes(m, "d")
@@ -308,10 +318,18 @@ func TestNormalAndVisualCopyCutPasteAndDiskUndoRedo(t *testing.T) {
 	if m.State().RefParaIdx != 1 {
 		t.Fatalf("expected RefParaIdx=1 after j in Ref VISUAL, got %d", m.State().RefParaIdx)
 	}
-	// RenderFrame highlights Left Ref selection.
+	// RenderFrame highlights Left Ref selection and shows read-only VISUAL footer hint.
 	refVisFrame := RenderFrame(m.snap, m.State())
 	if !strings.Contains(refVisFrame, selBg) {
 		t.Fatal("expected Reference VISUAL RenderFrame to contain BgSelected highlight")
+	}
+	refVisStripped := ansi.Strip(refVisFrame)
+	wantRefVisHint := "j/k:extend  y:copy  Y:scene  Esc/V:exit"
+	if !strings.Contains(refVisStripped, wantRefVisHint) {
+		t.Fatalf("expected Reference VISUAL footer hint %q:\n%s", wantRefVisHint, refVisStripped)
+	}
+	if strings.Contains(refVisStripped, "d/x:cut") {
+		t.Fatalf("Reference VISUAL footer should not advertise cut:\n%s", refVisStripped)
 	}
 	// VISUAL d in Reference shows read-only banner and does not mutate manuscript.
 	sendKeyRunes(m, "d")
@@ -1328,6 +1346,17 @@ func TestReadOnlyCanvasMouseDragLayoutsAutoScrollAndClearGuards(t *testing.T) {
 	mSpine.moveBibleCursor(1, scopePara)
 	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
 		t.Fatal("moveBibleCursor must clear CanvasSel and pendingCanvasClick")
+	}
+
+	// Toggling Story Bible Relationships ('x') clears CanvasSel.
+	armSelection(mSpine, canvasSurfaceBible)
+	linksBefore := mSpine.State().BibleLinksExpanded
+	sendKeyRunes(mSpine, "x")
+	if mSpine.State().BibleLinksExpanded == linksBefore {
+		t.Fatal("expected 'x' in Story Bible view to toggle BibleLinksExpanded")
+	}
+	if mSpine.State().CanvasSel.active || mSpine.pendingCanvasClick != nil {
+		t.Fatal("toggling BibleLinksExpanded via 'x' must clear CanvasSel and pendingCanvasClick")
 	}
 
 	// Entering Bible note form edit clears CanvasSel.

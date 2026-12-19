@@ -1081,6 +1081,7 @@ func (m *Model) executeLayerOrToggleAction(id string) bool {
 		if m.state.View == ViewStats {
 			m.state.StatsExpandChaps = !m.state.StatsExpandChaps
 		} else {
+			m.clearCanvasSelection()
 			m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
 		}
 	case actionToggleCorkboard:
@@ -1397,6 +1398,7 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case m.state.View == ViewBible && key.Matches(msg, m.keys.FilterBible, m.keys.Search):
 		return m.beginBibleFilterPrompt(), true
 	case m.state.View == ViewBible && key.Matches(msg, m.keys.ToggleLinks):
+		m.clearCanvasSelection()
 		m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
 		return nil, true
 	case m.state.View == ViewStats && key.Matches(msg, m.keys.ToggleLinks):
@@ -2500,6 +2502,9 @@ func (m *Model) activateStatsChapter() {
 func (m *Model) stepBibleLink(delta int) {
 	if m.snap == nil || len(m.snap.Notes) == 0 {
 		return
+	}
+	if !m.state.BibleLinksExpanded {
+		m.clearCanvasSelection()
 	}
 	m.state.BibleLinksExpanded = true
 	cur := m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))]

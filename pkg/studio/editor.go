@@ -236,6 +236,7 @@ func (m *Model) beginManuscriptEdit(kind EditKind) tea.Cmd {
 	m.state.EditMode = effectiveKind
 	m.state.DraftPaused = false
 	m.state.EditorDirty = false
+	m.state.StatusBanner = ""
 	m.state.EditorTitle = title
 	m.state.EditorView = m.renderActiveEditorView()
 	m.state.HasEditorLivePlain = true

@@ -551,14 +551,14 @@ func TestMoveEditorWordCrossesLineBoundariesAndFreesAltB(t *testing.T) {
 
 	// Verify updated edit-mode footer hints for both scene rewrite and single-paragraph edit.
 	frame := RenderFrame(m.snap, m.State())
-	wantSceneHint := "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Pause"
+	wantSceneHint := "Shift+arrows:sel  Ctrl+C/X/V:clip  Ctrl+Z/Y:undo  Ctrl+S:save  Esc:pause"
 	if !strings.Contains(frame, wantSceneHint) {
 		t.Fatalf("expected scene rewrite footer hint %q, got:\n%s", wantSceneHint, frame)
 	}
 	m.discardSceneRewrite()
 	m.beginManuscriptEdit(EditParagraph)
 	paraFrame := RenderFrame(m.snap, m.State())
-	wantParaHint := "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Cancel"
+	wantParaHint := "Shift+arrows:sel  Ctrl+C/X/V:clip  Ctrl+Z/Y:undo  Ctrl+S:save  Esc:cancel"
 	if !strings.Contains(paraFrame, wantParaHint) {
 		t.Fatalf("expected single-paragraph footer hint %q, got:\n%s", wantParaHint, paraFrame)
 	}

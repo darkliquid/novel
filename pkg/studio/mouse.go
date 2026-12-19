@@ -998,6 +998,7 @@ func (m *Model) handleBibleDetailClick(
 		return false, nil
 	}
 	if lineIdx == relHdrIdx {
+		m.clearCanvasSelection()
 		m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
 		return true, nil
 	}

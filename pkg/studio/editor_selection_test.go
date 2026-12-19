@@ -66,6 +66,11 @@ func TestEditorKeyboardSelectionCopyCutPasteAndFormatWrap(t *testing.T) {
 	if !strings.HasPrefix(m.State().StatusBanner, "Copied ") {
 		t.Fatalf("StatusBanner = %q, want prefix %q", m.State().StatusBanner, "Copied ")
 	}
+	insertFrame := ansi.Strip(RenderFrame(m.snap, m.State()))
+	if !strings.Contains(insertFrame, "Copied 1 word(s)") {
+		t.Fatalf("expected INSERT RenderFrame footer to display StatusBanner %q:\n%s",
+			"Copied 1 word(s)", insertFrame)
+	}
 
 	// Ctrl+B wraps selection in **brave** and keeps inner text selected.
 	_, _ = m.Update(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
@@ -723,4 +728,36 @@ func TestEditorMouseClickDragAndMiddleClickPaste(t *testing.T) {
 	if got := mZen.selectedEditorText(); got != "focus" {
 		t.Fatalf("zen drag selected = %q, want %q", got, "focus")
 	}
+
+	// 5. Odd terminal widths (119 contextual/zen, 97 narrow contextual, 141 dual-pane split) match RenderFrame 1-for-1.
+	mOddWide := NewModel(snap, Options{View: ViewManuscript, ParaIdx: 1, Width: 119, Height: 34})
+	mOddWide.SetClipboard(newMemoryClipboard())
+	mOddWide.beginManuscriptEdit(EditParagraph)
+	mOddWide.updateEditorLivePreview()
+	assertBoundsMatchRenderFrame(t, mOddWide, "contextual wide odd 119", "alpha beta gamma")
+
+	mOddZen := NewModel(snap, Options{View: ViewManuscript, Width: 119, Height: 30})
+	mOddZen.SetClipboard(newMemoryClipboard())
+	mOddZen.state.ZenMode = true
+	mOddZen.beginManuscriptEdit(EditInsertBelow)
+	mOddZen.editor.SetValue("Odd zen draft")
+	moveTextareaCursor(&mOddZen.editor, 0, 0)
+	mOddZen.editorUndo.reset(mOddZen.editor.Value(), 0, editorSelection{})
+	mOddZen.updateEditorLivePreview()
+	assertBoundsMatchRenderFrame(t, mOddZen, "zen odd 119", "Odd zen draft")
+
+	mOddNarrow := NewModel(snap, Options{View: ViewManuscript, ParaIdx: 1, Width: 97, Height: 34})
+	mOddNarrow.SetClipboard(newMemoryClipboard())
+	mOddNarrow.beginManuscriptEdit(EditParagraph)
+	mOddNarrow.updateEditorLivePreview()
+	assertBoundsMatchRenderFrame(t, mOddNarrow, "contextual narrow odd 97", "alpha beta gamma")
+
+	mOddSplit := NewModel(snap, Options{View: ViewManuscript, Width: 141, Height: 30})
+	mOddSplit.SetClipboard(newMemoryClipboard())
+	mOddSplit.beginSceneRewrite(false)
+	mOddSplit.editor.SetValue("Odd split prose line")
+	moveTextareaCursor(&mOddSplit.editor, 0, 0)
+	mOddSplit.editorUndo.reset(mOddSplit.editor.Value(), 0, editorSelection{})
+	mOddSplit.updateEditorLivePreview()
+	assertBoundsMatchRenderFrame(t, mOddSplit, "dual-pane split odd 141", "Odd split prose line")
 }

@@ -751,13 +751,18 @@ func (m *Model) commitUndoRedoEntry(
 ) undoRedoAttempt {
 	targetScenes := cloneScenesDeep(entry.afterScenes)
 	targetParaIdx := entry.afterParaIdx
+	snapLabel := "studio-redo"
 	if isUndo {
 		targetScenes = cloneScenesDeep(entry.beforeScenes)
 		targetParaIdx = entry.beforeParaIdx
+		snapLabel = "studio-undo"
 	}
 
 	beforePlain := scenePlainByNum(curChapter.Scenes, entry.sceneInChap)
 	afterPlain := scenePlainByNum(targetScenes, entry.sceneInChap)
+
+	m.ensureSessionSnapshot(proj)
+	_, _ = snapshot.SaveChapterVersion(proj, entry.chapterID, snapLabel)
 
 	writtenHash, err := proj.SaveChapter(entry.chapterID, targetScenes)
 	if err != nil {

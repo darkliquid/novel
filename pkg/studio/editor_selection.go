@@ -70,6 +70,8 @@ type editorUndoStack struct {
 }
 
 func (u *editorUndoStack) reset(val string, cursor int, sel editorSelection) {
+	clear(u.undoBuf)
+	clear(u.redoBuf)
 	u.undoBuf = u.undoBuf[:0]
 	u.redoBuf = u.redoBuf[:0]
 	u.inTypingRun = false
@@ -81,7 +83,10 @@ func (u *editorUndoStack) reset(val string, cursor int, sel editorSelection) {
 func (u *editorUndoStack) pushBoundary(before editorUndoSnapshot) {
 	u.inTypingRun = false
 	u.lastTypingAt = time.Time{}
-	u.redoBuf = u.redoBuf[:0]
+	if len(u.redoBuf) > 0 {
+		clear(u.redoBuf)
+		u.redoBuf = u.redoBuf[:0]
+	}
 	if len(u.undoBuf) > 0 && u.undoBuf[len(u.undoBuf)-1].value == before.value &&
 		u.undoBuf[len(u.undoBuf)-1].cursor == before.cursor {
 		return
@@ -89,12 +94,16 @@ func (u *editorUndoStack) pushBoundary(before editorUndoSnapshot) {
 	u.undoBuf = append(u.undoBuf, before)
 	if len(u.undoBuf) > editorUndoCap {
 		copy(u.undoBuf, u.undoBuf[len(u.undoBuf)-editorUndoCap:])
+		clear(u.undoBuf[editorUndoCap:])
 		u.undoBuf = u.undoBuf[:editorUndoCap]
 	}
 }
 
 func (u *editorUndoStack) recordTyping(afterVal string, afterCursor int, isBreak bool, now time.Time) {
-	u.redoBuf = u.redoBuf[:0]
+	if len(u.redoBuf) > 0 {
+		clear(u.redoBuf)
+		u.redoBuf = u.redoBuf[:0]
+	}
 	if !u.hasBase {
 		u.currentBase = editorUndoSnapshot{value: "", cursor: 0}
 		u.hasBase = true
@@ -119,8 +128,10 @@ func (u *editorUndoStack) undo(curVal string, curCursor int, curSel editorSelect
 		return editorUndoSnapshot{}, false
 	}
 	u.inTypingRun = false
-	last := u.undoBuf[len(u.undoBuf)-1]
-	u.undoBuf = u.undoBuf[:len(u.undoBuf)-1]
+	lastIdx := len(u.undoBuf) - 1
+	last := u.undoBuf[lastIdx]
+	clear(u.undoBuf[lastIdx:])
+	u.undoBuf = u.undoBuf[:lastIdx]
 	u.redoBuf = append(u.redoBuf, editorUndoSnapshot{value: curVal, cursor: curCursor, sel: curSel})
 	u.currentBase = last
 	u.hasBase = true
@@ -132,8 +143,10 @@ func (u *editorUndoStack) redo(curVal string, curCursor int, curSel editorSelect
 		return editorUndoSnapshot{}, false
 	}
 	u.inTypingRun = false
-	next := u.redoBuf[len(u.redoBuf)-1]
-	u.redoBuf = u.redoBuf[:len(u.redoBuf)-1]
+	lastIdx := len(u.redoBuf) - 1
+	next := u.redoBuf[lastIdx]
+	clear(u.redoBuf[lastIdx:])
+	u.redoBuf = u.redoBuf[:lastIdx]
 	u.undoBuf = append(u.undoBuf, editorUndoSnapshot{value: curVal, cursor: curCursor, sel: curSel})
 	u.currentBase = next
 	u.hasBase = true
@@ -678,7 +691,7 @@ func (m *Model) editorViewportBounds() (screenRect, bool) {
 		}
 	}
 	if m.state.ZenMode {
-		cardX := centeredSpanLeftPad(width, colWidth)
+		cardX := centerBlockLeftPad(width, colWidth)
 		textY := editorCardTextTopOffset
 		maxH := bodyY + innerHeight - textY
 		if maxH <= 0 {
@@ -702,7 +715,7 @@ func (m *Model) splitEditorViewportBounds(
 ) (screenRect, bool) {
 	rightBodyH := max(1, innerHeight-1)
 	rightColW := resolveColumnWidth(rightW, m.state.ColumnWidth)
-	cardX := leftW + splitGutterWidth + centeredSpanLeftPad(rightW, rightColW)
+	cardX := leftW + splitGutterWidth + centerBlockLeftPad(rightW, rightColW)
 	cardY := bodyY + 1
 
 	if !m.state.ZenMode {
@@ -740,10 +753,10 @@ func (m *Model) contextualEditorViewportBounds(
 	useRefPane := width >= wideEditorRefMinWidth
 	editorColW := colWidth
 	refW := resolveEditorRefWidth(width, colWidth)
-	cardX := centeredSpanLeftPad(width, editorColW)
+	cardX := centerBlockLeftPad(width, editorColW)
 	if useRefPane {
 		editorColW = clampRange(width-refW-colMarginPad, minProseWidth, colWidth)
-		cardX = centeredSpanLeftPad(width, editorColW+proseGutterWidth+refW)
+		cardX = centerBlockLeftPad(width, editorColW+proseGutterWidth+refW)
 	}
 	cardY := bodyY + headerLines
 	pIdx := clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))
