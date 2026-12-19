@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -10,11 +11,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/beats"
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
 	"github.com/darkliquid/novel/pkg/lint/forensic"
-	"github.com/darkliquid/novel/pkg/lofi"
+	"github.com/darkliquid/novel/pkg/nlp"
 	"github.com/darkliquid/novel/pkg/snapshot"
 	"github.com/darkliquid/novel/pkg/storage"
 )
@@ -187,6 +189,8 @@ var sceneWriteCmd = &cobra.Command{
 type sceneBeatsParagraph struct {
 	ParagraphIndex int      `json:"paragraphIndex"`
 	Beats          []string `json:"beats"`
+	OneLiner       string   `json:"oneLiner,omitempty"`
+	Source         string   `json:"source"`
 	Entities       []string `json:"entities,omitempty"`
 }
 
@@ -198,16 +202,32 @@ type sceneBeatsOutput struct {
 	Paragraphs []sceneBeatsParagraph `json:"paragraphs"`
 }
 
+type sceneBeatsCLIFlags struct {
+	paraIdx    int
+	oneLiner   bool
+	beatsModel string
+	ortLib     string
+}
+
+var sceneBeatsFlags = sceneBeatsCLIFlags{paraIdx: -1}
+
 var sceneBeatsCmd = &cobra.Command{
 	Use:   "beats <scene>",
-	Short: "Extract deterministic SVO + dialogue + Story Bible beats for a scene",
+	Short: "Extract offline paragraph beats and one-sentence summaries for a scene",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runSceneBeats(cmd.OutOrStdout(), args[0])
+		return runSceneBeatsWithFlags(cmd.Context(), cmd.OutOrStdout(), args[0], sceneBeatsFlags)
 	},
 }
 
 func runSceneBeats(out io.Writer, sceneRef string) error {
+	return runSceneBeatsWithFlags(context.Background(), out, sceneRef, sceneBeatsCLIFlags{paraIdx: -1})
+}
+
+func runSceneBeatsWithFlags(ctx context.Context, out io.Writer, sceneRef string, f sceneBeatsCLIFlags) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	proj, err := openProj()
 	if err != nil {
 		return err
@@ -216,57 +236,90 @@ func runSceneBeats(out io.Writer, sceneRef string) error {
 	if err != nil {
 		return err
 	}
+	if f.paraIdx >= len(sc.Paragraphs) {
+		return fmt.Errorf("paragraph index %d out of range (scene has %d paragraphs)", f.paraIdx, len(sc.Paragraphs))
+	}
 
 	g, err := bible.LoadGraph(proj)
 	if err != nil || g == nil {
 		g = &bible.Graph{Notes: map[string]core.Note{}}
 	}
-	mentionsByPara := make(map[int][]linker.Mention, len(sc.Paragraphs))
+	var gz *linker.Gazetteer
 	if len(g.Notes) > 0 {
-		gz := linker.NewGazetteer(g)
-		for i, p := range sc.Paragraphs {
-			mentionsByPara[i] = gz.ScanParagraph(p, nil)
-		}
+		gz = linker.NewGazetteer(g)
 	}
 
-	results := lofi.TransformScene(sc.Paragraphs, mentionsByPara, forensic.NewSegmenter(nil, nil), lofi.ModeBeats)
-	payload, plainText := buildSceneBeatsOutput(sc, results)
+	cfg := beats.ConfigFromCore(proj.EffectiveBeatsConfig(), f.beatsModel, f.ortLib)
+	summarizer := beats.NewSummarizer(cfg)
+	if closer, ok := summarizer.(io.Closer); ok {
+		defer func() { _ = closer.Close() }()
+	}
+
+	tagger := nlp.NewTagger()
+	seg := forensic.NewSegmenter(nil, nil)
+	payload, plainText, err := buildSceneBeatsOutput(ctx, sc, gz, tagger, seg, summarizer, f.paraIdx, f.oneLiner)
+	if err != nil {
+		return err
+	}
 	return writeCLIOutput(out, payload, plainText)
 }
 
-func buildSceneBeatsOutput(sc core.Scene, results []lofi.Result) (sceneBeatsOutput, string) {
+func buildSceneBeatsOutput(
+	ctx context.Context,
+	sc core.Scene,
+	gz *linker.Gazetteer,
+	tagger *nlp.Tagger,
+	seg *forensic.Segmenter,
+	summarizer beats.Summarizer,
+	paraFilter int,
+	showOneLiner bool,
+) (sceneBeatsOutput, string, error) {
 	out := sceneBeatsOutput{
 		SceneID:    sc.ID,
 		GlobalNum:  sc.GlobalNum,
 		ChapterID:  sc.ChapterID,
 		Title:      sc.Title,
-		Paragraphs: make([]sceneBeatsParagraph, 0, len(results)),
+		Paragraphs: make([]sceneBeatsParagraph, 0, len(sc.Paragraphs)),
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# Beats — Scene #%d (%s)\n", sc.GlobalNum, sc.ID)
 
-	for i, res := range results {
-		trimmed := strings.TrimSpace(res.Text)
-		if trimmed == "" {
+	for i, p := range sc.Paragraphs {
+		if paraFilter >= 0 && i != paraFilter {
 			continue
 		}
-		fmt.Fprintf(&sb, "\n%s\n", res.Text)
-		rawLines := strings.Split(res.Text, "\n")
-		beats := make([]string, 0, len(rawLines))
-		for _, line := range rawLines {
-			clean := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "•"))
-			if clean != "" {
-				beats = append(beats, clean)
-			}
+		if strings.TrimSpace(p.PlainText) == "" {
+			continue
 		}
-		entities := collectUniqueMentionEntities(res.Mentions)
+		var mentions []linker.Mention
+		if gz != nil {
+			mentions = gz.ScanParagraph(p, nil)
+		}
+		tagged := tagger.TagParagraph(p.PlainText, seg)
+		in := beats.BuildParagraphInput(tagged, mentions, nil)
+		res, err := summarizer.Summarize(ctx, in)
+		if err != nil {
+			return sceneBeatsOutput{}, "", err
+		}
+		if len(res.Beats) == 0 {
+			continue
+		}
+		sb.WriteByte('\n')
+		if showOneLiner && res.OneLiner != "" {
+			fmt.Fprintf(&sb, "Summary: %s\n", res.OneLiner)
+		}
+		for _, b := range res.Beats {
+			fmt.Fprintf(&sb, "• %s\n", b)
+		}
 		out.Paragraphs = append(out.Paragraphs, sceneBeatsParagraph{
 			ParagraphIndex: i,
-			Beats:          beats,
-			Entities:       entities,
+			Beats:          res.Beats,
+			OneLiner:       res.OneLiner,
+			Source:         res.Source,
+			Entities:       collectUniqueMentionEntities(mentions),
 		})
 	}
-	return out, sb.String()
+	return out, sb.String(), nil
 }
 
 func collectUniqueMentionEntities(mentions []linker.Mention) []string {
@@ -297,6 +350,18 @@ func init() {
 	sceneWriteCmd.Flags().StringVar(&sceneWriteAuthor, "author", "", "Author name for attribution tracking")
 	sceneWriteCmd.Flags().BoolVar(&sceneWriteAI, "ai", false, "Mark newly written sentences as AI-contributed")
 	_ = sceneWriteCmd.MarkFlagRequired("file")
+	sceneBeatsCmd.Flags().IntVar(
+		&sceneBeatsFlags.paraIdx, "para", -1, "Optional 0-based paragraph index to summarize (default: all paragraphs)",
+	)
+	sceneBeatsCmd.Flags().BoolVar(
+		&sceneBeatsFlags.oneLiner, "one-liner", false, "Include one-sentence summary lines in plain-text output",
+	)
+	sceneBeatsCmd.Flags().StringVar(
+		&sceneBeatsFlags.beatsModel, "beats-model", "", "Optional INT8 encoder-only ONNX model path",
+	)
+	sceneBeatsCmd.Flags().StringVar(
+		&sceneBeatsFlags.ortLib, "ort-lib", "", "Optional explicit path to libonnxruntime shared library",
+	)
 	sceneCmd.AddCommand(sceneReadCmd, sceneWriteCmd, sceneBeatsCmd)
 
 	rootCmd.AddCommand(chapterCmd, sceneCmd)

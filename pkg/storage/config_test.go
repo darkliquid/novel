@@ -84,3 +84,35 @@ func TestMergeStudioConfigPresetAndEmptyUnbind(t *testing.T) {
 		t.Fatalf("round-tripped quit = %#v, want [q]", roundTripped.Keybindings["quit"])
 	}
 }
+
+func TestMergeBeatsConfig(t *testing.T) {
+	t.Parallel()
+	base := core.BeatsConfig{
+		ModelPath:      "/base/minilm-int8.onnx",
+		TokenizerPath:  "/base/tokenizer.json",
+		ORTLibraryPath: "/usr/lib64/libonnxruntime.so",
+		MaxBeats:       4,
+	}
+	high := core.BeatsConfig{
+		ModelPath: "/override/custom-int8.onnx",
+		MaxBeats:  3,
+	}
+	got := storage.MergeBeatsConfig(high, base)
+	if got.ModelPath != "/override/custom-int8.onnx" {
+		t.Fatalf("ModelPath = %q, want override", got.ModelPath)
+	}
+	if got.TokenizerPath != "/base/tokenizer.json" {
+		t.Fatalf("TokenizerPath = %q, want inherited base", got.TokenizerPath)
+	}
+	if got.ORTLibraryPath != "/usr/lib64/libonnxruntime.so" {
+		t.Fatalf("ORTLibraryPath = %q, want inherited base", got.ORTLibraryPath)
+	}
+	if got.MaxBeats != 3 {
+		t.Fatalf("MaxBeats = %d, want 3", got.MaxBeats)
+	}
+
+	merged := storage.MergeLocalConfig(core.LocalConfig{Beats: high}, core.LocalConfig{Beats: base})
+	if merged.Beats != got {
+		t.Fatalf("MergeLocalConfig Beats = %+v, want %+v", merged.Beats, got)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/darkliquid/novel/pkg/beats"
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
@@ -55,6 +56,7 @@ type Options struct {
 	Compare      string
 	Diff         bool
 	Filter       RefFilter
+	BeatsModel   string
 	Interactive  bool
 	Width        int
 	Height       int
@@ -130,6 +132,14 @@ func resolveModelImagePreviewMode(snap *DataSnapshot, opts Options) ImagePreview
 		spec = strings.TrimSpace(snap.Project.Config.Studio.ImagePreview)
 	}
 	return DetectImagePreviewMode(spec, opts.Interactive, os.Getenv)
+}
+
+func resolveModelBeatsSummarizer(snap *DataSnapshot, opts Options) beats.Summarizer {
+	var baseCfg core.BeatsConfig
+	if snap != nil && snap.Project != nil {
+		baseCfg = snap.Project.EffectiveBeatsConfig()
+	}
+	return beats.NewSummarizer(beats.ConfigFromCore(baseCfg, opts.BeatsModel, ""))
 }
 
 func resolveInitialRefFilter(snap *DataSnapshot, opts Options) RefFilter {
@@ -217,7 +227,7 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 		bibleFilterInput: bf,
 		paletteInput:     pi,
 		keys:             km,
-		lofiCache:        lofi.NewCache(),
+		lofiCache:        lofi.NewCacheWithSummarizer(resolveModelBeatsSummarizer(snap, opts)),
 		media:            newMediaCache(os.Getenv("TMUX") != ""),
 		state: ViewState{
 			View:              view,

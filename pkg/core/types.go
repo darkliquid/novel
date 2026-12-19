@@ -128,6 +128,14 @@ type EmbedConfig struct {
 	Dim      int    `json:"dim,omitempty"`
 }
 
+// BeatsConfig configures the offline paragraph beat summarizer and optional ONNX encoder plug-in.
+type BeatsConfig struct {
+	ModelPath      string `json:"modelPath,omitempty"`
+	TokenizerPath  string `json:"tokenizerPath,omitempty"`
+	ORTLibraryPath string `json:"ortLibraryPath,omitempty"`
+	MaxBeats       int    `json:"maxBeats,omitempty"`
+}
+
 // PitchInfo stores cover/logline/blurbs and commercial positioning.
 type PitchInfo struct {
 	Tagline   string `json:"tagline,omitempty"`
@@ -234,6 +242,7 @@ type LocalConfig struct {
 	ProseFormat ProseFormat       `json:"proseFormat,omitempty"`
 	Sync        SyncConfig        `json:"sync,omitzero"`
 	Embed       EmbedConfig       `json:"embed,omitzero"`
+	Beats       BeatsConfig       `json:"beats,omitzero"`
 	Studio      StudioConfig      `json:"studio,omitzero"`
 	ReviewSync  ReviewSyncConfig  `json:"reviewSync,omitzero"`
 	EPUB        EPUBConfig        `json:"epub,omitzero"`
@@ -259,6 +268,7 @@ type NovelMeta struct {
 	Pitch         PitchInfo        `json:"pitch,omitzero"`
 	Goals         GoalsConfig      `json:"goals,omitzero"`
 	Embed         EmbedConfig      `json:"embed,omitzero"`
+	Beats         BeatsConfig      `json:"beats,omitzero"`
 	Sync          SyncConfig       `json:"sync,omitzero"`
 	ReviewSync    ReviewSyncConfig `json:"reviewSync,omitzero"`
 	EPUB          EPUBConfig       `json:"epub,omitzero"`

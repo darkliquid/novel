@@ -10,6 +10,7 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 
+	"github.com/darkliquid/novel/pkg/beats"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
 	"github.com/darkliquid/novel/pkg/lint/forensic"
@@ -106,7 +107,18 @@ func TransformParagraph(
 	seg *forensic.Segmenter,
 	mode Mode,
 ) Result {
-	return transformParagraphWithTagger(p, mentions, seg, nil, mode)
+	return transformParagraphWithTagger(p, mentions, seg, nil, nil, mode)
+}
+
+// TransformParagraphWithSummarizer applies the requested lo-fi filter using summarizer for ModeBeats.
+func TransformParagraphWithSummarizer(
+	p core.Paragraph,
+	mentions []linker.Mention,
+	seg *forensic.Segmenter,
+	summarizer beats.Summarizer,
+	mode Mode,
+) Result {
+	return transformParagraphWithTagger(p, mentions, seg, nil, summarizer, mode)
 }
 
 // TransformScene applies the requested lo-fi filter to every paragraph in a scene.
@@ -116,28 +128,61 @@ func TransformScene(
 	seg *forensic.Segmenter,
 	mode Mode,
 ) []Result {
+	return TransformSceneWithSummarizer(paras, mentionsByPara, seg, nil, mode)
+}
+
+// TransformSceneWithSummarizer applies the requested lo-fi filter to every paragraph in a scene,
+// delegating ModeBeats to summarizer when non-nil.
+func TransformSceneWithSummarizer(
+	paras []core.Paragraph,
+	mentionsByPara map[int][]linker.Mention,
+	seg *forensic.Segmenter,
+	summarizer beats.Summarizer,
+	mode Mode,
+) []Result {
 	var tagger *nlp.Tagger
 	if mode.Active() && len(paras) > 0 {
 		tagger = nlp.NewTagger()
 	}
-	return transformSceneWithTagger(paras, mentionsByPara, seg, tagger, mode)
+	return transformSceneWithTagger(paras, mentionsByPara, seg, tagger, summarizer, mode)
 }
 
 // Cache memoizes scene-level lo-fi transformations keyed by xxhash64.
 type Cache struct {
-	mu      sync.Mutex
-	seg     *forensic.Segmenter
-	tagger  *nlp.Tagger
-	entries map[uint64][]Result
+	mu            sync.Mutex
+	seg           *forensic.Segmenter
+	tagger        *nlp.Tagger
+	summarizer    beats.Summarizer
+	summarizerKey string
+	entries       map[uint64][]Result
 }
 
 // NewCache creates a bounded scene transformation cache.
 func NewCache() *Cache {
+	return NewCacheWithSummarizer(nil)
+}
+
+// NewCacheWithSummarizer creates a bounded scene transformation cache wired to summarizer for ModeBeats.
+func NewCacheWithSummarizer(summarizer beats.Summarizer) *Cache {
 	return &Cache{
-		seg:     forensic.NewSegmenter(nil, nil),
-		tagger:  nlp.NewTagger(),
-		entries: make(map[uint64][]Result, maxCacheEntries),
+		seg:           forensic.NewSegmenter(nil, nil),
+		tagger:        nlp.NewTagger(),
+		summarizer:    summarizer,
+		summarizerKey: summarizerCacheKey(summarizer),
+		entries:       make(map[uint64][]Result, maxCacheEntries),
 	}
+}
+
+// SetSummarizer replaces the beat summarizer used for ModeBeats and clears cached entries.
+func (c *Cache) SetSummarizer(summarizer beats.Summarizer) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.summarizer = summarizer
+	c.summarizerKey = summarizerCacheKey(summarizer)
+	clear(c.entries)
 }
 
 // TransformScene transforms a scene using cached results when inputs match.
@@ -152,10 +197,10 @@ func (c *Cache) TransformScene(
 	if len(paras) == 0 {
 		return nil
 	}
-	key := hashSceneInputs(paras, mentionsByPara, mode)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	key := hashSceneInputs(paras, mentionsByPara, mode, c.summarizerKey)
 	if c.entries == nil {
 		c.entries = make(map[uint64][]Result, maxCacheEntries)
 	}
@@ -169,7 +214,7 @@ func (c *Cache) TransformScene(
 		return cloneResults(cached)
 	}
 
-	res := transformSceneWithTagger(paras, mentionsByPara, c.seg, c.tagger, mode)
+	res := transformSceneWithTagger(paras, mentionsByPara, c.seg, c.tagger, c.summarizer, mode)
 	if len(c.entries) >= maxCacheEntries {
 		clear(c.entries)
 	}
@@ -202,6 +247,7 @@ func transformSceneWithTagger(
 	mentionsByPara map[int][]linker.Mention,
 	seg *forensic.Segmenter,
 	tagger *nlp.Tagger,
+	summarizer beats.Summarizer,
 	mode Mode,
 ) []Result {
 	if len(paras) == 0 {
@@ -212,7 +258,7 @@ func transformSceneWithTagger(
 	}
 	out := make([]Result, len(paras))
 	for i, p := range paras {
-		out[i] = transformParagraphWithTagger(p, lookupMentions(mentionsByPara, i, p), seg, tagger, mode)
+		out[i] = transformParagraphWithTagger(p, lookupMentions(mentionsByPara, i, p), seg, tagger, summarizer, mode)
 	}
 	return out
 }
@@ -222,6 +268,7 @@ func transformParagraphWithTagger(
 	mentions []linker.Mention,
 	seg *forensic.Segmenter,
 	tagger *nlp.Tagger,
+	summarizer beats.Summarizer,
 	mode Mode,
 ) Result {
 	if strings.TrimSpace(p.PlainText) == "" {
@@ -250,7 +297,7 @@ func transformParagraphWithTagger(
 		dropped := classifyTokens(tagged, cleanMentions)
 		reps = buildMaskedReplacements(text, tagged.Tokens, dropped, cleanMentions)
 	case ModeBeats:
-		return transformBeats(tagged, cleanMentions)
+		return transformBeats(tagged, cleanMentions, summarizer)
 	case ModeFull:
 		return Result{
 			Text:     text,
@@ -532,9 +579,30 @@ func lookupMentions(mentionsByPara map[int][]linker.Mention, idx int, para core.
 	return nil
 }
 
-func hashSceneInputs(paras []core.Paragraph, mentionsByPara map[int][]linker.Mention, mode Mode) uint64 {
+func summarizerCacheKey(s beats.Summarizer) string {
+	if s == nil {
+		return ""
+	}
+	type signatureProvider interface {
+		ConfigSignature() string
+	}
+	if sp, ok := s.(signatureProvider); ok {
+		return sp.ConfigSignature()
+	}
+	return fmt.Sprintf("%T:%p", s, s)
+}
+
+func hashSceneInputs(
+	paras []core.Paragraph,
+	mentionsByPara map[int][]linker.Mention,
+	mode Mode,
+	summarizerKey string,
+) uint64 {
 	h := xxhash.New()
 	writeHashField(h, string(mode), 0)
+	if mode == ModeBeats {
+		writeHashField(h, summarizerKey, '\x1b')
+	}
 	for i, p := range paras {
 		writeHashField(h, p.PlainText, '\x1e')
 		for _, m := range lookupMentions(mentionsByPara, i, p) {

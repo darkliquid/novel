@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/darkliquid/novel/pkg/assets"
 	"github.com/darkliquid/novel/pkg/attribution"
+	"github.com/darkliquid/novel/pkg/beats"
 	"github.com/darkliquid/novel/pkg/bible"
 	"github.com/darkliquid/novel/pkg/comments"
 	"github.com/darkliquid/novel/pkg/core"
@@ -22,7 +24,7 @@ import (
 	"github.com/darkliquid/novel/pkg/lint"
 	"github.com/darkliquid/novel/pkg/lint/forensic"
 	"github.com/darkliquid/novel/pkg/lock"
-	"github.com/darkliquid/novel/pkg/lofi"
+	"github.com/darkliquid/novel/pkg/nlp"
 	"github.com/darkliquid/novel/pkg/outline"
 	"github.com/darkliquid/novel/pkg/rag"
 	"github.com/darkliquid/novel/pkg/series"
@@ -250,11 +252,14 @@ type (
 		Scenes []core.Scene `json:"scenes"`
 	}
 	sceneBeatsInput struct {
-		Scene string `json:"scene" jsonschema:"Scene global number or scene ID"`
+		Scene          string `json:"scene"                    jsonschema:"Scene global number or scene ID"`
+		ParagraphIndex *int   `json:"paragraphIndex,omitempty" jsonschema:"Optional 0-based paragraph index"`
 	}
 	sceneBeatsParagraph struct {
 		ParagraphIndex int      `json:"paragraphIndex"`
 		Beats          []string `json:"beats"`
+		OneLiner       string   `json:"oneLiner,omitempty"`
+		Source         string   `json:"source"`
 		Entities       []string `json:"entities,omitempty"`
 	}
 	sceneBeatsOutput struct {
@@ -992,7 +997,7 @@ func (s *Server) handleReadScene(
 }
 
 func (s *Server) handleSceneBeats(
-	_ context.Context,
+	ctx context.Context,
 	_ *mcp.CallToolRequest,
 	in sceneBeatsInput,
 ) (*mcp.CallToolResult, sceneBeatsOutput, error) {
@@ -1004,43 +1009,62 @@ func (s *Server) handleSceneBeats(
 	if err != nil {
 		return nil, sceneBeatsOutput{}, err
 	}
+	if in.ParagraphIndex != nil && (*in.ParagraphIndex < 0 || *in.ParagraphIndex >= len(sc.Paragraphs)) {
+		return nil, sceneBeatsOutput{}, fmt.Errorf(
+			"paragraphIndex %d out of range (scene has %d paragraphs)",
+			*in.ParagraphIndex,
+			len(sc.Paragraphs),
+		)
+	}
 
 	g, err := bible.LoadGraph(proj)
 	if err != nil || g == nil {
 		g = &bible.Graph{Notes: map[string]core.Note{}}
 	}
-	mentionsByPara := make(map[int][]linker.Mention, len(sc.Paragraphs))
+	var gz *linker.Gazetteer
 	if len(g.Notes) > 0 {
-		gz := linker.NewGazetteer(g)
-		for i, p := range sc.Paragraphs {
-			mentionsByPara[i] = gz.ScanParagraph(p, nil)
-		}
+		gz = linker.NewGazetteer(g)
 	}
 
-	results := lofi.TransformScene(sc.Paragraphs, mentionsByPara, forensic.NewSegmenter(nil, nil), lofi.ModeBeats)
+	summarizer := beats.NewSummarizer(beats.ConfigFromCore(proj.EffectiveBeatsConfig(), "", ""))
+	if closer, ok := summarizer.(io.Closer); ok {
+		defer func() { _ = closer.Close() }()
+	}
+	tagger := nlp.NewTagger()
+	seg := forensic.NewSegmenter(nil, nil)
+
 	out := sceneBeatsOutput{
 		SceneID:    sc.ID,
 		GlobalNum:  sc.GlobalNum,
 		ChapterID:  sc.ChapterID,
 		Title:      sc.Title,
-		Paragraphs: make([]sceneBeatsParagraph, 0, len(results)),
+		Paragraphs: make([]sceneBeatsParagraph, 0, len(sc.Paragraphs)),
 	}
-	for i, res := range results {
-		if strings.TrimSpace(res.Text) == "" {
+	for i, p := range sc.Paragraphs {
+		if in.ParagraphIndex != nil && i != *in.ParagraphIndex {
 			continue
 		}
-		rawLines := strings.Split(res.Text, "\n")
-		beats := make([]string, 0, len(rawLines))
-		for _, line := range rawLines {
-			clean := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "•"))
-			if clean != "" {
-				beats = append(beats, clean)
-			}
+		if strings.TrimSpace(p.PlainText) == "" {
+			continue
+		}
+		var mentions []linker.Mention
+		if gz != nil {
+			mentions = gz.ScanParagraph(p, nil)
+		}
+		tagged := tagger.TagParagraph(p.PlainText, seg)
+		res, sumErr := summarizer.Summarize(ctx, beats.BuildParagraphInput(tagged, mentions, nil))
+		if sumErr != nil {
+			return nil, sceneBeatsOutput{}, sumErr
+		}
+		if len(res.Beats) == 0 {
+			continue
 		}
 		out.Paragraphs = append(out.Paragraphs, sceneBeatsParagraph{
 			ParagraphIndex: i,
-			Beats:          beats,
-			Entities:       collectBeatEntities(res.Mentions),
+			Beats:          res.Beats,
+			OneLiner:       res.OneLiner,
+			Source:         res.Source,
+			Entities:       collectBeatEntities(mentions),
 		})
 	}
 	return nil, out, nil

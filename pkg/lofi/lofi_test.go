@@ -1,11 +1,13 @@
 package lofi
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/darkliquid/novel/pkg/beats"
 	"github.com/darkliquid/novel/pkg/core"
 	"github.com/darkliquid/novel/pkg/linker"
 	"github.com/darkliquid/novel/pkg/lint/forensic"
@@ -737,4 +739,47 @@ func TestTransformBeats(t *testing.T) {
 		assertMentionsMatchText(t, res)
 		assertMaskSpansValid(t, res, []string{"• ", "• ", " — "})
 	})
+}
+
+type stubBeatsSummarizer struct {
+	lines []string
+}
+
+func (s stubBeatsSummarizer) Summarize(_ context.Context, _ beats.ParagraphInput) (beats.SummaryResult, error) {
+	return beats.SummaryResult{
+		Beats:    s.lines,
+		OneLiner: strings.Join(s.lines, " "),
+		Source:   beats.SourceONNXEncoder,
+	}, nil
+}
+
+func TestCacheWithCustomBeatsSummarizer(t *testing.T) {
+	t.Parallel()
+	p0, m0 := sampleParagraphAndMentions()
+	paras := []core.Paragraph{p0}
+	mentionsByPara := map[int][]linker.Mention{0: m0}
+
+	cache := NewCacheWithSummarizer(stubBeatsSummarizer{
+		lines: []string{`Kael reached Iron Gate`, `"We're late, Kael," — Mara snapped`},
+	})
+	res := cache.TransformScene(paras, mentionsByPara, ModeBeats)
+	if len(res) != 1 {
+		t.Fatalf("len(res) = %d, want 1", len(res))
+	}
+	want := "• Kael reached Iron Gate\n• \"We're late, Kael,\" — Mara snapped"
+	if res[0].Text != want {
+		t.Fatalf("custom summarizer Text = %q, want %q", res[0].Text, want)
+	}
+	assertMaskSpansValid(t, res[0], []string{"• ", "• ", " — "})
+	assertMentionsMatchText(t, res[0])
+
+	// Switching summarizer via SetSummarizer invalidates cache.
+	cache.SetSummarizer(beats.NewHeuristicSummarizer(beats.Config{}))
+	if cache.Len() != 0 {
+		t.Fatalf("expected cache cleared after SetSummarizer, got Len=%d", cache.Len())
+	}
+	res2 := cache.TransformScene(paras, mentionsByPara, ModeBeats)
+	if len(res2) != 1 || res2[0].Text == want {
+		t.Fatalf("expected heuristic beats after SetSummarizer, got %q", res2[0].Text)
+	}
 }

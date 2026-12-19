@@ -652,6 +652,8 @@ func TestMCPSceneBeats(t *testing.T) {
 		Paragraphs []struct {
 			ParagraphIndex int      `json:"paragraphIndex"`
 			Beats          []string `json:"beats"`
+			OneLiner       string   `json:"oneLiner"`
+			Source         string   `json:"source"`
 			Entities       []string `json:"entities"`
 		} `json:"paragraphs"`
 	}
@@ -665,7 +667,24 @@ func TestMCPSceneBeats(t *testing.T) {
 	if len(out.Paragraphs[0].Beats) == 0 || len(out.Paragraphs[1].Beats) == 0 {
 		t.Fatalf("expected non-empty beats in both paragraphs: %+v", out.Paragraphs)
 	}
+	if out.Paragraphs[0].Source != "heuristic" || out.Paragraphs[0].OneLiner == "" {
+		t.Fatalf("expected heuristic source and oneLiner: %+v", out.Paragraphs[0])
+	}
 	if len(out.Paragraphs[0].Entities) == 0 || out.Paragraphs[0].Entities[0] != "Mara Vance" {
 		t.Fatalf("expected Mara Vance entity in paragraph 0, got %+v", out.Paragraphs[0].Entities)
+	}
+
+	// Single-paragraph MCP filter.
+	rawOne := callToolOK(ctx, t, cs, "scene_beats", map[string]any{"scene": "1", "paragraphIndex": 1})
+	var oneOut struct {
+		Paragraphs []struct {
+			ParagraphIndex int      `json:"paragraphIndex"`
+			Beats          []string `json:"beats"`
+			Source         string   `json:"source"`
+		} `json:"paragraphs"`
+	}
+	mustUnmarshal(t, rawOne, &oneOut)
+	if len(oneOut.Paragraphs) != 1 || oneOut.Paragraphs[0].ParagraphIndex != 1 {
+		t.Fatalf("expected only paragraphIndex 1, got %+v", oneOut.Paragraphs)
 	}
 }
