@@ -53,7 +53,7 @@ novel studio keys migrate --dry-run
 
 - **Full-Width UI Chrome & Centered Reading Column:** Top navigation tabs, layer pills, dividers, multi-level progress strip, and footer controls span the full terminal width. Your active reading viewport is **horizontally centered** on wide screens while keeping prose inside the column **left-aligned**.
 - **Dynamic Surface Width Scaling (`--column-width` / `Space l w` / `Space l +` / `Space l -`):** Split views (**Bible**, **Outline**, **Stats**, **Search**) dynamically scale to fill the terminal width by default, while **Manuscript** keeps your reading column centered (`80` or `120`). Pressing **`Space l w`** (cycles `80 → 120 → full`) or **`Space l +`** / **`Space l -`** (10-column increments) resizes the active view dynamically.
-- **Mouse Support & Scrollbars:** Left-click top tabs (`1:Manuscript`–`6:Ref`), Stats sub-tabs, Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), split panes (to switch Left/Right focus), any paragraph in Manuscript or Reference `1·Prose` (to move the `▌ ` cursor directly to it without jumping scroll), `col:` / `follow:` badges, layer toggles, list rows, Command Palette rows, Story Bible relationship branches, and Story Bible asset rows (click once to select and preview its inline thumbnail, click again to open the Lightbox; click outside the Lightbox to close); scroll with the mouse wheel over Manuscript prose, Reference panes, Story Bible directories/dossiers/relationship trees, Outline lists, Stats lists, Search results, and the Asset Lightbox—each scrollable region displays a right-edge `┃`/`│` scrollbar indicator.
+- **Mouse Support & Scrollbars:** Left-click top tabs (`1:Manuscript`–`6:Ref`), Stats sub-tabs, Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), split panes (to switch Left/Right focus), any paragraph in Manuscript or Reference `1·Prose` (to move the `▌ ` cursor directly to it without jumping scroll), `col:` / `follow:` badges, layer toggles, list rows, Command Palette rows, Story Bible relationship branches, and Story Bible asset rows (click once to select and preview its inline thumbnail, click again to open the Lightbox; click outside the Lightbox to close). In **`INSERT`** mode, left-click places the cursor inside wrapped prose, left-drag selects text (with top/bottom edge auto-scroll), and middle-click pastes from the clipboard (replacing any active selection). In read-only **Manuscript**, **Reference `1·Prose`**, and **Story Bible** dossiers, column-aware left-drag selects and highlights only the prose reading column—excluding `"▌ "` gutters, right-margin annotations, scrollbars, and adjacent split panes—with edge auto-scroll, and auto-copies clean prose to the OS clipboard + OSC 52 on release without breaking single-click navigation (`Esc` clears the selection highlight). Scroll with the mouse wheel over Manuscript prose, Reference panes, Story Bible directories/dossiers/relationship trees, Outline lists, Stats lists, Search results, and the Asset Lightbox—each scrollable region displays a right-edge `┃`/`│` scrollbar indicator.
 - **Borderless Surface Blocks & Configurable Derived Themes:** Panels and full-bleed toolbars use clean gutter separation and solid surface tones derived mathematically from a few seed colors (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, or custom hex overrides via `studio.theme` in `.novel.json` / `config.json`). Switch themes live via the Command Palette (`Ctrl+P` → type `theme`) or unified command bar (`:theme:nord`).
 - **4-Level Progress Strip:** Always displays explicit completion across **`Scene`** (paragraph cursor), **`Chapter`** (words & scenes in chapter), **`Act`** (Act I / II / III progress), and **`Novel`** (global scene & cumulative word count).
 
@@ -67,6 +67,7 @@ novel studio keys migrate --dry-run
 | :--- | :--- | :--- |
 | **`NORMAL`** | Default browsing, reading, navigation, and `Space` Which-Key menus. Keeps single-key bindings small and predictable (~15 core keys, zero required `Alt+` chords). | Default on launch · `Esc` from any other mode |
 | **`INSERT`** | In-place prose editor (`textarea`), full-scene / clean-sheet rewrite editor, or interactive Story Bible / Outline `huh` form. All printable keys go straight into your text buffer; `Ctrl+S` saves, `Esc` cancels (or pauses without discarding during a scene rewrite). | `Enter` / `i` (edit active paragraph or resume paused rewrite; `i` for Story Bible / Outline forms), `o` / `O` (insert ¶ below/above), `Space r w` / `Space r c` (scene rewrite) · `Esc` or `Ctrl+S` exits |
+| **`VISUAL`** | Paragraph-range selection in Manuscript or Reference `1·Prose`. Extend the highlighted range with `j`/`k`/motions or paragraph clicks; press `y` to copy clean Markdown (`Y` for the full scene), `d`/`x` to cut in Manuscript, or `p`/`P` to paste-replace in Manuscript. | `V` (or `:visual`) in Manuscript or Reference `1·Prose` · `Esc` or `V` exits (also exits after `y`, `d`/`x`, or `p`/`P`) |
 | **`REVIEW`** | Fast pacing & revision pass in Manuscript view with single-key paragraph tagging (`s` `SLOW`, `u` `CONFUSING`, `y` `CLUNKY`, `c` comment, `r` resolve, `x`/`Bksp` clear, `n`/`p` jump tags). Comments remain visible. | `v` (or `Space c v`) in Manuscript · `Esc` or `v` exits |
 | **`COMMAND`** | Active while typing in the unified `:` command/jump bar, `Ctrl+P` / `Space Space` Command Palette, `/` search or Bible filter input, or inline comment/creation prompts. | `:`, `Ctrl+P`, `Space Space`, `/`, or prompt actions · `Enter` submits, `Esc` cancels |
 
@@ -110,6 +111,11 @@ Every `NORMAL` binding works reliably across Linux, macOS, and Windows terminals
 | `i` | Enter **`INSERT`** mode: alias for `Enter` in Manuscript (edit active paragraph or resume paused rewrite), or open interactive `huh` form for Story Bible note / Outline Scene Sheet |
 | `K` | Inspect active paragraph's entity in Story Bible (also `Space v e` / `:inspect`) |
 | `o`, `O` | Enter **`INSERT`** mode: insert a new paragraph **below** (`o`) or **above** (`O`) active paragraph |
+| `V` | Enter **`VISUAL`** paragraph-range selection in Manuscript or Reference `1·Prose` (also `:visual`) |
+| `y`, `Y` | Copy active paragraph (`y`) or full scene / Story Bible note (`Y`) as clean Markdown (in Story Bible, `y` copies the active note body) |
+| `d` / `x` | Cut active paragraph in Manuscript (saves to clipboard + disk-backed undo history) |
+| `p`, `P` | Paste clipboard Markdown paragraphs **below** (`p`) or **above** (`P`) active paragraph in Manuscript (terminal bracketed paste also pastes below in Manuscript `NORMAL` mode) |
+| `u`, `Ctrl+R` | Disk-backed **Undo** (`u`) / **Redo** (`Ctrl+R`) of manuscript edits, cuts, pastes, and scene rewrites (records human attribution and prunes stale entries automatically if external edits change the chapter's hash on disk) |
 | `v` | Toggle **`REVIEW`** mode (Quick Review) in Manuscript view |
 | `/` | Search manuscript (or live-filter Story Bible entities when in Bible view) |
 | `:` | Open unified **`COMMAND`** & Quick-Jump bar |
@@ -117,6 +123,10 @@ Every `NORMAL` binding works reliably across Linux, macOS, and Windows terminals
 | `Ctrl+P` | Open global fuzzy **Command Palette** (works from **any view and any mode**) |
 | `?` | Toggle modal keybinding cheatsheet |
 | `q` / `Ctrl+C` | Quit |
+
+**Clipboard & Preset Notes:**
+- **Universal Clipboard Transport:** All copy/cut operations write to the OS clipboard, emit an **OSC 52** sequence (`tea.SetClipboard`), and update an in-memory register fallback, while paste reads the OS clipboard and falls back to the in-memory register—so copy/paste works seamlessly both locally and over SSH, `tmux`, `herdr`, and `zellij`.
+- **Left Reference Pane & Classic Preset:** In the Left Reference Pane (or standalone `reference` view) in `NORMAL` mode, `y` and `d` retain **Auto-Sync** (`[SYNC]`) and **Word Diff** (`[DIFF]`); use `V` + `y` or `:yank` (or `Y` / `:yank-scene`) to copy baseline prose. In the **Classic preset** (`--keymap classic`), `p` / `P` retain previous scene / previous chapter navigation and `Space` remains page down with no default leader, so clipboard actions are available via `Ctrl+P`, `:yank`/`:yank-scene`/`:cut`/`:paste`/`:paste-above`, `VISUAL` mode (`V` + `y`/`Y`/`d`/`x`/`p`/`P`), or `<leader> b y`/`Y`/`d`/`p`/`P` if you configure a custom `"leader"` key, while `V`, `u`, and `Ctrl+R` remain direct keys.
 
 **View-Local `NORMAL` Keys:**
 - **Reference Pane (Left pane focused in split mode, or standalone `reference` view):** `1`/`2`/`3` switches Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), `d` toggles word-level diff, `y` toggles semantic paragraph auto-sync, `[` / `]` cycles baseline snapshots and `pre-edit`, `j`/`k`/`↑`/`↓` steps paragraphs in `1·Prose` (moving `▌ `), selects items in `2·Feedback`, or scrolls lines in `3·Context` / Bridge Context, `Ctrl+D`/`PgDn` and `Ctrl+U`/`PgUp` page paragraphs/items, `0`/`Home`/`g` and `$`/`End`/`G` jump to first/last paragraph (or top/bottom), `Ctrl+J`/`Ctrl+K` *(or `Alt+↓`/`Alt+↑`)* fine-scrolls lines without moving `▌ `, `r` resolves the selected open comment in `2·Feedback`, and `p` (modal mode) opens the Asset Lightbox from `3·Context`.
@@ -137,7 +147,7 @@ Pressing **`Space`** in `NORMAL` mode displays a live **Which-Key** footer bar g
 | **`Space a`** | **Assets:** `p` Preview Lightbox (`:asset`) · `o` Open Externally (`:open-asset`) · `n` Next Asset · `b` Previous Asset |
 | **`Space c`** | **Comments & Review:** `a` Add Comment · `r` Resolve Open Comment · `v` Toggle Quick Review · `n` Next Tagged ¶ · `p` Previous Tagged ¶ |
 | **`Space n`** | **New:** `s` New Scene · `n` New Story Bible Note · `a` Link Local Asset (`:link-asset`) |
-| **`Space b`** | **Buffer:** `r` Reload Project from Disk · `w` Save Active Rewrite Draft · `x` Discard Unsaved Rewrite Draft |
+| **`Space b`** | **Buffer:** `r` Reload Project from Disk · `w` Save Active Rewrite Draft · `x` Discard Unsaved Rewrite Draft · `y` Yank ¶ · `Y` Yank Scene · `d` Cut ¶ · `p` Paste Below · `P` Paste Above · `u` Undo · `R` Redo |
 
 ### 3. Global `Ctrl+P` Fuzzy Command Palette
 
@@ -156,9 +166,10 @@ Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jum
 - **Navigation & Review Jumps:** `start`, `end`, `ch2` (or `c2`), `2.1` (chapter.scene), `#5` (or `5` / `s5`), `act2` (or `a2`), `p8` (or `¶8`, `:8`), `tag` / `next-tag` / `review` (next tagged ¶), `prev-tag`, `slow`, `confusing`, `clunky`.
 - **Views & Layout Commands:** `:manuscript`, `:bible`, `:outline`, `:stats`, `:search`, `:reference` (or `:ref`), `:corkboard`, `:entities`, `:attribution`, `:comments`, `:tags`, `:lint`, `:zen`, `:spine` (or `:toc`), `:width`, `:follow`.
 - **Rewrite & Reference Commands:** `:split`, `:nosplit`, `:rewrite`, `:clean`, `:diff`, `:sync`, `:baseline`, `:compare <auto|pre-edit|latest|<snapshot>>`, `:filter [full|blur|masked|beats]`, `:darling`, `:w` (save active draft), `:q!` (discard unsaved rewrite draft).
+- **Selection, Clipboard & Undo Commands:** `:visual`, `:yank`, `:yank-scene`, `:cut`, `:paste`, `:paste-above`, `:undo`, `:redo`.
 - **Actions & Themes:** `:inspect`, `:comment`, `:resolve`, `:new-scene`, `:new-note`, `:link-asset`, `:asset`, `:open-asset`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
 
-### 5. `INSERT` & `REVIEW` Mode Shortcuts
+### 5. `INSERT`, `VISUAL` & `REVIEW` Mode Shortcuts
 
 - **`INSERT` (Prose Editor, Scene Rewrite & `huh` Forms):**
   - `Ctrl+S` *(or `Alt+Enter`)* — Save human-attributed edit/rewrite/form (acquires cooperative lock lease, creates a session snapshot before first save, records 2D `Author × human` / `human_edited_ai` attribution).
@@ -167,10 +178,27 @@ Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jum
   - `Ctrl+←` / `Ctrl+→` — Jump backward / forward by **sentence** (abbreviation- and dialogue-aware).
   - `Ctrl+↑` / `Ctrl+↓` — Jump backward / forward by **paragraph**.
   - `Alt+Backspace` / `Ctrl+Backspace` / `Ctrl+W` and `Alt+Delete` / `Ctrl+Delete` / `Alt+d` — Delete word backward / forward.
-  - `Ctrl+B` / `Ctrl+T` *(or `Alt+I`)* — Insert `**bold**` or `*italic*` Markdown formatting markers inside the prose editor (`Alt+b` is freed for word-left).
-  - All editor motion and word-delete shortcuts are configurable via `studio.keybindings` (`editor_word_left`, `editor_word_right`, `editor_sentence_left`, `editor_sentence_right`, `editor_para_up`, `editor_para_down`, `editor_delete_word_back`, `editor_delete_word_fwd`).
+  - `Shift+←` / `Shift+→` / `Shift+↑` / `Shift+↓` — Extend character / line selection.
+  - `Alt+Shift+←` / `Alt+Shift+→` — Extend selection by **word**.
+  - `Ctrl+Shift+←` / `Ctrl+Shift+→` — Extend selection by **sentence**.
+  - `Ctrl+Shift+↑` / `Ctrl+Shift+↓` — Extend selection by **paragraph**.
+  - `Shift+Home` / `Shift+End` — Extend selection to start / end of line; `Ctrl+A` selects the entire editor buffer.
+  - `Ctrl+C` — Copy active selection to OS clipboard + OSC 52 + in-memory register (safe no-op when nothing is selected—never quits Studio mid-draft).
+  - `Ctrl+X` — Cut active selection to OS clipboard + OSC 52 + in-memory register.
+  - `Ctrl+V` / terminal bracketed paste / **middle-click** — Paste from clipboard (replaces active selection when present; falls back to in-memory register over SSH/`tmux`/`herdr`/`zellij`).
+  - `Ctrl+B` / `Ctrl+T` *(or `Alt+I`)* — Wrap an active selection in `**bold**` or `*italic*` Markdown markers (or insert `**` / `*` at the cursor when nothing is selected; `Alt+b` is freed for word-left).
+  - `Ctrl+Z` — Word-coalesced in-editor **Undo**; `Ctrl+Y` *(or `Ctrl+Shift+Z`)* — In-editor **Redo**.
+  - Mouse in prose editor: **left-click** places the cursor inside wrapped lines, **left-drag** selects with top/bottom edge auto-scroll, and **middle-click** pastes.
+  - All editor motion, selection, clipboard, and undo shortcuts are configurable via `studio.keybindings` (`editor_word_left`, `editor_word_right`, `editor_sentence_left`, `editor_sentence_right`, `editor_para_up`, `editor_para_down`, `editor_delete_word_back`, `editor_delete_word_fwd`, `editor_select_left`, `editor_select_right`, `editor_select_up`, `editor_select_down`, `editor_select_word_left`, `editor_select_word_right`, `editor_select_sentence_left`, `editor_select_sentence_right`, `editor_select_para_up`, `editor_select_para_down`, `editor_select_line_start`, `editor_select_line_end`, `editor_select_all`, `editor_copy`, `editor_cut`, `editor_paste`, `editor_undo`, `editor_redo`).
   - `Tab` / `Shift+Tab`, `←` / `→` — Navigate `huh` form fields and `Select`/`Confirm` widgets.
   - `Ctrl+P` — Open the Command Palette without leaving `INSERT` for safe toggles.
+- **`VISUAL` (Paragraph-Range Selection):**
+  - Enter with `V` (or `:visual`) in Manuscript or Reference `1·Prose`.
+  - Extend the selection range with `j`/`k`/`↑`/`↓`, `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp`, `0`/`Home`, `$`/`End`, or by left-clicking another paragraph (`Ctrl+J`/`Ctrl+K` or `Alt+↓`/`Alt+↑` fine-scrolls lines without moving the selection).
+  - `y` — Copy selected paragraphs as clean Markdown to OS clipboard + OSC 52 + in-memory register (exits `VISUAL`); `Y` — Copy entire scene (or baseline scene in Reference Pane).
+  - `d` / `x` — Cut selected paragraphs in Manuscript (copies to clipboard and pushes disk-backed undo history; read-only in Reference Pane).
+  - `p` / `P` — Paste-replace the selected paragraph range in Manuscript with clipboard Markdown paragraphs (read-only in Reference Pane).
+  - `Esc` or `V` — Exit back to `NORMAL` without modifying text.
 - **`REVIEW` (Quick Review Mode):**
   - `s` (`SLOW`), `u` (`CONFUSING`), `y` (`CLUNKY`) — Toggle review tag on active paragraph.
   - `c` — Add anchored comment; `r` / `R` — Resolve open comment; `x` / `X` / `Bksp` — Clear review tags.
@@ -215,6 +243,7 @@ When revising a chapter, `novel studio` lets you compare a baseline draft side-b
 | `1`, `2`, `3` | Switch sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`) |
 | `d` | Toggle inline word-level diff (`[DIFF]`) |
 | `y` | Toggle semantic paragraph auto-sync (`[SYNC]`) |
+| `V`, `Y` | Enter **`VISUAL`** paragraph selection in `1·Prose` (`V`, then `y` to copy baseline prose; `:yank` copies active ¶) or copy the entire baseline scene (`Y` / `:yank-scene`) |
 | `[`, `]` | Cycle baseline backward / forward across snapshots and `pre-edit` |
 | `j` / `↓`, `k` / `↑` | Step active paragraph (`▌ `) in `1·Prose`, move selection in `2·Feedback`, or scroll lines in `3·Context` / Bridge Context |
 | `Ctrl+D`/`PgDn`, `Ctrl+U`/`PgUp` | Page paragraphs in `1·Prose` (or page items/lines in `2·Feedback` / `3·Context`) |
