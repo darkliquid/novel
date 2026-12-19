@@ -80,6 +80,9 @@ type Model struct {
 	paletteDynamic        []PaletteEntry
 	editor                textarea.Model
 	editorOriginal        string
+	editorSel             editorSelection
+	editorUndo            editorUndoStack
+	editorMouseDragging   bool
 	draftSceneID          string
 	confirmEscSingle      bool
 	confirmDiscard        bool
@@ -437,9 +440,14 @@ func (m *Model) forwardAuxMsgToFocusedInput(msg tea.Msg) tea.Cmd {
 	case m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet:
 		return m.updateActiveFormMsg(msg)
 	case isManuscriptEditMode(m.state.EditMode) && !m.state.DraftPaused && m.editor.Focused():
+		prev := m.editor.Value()
 		var cmd tea.Cmd
 		m.editor, cmd = m.editor.Update(msg)
-		m.updateEditorLivePreview()
+		if m.editor.Value() != prev {
+			m.updateEditorLivePreview()
+		} else {
+			m.state.EditorView = m.renderActiveEditorView()
+		}
 		return cmd
 	case m.state.PromptMode != PromptNone && m.promptInput.Focused():
 		var cmd tea.Cmd
@@ -559,7 +567,7 @@ func (m *Model) openCommandPalette() tea.Cmd {
 	m.palettePrevMode = effectiveStudioMode(m.state)
 	if isManuscriptEditMode(m.state.EditMode) && m.editor.Focused() {
 		m.editor.Blur()
-		m.state.EditorView = m.editor.View()
+		m.state.EditorView = m.renderActiveEditorView()
 	}
 	m.state.LeaderPrefix = nil
 	m.state.ShowOnboardingTip = false
@@ -625,7 +633,7 @@ func (m *Model) closeCommandPalette(restoreFocus bool) tea.Cmd {
 	if restoreFocus && m.state.Mode == ModeInsert && m.state.EditMode != EditNone &&
 		!m.state.DraftPaused && isManuscriptEditMode(m.state.EditMode) {
 		cmd := m.editor.Focus()
-		m.state.EditorView = m.editor.View()
+		m.state.EditorView = m.renderActiveEditorView()
 		return cmd
 	}
 	return nil
@@ -661,7 +669,7 @@ func (m *Model) runSelectedPaletteEntry() tea.Cmd {
 	if m.state.Mode == ModeInsert && !m.state.DraftPaused &&
 		isManuscriptEditMode(m.state.EditMode) && !m.editor.Focused() {
 		focusCmd := m.editor.Focus()
-		m.state.EditorView = m.editor.View()
+		m.state.EditorView = m.renderActiveEditorView()
 		return tea.Batch(actionCmd, focusCmd)
 	}
 	return actionCmd

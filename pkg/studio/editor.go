@@ -104,7 +104,7 @@ func (m *Model) configureEditorSize(w, h, colW int) {
 	m.editor.SetWidth(innerW)
 	m.editor.SetHeight(edH)
 	if isManuscriptEditMode(m.state.EditMode) || (m.state.DraftPaused && m.state.EditorView != "") {
-		m.state.EditorView = m.editor.View()
+		m.state.EditorView = m.renderActiveEditorView()
 	}
 
 	fw, fh := formDimensionsForState(m.snap, m.state)
@@ -225,14 +225,17 @@ func (m *Model) beginManuscriptEdit(kind EditKind) tea.Cmd {
 	m.editorOriginal = initial
 	m.draftSceneID = sv.Scene.ID
 	m.confirmEscSingle = false
+	m.clearEditorSelection()
+	m.editorMouseDragging = false
 	m.editor.SetValue(initial)
 	m.editor.MoveToEnd()
+	m.editorUndo.reset(initial, m.currentEditorRuneOffset(), editorSelection{})
 	cmd := m.editor.Focus()
 	m.state.EditMode = effectiveKind
 	m.state.DraftPaused = false
 	m.state.EditorDirty = false
 	m.state.EditorTitle = title
-	m.state.EditorView = m.editor.View()
+	m.state.EditorView = m.renderActiveEditorView()
 	m.state.HasEditorLivePlain = true
 	m.state.EditorLivePlain = m.livePlainForEditorValue(initial)
 	return cmd
@@ -281,12 +284,15 @@ func (m *Model) beginSceneRewrite(clean bool) tea.Cmd {
 	m.editorOriginal = initial
 	m.draftSceneID = sv.Scene.ID
 	m.confirmEscSingle = false
+	m.clearEditorSelection()
+	m.editorMouseDragging = false
 	m.editor.SetValue(initial)
 	if clean {
 		m.editor.MoveToBegin()
 	} else {
 		m.editor.MoveToEnd()
 	}
+	m.editorUndo.reset(initial, m.currentEditorRuneOffset(), editorSelection{})
 	cmd := m.editor.Focus()
 	m.state.EditMode = editKind
 	m.state.DraftPaused = false
@@ -294,7 +300,7 @@ func (m *Model) beginSceneRewrite(clean bool) tea.Cmd {
 	m.state.FocusPane = PaneRight
 	m.state.Mode = ModeInsert
 	m.state.EditorTitle = title
-	m.state.EditorView = m.editor.View()
+	m.state.EditorView = m.renderActiveEditorView()
 	m.state.HasEditorLivePlain = true
 	m.state.EditorLivePlain = editorPlainPreview(initial)
 	m.state.StatusBanner = ""
@@ -310,7 +316,7 @@ func (m *Model) pauseSceneRewrite() {
 	m.editor.Blur()
 	m.state.DraftPaused = true
 	m.state.Mode = ModeNormal
-	m.state.EditorView = m.editor.View()
+	m.state.EditorView = m.renderActiveEditorView()
 	m.state.HasEditorLivePlain = true
 	m.state.EditorLivePlain = editorPlainPreview(m.editor.Value())
 	m.state.StatusBanner = rewritePausedBanner
@@ -333,7 +339,7 @@ func (m *Model) resumeSceneRewrite() tea.Cmd {
 	m.state.DraftPaused = false
 	m.state.FocusPane = PaneRight
 	m.state.Mode = ModeInsert
-	m.state.EditorView = m.editor.View()
+	m.state.EditorView = m.renderActiveEditorView()
 	m.state.StatusBanner = ""
 	m.refreshRefBaseline()
 	m.alignRefScrollIfSynced()
@@ -436,6 +442,9 @@ func (m *Model) clearManuscriptEditorState() {
 	m.draftSceneID = ""
 	m.confirmEscSingle = false
 	m.confirmDiscard = false
+	m.clearEditorSelection()
+	m.editorMouseDragging = false
+	m.editorUndo.reset("", 0, editorSelection{})
 	m.state.EditMode = EditNone
 	m.state.DraftPaused = false
 	m.state.EditorDirty = false
@@ -562,22 +571,31 @@ func (m *Model) livePlainForEditorValue(raw string) string {
 	return joinParagraphsPlain(spliced)
 }
 
+func (m *Model) renderActiveEditorView() string {
+	pal := newPalette(m.state.Width, m.state.Theme)
+	return renderEditorViewWithSelection(
+		pal,
+		m.editor.Value(),
+		m.editorSel,
+		m.editor.ScrollYOffset(),
+		m.editor.Width(),
+		m.editor.Height(),
+		m.currentEditorRuneOffset(),
+		m.editor.Focused(),
+		m.editor.View(),
+	)
+}
+
 func (m *Model) updateEditorLivePreview() {
 	raw := m.editor.Value()
 	m.state.EditorDirty = raw != m.editorOriginal
 	m.state.HasEditorLivePlain = true
 	m.state.EditorLivePlain = m.livePlainForEditorValue(raw)
-	m.state.EditorView = m.editor.View()
+	m.state.EditorView = m.renderActiveEditorView()
 	if isSceneRewriteMode(m.state.EditMode) && !m.state.DraftPaused &&
 		m.state.SplitOpen && m.state.RefAutoSync && !m.state.RefManualScroll {
 		m.alignRefScrollIfSynced()
 	}
-}
-
-func (m *Model) insertEditorPastedText(text string) {
-	m.editor.InsertString(text)
-	m.confirmEscSingle = false
-	m.updateEditorLivePreview()
 }
 
 func (m *Model) archiveActiveParagraphDarling() {
@@ -710,23 +728,40 @@ func (m *Model) handleEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.state.StatusBanner = "edit canceled"
 		return m, nil
 	case key.Matches(msg, m.keys.EditorBold):
-		m.editor.InsertString("**")
-		m.confirmEscSingle = false
-		m.updateEditorLivePreview()
+		if !m.wrapEditorSelection("**") {
+			m.insertEditorMarker("**")
+		}
 		return m, nil
 	case key.Matches(msg, m.keys.EditorItalic):
-		m.editor.InsertString("*")
-		m.confirmEscSingle = false
-		m.updateEditorLivePreview()
+		if !m.wrapEditorSelection("*") {
+			m.insertEditorMarker("*")
+		}
 		return m, nil
 	default:
+		if cmd, handled := m.handleEditorSelectionOrClipboardKey(msg); handled {
+			return m, cmd
+		}
 		if cmd, handled := m.handleEditorMotionKey(msg); handled {
+			m.clearEditorSelection()
+			m.editorUndo.inTypingRun = false
+			m.editorUndo.syncBase(m.editor.Value(), m.currentEditorRuneOffset(), editorSelection{})
 			m.confirmEscSingle = false
 			m.updateEditorLivePreview()
 			return m, cmd
 		}
+		beforeVal := m.editor.Value()
 		var cmd tea.Cmd
 		m.editor, cmd = m.editor.Update(msg)
+		afterVal := m.editor.Value()
+		if afterVal != beforeVal {
+			tok := normalizeKeyToken(msg.String())
+			isBreak := msg.Text == " " || msg.Code == tea.KeySpace ||
+				tok == keyNameEnter || len(afterVal) < len(beforeVal)
+			m.editorUndo.recordTyping(afterVal, m.currentEditorRuneOffset(), isBreak, time.Now())
+		} else {
+			m.editorUndo.inTypingRun = false
+			m.editorUndo.syncBase(afterVal, m.currentEditorRuneOffset(), m.editorSel)
+		}
 		m.confirmEscSingle = false
 		m.updateEditorLivePreview()
 		return m, cmd
