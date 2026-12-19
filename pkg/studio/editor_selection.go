@@ -20,7 +20,20 @@ const (
 	editorUndoCap            = 128
 	editorUndoCoalesceWindow = 800 * time.Millisecond
 	wrapMarkerCopies         = 2
+	editorCardTextTopOffset  = 4
+	clipboardEmptyBanner     = "clipboard is empty"
 )
+
+type screenRect struct {
+	x int
+	y int
+	w int
+	h int
+}
+
+func (r screenRect) contains(x, y int) bool {
+	return x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h
+}
 
 type editorSelection struct {
 	active bool
@@ -458,7 +471,7 @@ func (m *Model) handleEditorClipboardUndoKey(msg tea.KeyPressMsg) (tea.Cmd, bool
 	case key.Matches(msg, m.keys.EditorPaste):
 		text, err := m.activeClipboard().Read()
 		if err != nil || text == "" {
-			m.state.StatusBanner = "clipboard is empty"
+			m.state.StatusBanner = clipboardEmptyBanner
 			return nil, true
 		}
 		m.insertEditorPastedText(text)
@@ -607,6 +620,7 @@ func (m *Model) handleEditorActiveSelectionEditKey(msg tea.KeyPressMsg) (tea.Cmd
 		row, col := runeOffsetToRowCol(m.editor.Value(), a)
 		moveTextareaCursor(&m.editor, row, col)
 		m.editorUndo.inTypingRun = false
+		m.editorUndo.syncBase(m.editor.Value(), a, editorSelection{})
 		m.confirmEscSingle = false
 		m.updateEditorLivePreview()
 		return nil, true
@@ -615,6 +629,7 @@ func (m *Model) handleEditorActiveSelectionEditKey(msg tea.KeyPressMsg) (tea.Cmd
 		row, col := runeOffsetToRowCol(m.editor.Value(), b)
 		moveTextareaCursor(&m.editor, row, col)
 		m.editorUndo.inTypingRun = false
+		m.editorUndo.syncBase(m.editor.Value(), b, editorSelection{})
 		m.confirmEscSingle = false
 		m.updateEditorLivePreview()
 		return nil, true
@@ -641,4 +656,113 @@ func formatTextMeasure(text string) string {
 		return fmt.Sprintf("%d word(s)", words)
 	}
 	return fmt.Sprintf("%d char(s)", utf8.RuneCountInString(text))
+}
+
+func (m *Model) editorViewportBounds() (screenRect, bool) {
+	if m.state.View != ViewManuscript || !isManuscriptEditMode(m.state.EditMode) ||
+		m.state.DraftPaused || m.state.PaletteOpen || m.state.AssetPreviewOpen ||
+		m.snap == nil || len(m.snap.Scenes) == 0 {
+		return screenRect{}, false
+	}
+	pal, width, colWidth, innerHeight := measureInnerHeight(m.snap, m.state)
+	sIdx := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
+	sv := m.snap.Scenes[sIdx]
+
+	bodyY := 0
+	if !m.state.ZenMode {
+		bodyY = measureTopChromeLines(m.snap, width)
+	}
+	if m.state.SplitOpen {
+		if leftW, rightW, ok := SplitRewriteWidths(width); ok {
+			return m.splitEditorViewportBounds(pal, sv, leftW, rightW, innerHeight, bodyY)
+		}
+	}
+	if m.state.ZenMode {
+		cardX := centeredSpanLeftPad(width, colWidth)
+		textY := editorCardTextTopOffset
+		maxH := bodyY + innerHeight - textY
+		if maxH <= 0 {
+			return screenRect{}, false
+		}
+		textW := min(max(1, m.editor.Width()), max(1, colWidth-proseGutterWidth*bibleColSplitDivisor))
+		return screenRect{
+			x: cardX + proseGutterWidth,
+			y: textY,
+			w: textW,
+			h: min(max(1, m.editor.Height()), maxH),
+		}, true
+	}
+	return m.contextualEditorViewportBounds(pal, sv, width, colWidth, innerHeight, bodyY)
+}
+
+func (m *Model) splitEditorViewportBounds(
+	pal studioPalette,
+	sv SceneViewData,
+	leftW, rightW, innerHeight, bodyY int,
+) (screenRect, bool) {
+	rightBodyH := max(1, innerHeight-1)
+	rightColW := resolveColumnWidth(rightW, m.state.ColumnWidth)
+	cardX := leftW + splitGutterWidth + centeredSpanLeftPad(rightW, rightColW)
+	cardY := bodyY + 1
+
+	if !m.state.ZenMode {
+		_, headerLines := renderManuscriptHeader(pal, sv, m.state, rightColW)
+		cardY += headerLines
+		pIdx := clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))
+		showContext := m.state.EditMode == EditParagraph &&
+			rightBodyH >= minEditorContextLines && len(sv.Scene.Paragraphs) > 0
+		if showContext && pIdx > 0 {
+			prevTxt := truncateRunes(sv.Scene.Paragraphs[pIdx-1].PlainText, rightColW*bibleColSplitDivisor)
+			prevLine := pal.muted.Width(rightColW).Render(fmt.Sprintf("  %d  %s", pIdx, prevTxt))
+			cardY += countLines(prevLine)
+		}
+	}
+	textY := cardY + editorCardTextTopOffset
+	maxH := bodyY + 1 + rightBodyH - textY
+	if maxH <= 0 {
+		return screenRect{}, false
+	}
+	textW := min(max(1, m.editor.Width()), max(1, rightColW-proseGutterWidth*bibleColSplitDivisor))
+	return screenRect{
+		x: cardX + proseGutterWidth,
+		y: textY,
+		w: textW,
+		h: min(max(1, m.editor.Height()), maxH),
+	}, true
+}
+
+func (m *Model) contextualEditorViewportBounds(
+	pal studioPalette,
+	sv SceneViewData,
+	width, colWidth, innerHeight, bodyY int,
+) (screenRect, bool) {
+	_, headerLines := renderManuscriptHeader(pal, sv, m.state, colWidth)
+	useRefPane := width >= wideEditorRefMinWidth
+	editorColW := colWidth
+	refW := resolveEditorRefWidth(width, colWidth)
+	cardX := centeredSpanLeftPad(width, editorColW)
+	if useRefPane {
+		editorColW = clampRange(width-refW-colMarginPad, minProseWidth, colWidth)
+		cardX = centeredSpanLeftPad(width, editorColW+proseGutterWidth+refW)
+	}
+	cardY := bodyY + headerLines
+	pIdx := clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))
+	if m.state.EditMode == EditParagraph &&
+		innerHeight >= minEditorContextLines && len(sv.Scene.Paragraphs) > 0 && pIdx > 0 {
+		prevTxt := truncateRunes(sv.Scene.Paragraphs[pIdx-1].PlainText, editorColW*bibleColSplitDivisor)
+		prevLine := pal.muted.Width(editorColW).Render(fmt.Sprintf("  %d  %s", pIdx, prevTxt))
+		cardY += countLines(prevLine)
+	}
+	textY := cardY + editorCardTextTopOffset
+	maxH := bodyY + innerHeight - textY
+	if maxH <= 0 {
+		return screenRect{}, false
+	}
+	textW := min(max(1, m.editor.Width()), max(1, editorColW-proseGutterWidth*bibleColSplitDivisor))
+	return screenRect{
+		x: cardX + proseGutterWidth,
+		y: textY,
+		w: textW,
+		h: min(max(1, m.editor.Height()), maxH),
+	}, true
 }

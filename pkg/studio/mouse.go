@@ -224,6 +224,11 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	if m.state.AssetPreviewOpen {
 		return m.handleLightboxMouseClick(msg)
 	}
+	if isManuscriptEditMode(m.state.EditMode) && !m.state.DraftPaused {
+		if m.handleEditorMouseClick(msg) {
+			return m, nil
+		}
+	}
 	if msg.Button != tea.MouseLeft || m.hasActiveModalInput() {
 		return m, nil
 	}
@@ -305,6 +310,104 @@ func (m *Model) handlePaletteMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.C
 func (m *Model) hasActiveModalInput() bool {
 	return (m.state.EditMode != EditNone && !m.state.DraftPaused) || m.state.PromptMode != PromptNone ||
 		m.state.AssetPreviewOpen || m.bibleFilterInput.Focused() || m.searchInput.Focused() || m.jumpInput.Focused()
+}
+
+func (m *Model) moveEditorToRuneOffset(off int) {
+	row, col := runeOffsetToRowCol(m.editor.Value(), off)
+	moveTextareaCursor(&m.editor, row, col)
+}
+
+func (m *Model) handleEditorMouseClick(msg tea.MouseClickMsg) bool {
+	m.editorMouseDragging = false
+	bounds, ok := m.editorViewportBounds()
+	if !ok || !bounds.contains(msg.X, msg.Y) {
+		return false
+	}
+	vlines := buildEditorVisualLines(m.editor.Value(), m.editor.Width())
+	off := visualPosToRuneOffset(vlines, m.editor.ScrollYOffset()+(msg.Y-bounds.y), msg.X-bounds.x)
+
+	switch msg.Button {
+	case tea.MouseMiddle:
+		if !m.editorSel.hasRange() {
+			m.moveEditorToRuneOffset(off)
+		}
+		text, err := m.activeClipboard().Read()
+		if err != nil || text == "" {
+			if !m.editorSel.hasRange() {
+				m.editorUndo.inTypingRun = false
+				m.editorUndo.syncBase(m.editor.Value(), off, m.editorSel)
+				m.confirmEscSingle = false
+			}
+			m.state.StatusBanner = clipboardEmptyBanner
+			m.updateEditorLivePreview()
+			return true
+		}
+		m.state.StatusBanner = ""
+		m.insertEditorPastedText(text)
+		return true
+	case tea.MouseLeft:
+		m.moveEditorToRuneOffset(off)
+		m.editorSel = editorSelection{active: false, anchor: off, head: off}
+		m.editorMouseDragging = true
+		m.editorUndo.inTypingRun = false
+		m.editorUndo.syncBase(m.editor.Value(), off, m.editorSel)
+		m.confirmEscSingle = false
+		m.state.StatusBanner = ""
+		m.updateEditorLivePreview()
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *Model) handleEditorMouseMotion(msg tea.MouseMotionMsg) bool {
+	if !m.editorMouseDragging {
+		return false
+	}
+	if msg.Button != tea.MouseLeft {
+		m.editorMouseDragging = false
+		return false
+	}
+	bounds, ok := m.editorViewportBounds()
+	if !ok {
+		m.editorMouseDragging = false
+		return false
+	}
+	vlines := buildEditorVisualLines(m.editor.Value(), m.editor.Width())
+	switch {
+	case msg.Y < bounds.y:
+		edgeOff := visualPosToRuneOffset(vlines, m.editor.ScrollYOffset(), 0)
+		m.moveEditorToRuneOffset(edgeOff)
+		m.editor.CursorUp()
+		ensureTextareaCursorVisible(&m.editor)
+	case msg.Y >= bounds.y+bounds.h:
+		bottomVisRow := m.editor.ScrollYOffset() + max(1, m.editor.Height()) - 1
+		edgeOff := visualPosToRuneOffset(vlines, bottomVisRow, 0)
+		m.moveEditorToRuneOffset(edgeOff)
+		m.editor.CursorDown()
+		ensureTextareaCursorVisible(&m.editor)
+	}
+	clampedX := clampRange(msg.X, bounds.x, bounds.x+bounds.w)
+	clampedY := clampRange(msg.Y, bounds.y, bounds.y+bounds.h-1)
+	off := visualPosToRuneOffset(vlines, m.editor.ScrollYOffset()+(clampedY-bounds.y), clampedX-bounds.x)
+
+	m.moveEditorToRuneOffset(off)
+	m.editorSel.head = off
+	m.editorSel.active = m.editorSel.anchor != off
+	m.updateEditorLivePreview()
+	return true
+}
+
+func (m *Model) handleMouseMotion(msg tea.MouseMotionMsg) (tea.Model, tea.Cmd) {
+	if m.handleEditorMouseMotion(msg) {
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m *Model) handleMouseRelease(_ tea.MouseReleaseMsg) (tea.Model, tea.Cmd) {
+	m.editorMouseDragging = false
+	return m, nil
 }
 
 func (m *Model) handleTopChromeClick(x, y int, pal studioPalette, width int) bool {

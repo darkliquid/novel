@@ -313,6 +313,7 @@ func (m *Model) pauseSceneRewrite() {
 	if !isSceneRewriteMode(m.state.EditMode) {
 		return
 	}
+	m.editorMouseDragging = false
 	m.editor.Blur()
 	m.state.DraftPaused = true
 	m.state.Mode = ModeNormal
@@ -691,6 +692,7 @@ func (m *Model) beginSceneSheetEdit() tea.Cmd {
 }
 
 func (m *Model) handleEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	m.editorMouseDragging = false
 	if m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet {
 		return m.handleFormEditorKey(msg)
 	}

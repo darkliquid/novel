@@ -365,6 +365,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, scheduleTick()
 	case tea.MouseClickMsg:
 		return m.handleMouseClick(ev)
+	case tea.MouseMotionMsg:
+		return m.handleMouseMotion(ev)
+	case tea.MouseReleaseMsg:
+		return m.handleMouseRelease(ev)
 	case tea.MouseWheelMsg:
 		return m.handleMouseWheelMsg(ev)
 	case tea.PasteMsg:
@@ -564,6 +568,7 @@ func (m *Model) syncMode() {
 }
 
 func (m *Model) openCommandPalette() tea.Cmd {
+	m.editorMouseDragging = false
 	m.palettePrevMode = effectiveStudioMode(m.state)
 	if isManuscriptEditMode(m.state.EditMode) && m.editor.Focused() {
 		m.editor.Blur()
