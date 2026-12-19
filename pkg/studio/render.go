@@ -196,6 +196,7 @@ type ViewState struct {
 	JumpInputView        string
 	EditMode             EditKind
 	EditorTitle          string
+	EditorBreakSummary   string
 	EditorView           string
 	PromptMode           PromptKind
 	PromptView           string
@@ -1001,7 +1002,7 @@ func renderFooterContent(
 	if st.EditMode != EditNone && !st.DraftPaused {
 		left := modePill + " " + pal.sectionHdr.Render("EDIT MODE: "+nonEmpty(st.EditorTitle, "Draft"))
 		rightText := "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Cancel"
-		if isSceneRewriteMode(st.EditMode) {
+		if isSceneRewriteMode(st.EditMode) || (st.EditMode == EditSceneDraft && st.EditorDirty) {
 			rightText = "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Pause"
 		} else if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
 			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
@@ -1342,11 +1343,19 @@ func renderEditorCard(pal studioPalette, st ViewState, colWidth, innerHeight int
 	if st.DraftPaused && st.EditorDirty {
 		title += " " + pal.tagSlow.Render(modifiedPillText)
 	}
+	if st.EditorBreakSummary != "" {
+		title += " " + pal.layerOn.Render(st.EditorBreakSummary)
+	}
 	var content string
 	if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
 		content = title + "\n" + st.EditorView
 	} else {
-		hint := pal.muted.Render("Markdown supported: **bold**, *italic*, [[entity|alias]]  •  Blank line splits ¶")
+		hintText := "Markdown · 1 blank: ¶ · 2 blanks/***: scene · 3+ blanks/# Title: ch"
+		if colWidth >= ColWidth120 {
+			hintText = "Markdown (**bold**, *italic*, [[id]]) · 1 blank: ¶ · " +
+				"2 blanks/***: scene · 3+ blanks/# Title: chapter"
+		}
+		hint := pal.muted.Render(hintText)
 		content = title + "\n" + hint + "\n\n" + st.EditorView
 	}
 	return paintSurfaceBox(content, pal.colors.BgCard, colWidth, max(1, innerHeight), 1, proseGutterWidth)
@@ -1359,7 +1368,7 @@ func renderManuscript(
 	width, colWidth, innerHeight int,
 ) string {
 	if snap == nil || len(snap.Scenes) == 0 {
-		return centerColumnBlock(pal.muted.Render("No chapters or scenes found in this project."), colWidth, width)
+		return centerColumnBlock(renderEmptyProjectBlankSlateGuide(pal, colWidth), colWidth, width)
 	}
 	sIdx := clampIndex(st.SceneIdx, len(snap.Scenes))
 	sv := snap.Scenes[sIdx]
@@ -1381,7 +1390,7 @@ func renderManuscript(
 	if len(sv.Scene.Paragraphs) == 0 {
 		var sb strings.Builder
 		sb.WriteString(headerStr)
-		sb.WriteString(pal.muted.Render(emptyScenePrompt(st)))
+		sb.WriteString(renderBlankSlateGuide(pal, sv, st, colWidth))
 		if drawer != "" {
 			sb.WriteByte('\n')
 			sb.WriteString(drawer)
@@ -1725,8 +1734,7 @@ func renderZenManuscript(
 		return centerColumnBlock(renderEditorCard(pal, st, colWidth, innerHeight), colWidth, width)
 	}
 	if len(sv.Scene.Paragraphs) == 0 {
-		empty := pal.muted.Render(emptyScenePrompt(st))
-		return centerColumnBlock(empty, colWidth, width)
+		return centerColumnBlock(renderBlankSlateGuide(pal, sv, st, colWidth), colWidth, width)
 	}
 	vp, _, _, leftPad, sideAnnotations := buildManuscriptViewport(pal, sv, st, width, colWidth, innerHeight, 0, 0)
 	if sideAnnotations {

@@ -880,7 +880,7 @@ func (m *Model) handleSplitManuscriptClick(
 		return false, false, nil
 	}
 	m.state.FocusPane = PaneRight
-	if m.state.DraftPaused && isSceneRewriteMode(m.state.EditMode) {
+	if m.state.DraftPaused && isFullSceneEditMode(m.state.EditMode) {
 		return true, false, m.resumeSceneRewrite()
 	}
 	m.handleSplitRightProseClick(relY, pal, rightW, innerHeight)

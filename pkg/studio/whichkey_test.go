@@ -1124,15 +1124,15 @@ func TestModalEnterEditsKInspectsAndTabSwitchesPaneOrView(t *testing.T) {
 	sendColon(m, "q!")
 	sendColon(m, "nosplit")
 
-	// Empty scene (scene index 1): Enter starts EditInsertBelow.
+	// Empty scene (scene index 1): Enter starts single-pane EditSceneDraft.
 	m.jumpToSceneIndex(1, 0)
 	if len(m.snap.Scenes[1].Scene.Paragraphs) != 0 {
 		t.Fatalf("test setup sanity: expected empty scene at index 1")
 	}
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if m.State().EditMode != EditInsertBelow || m.State().Mode != ModeInsert {
-		t.Fatalf("modal Enter on empty scene: EditMode=%v Mode=%v, want EditInsertBelow/ModeInsert",
-			m.State().EditMode, m.State().Mode)
+	if m.State().EditMode != EditSceneDraft || m.State().Mode != ModeInsert || m.State().SplitOpen {
+		t.Fatalf("modal Enter on empty scene: EditMode=%v Mode=%v SplitOpen=%v, want EditSceneDraft/ModeInsert/false",
+			m.State().EditMode, m.State().Mode, m.State().SplitOpen)
 	}
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	m.jumpToSceneIndex(0, 0)

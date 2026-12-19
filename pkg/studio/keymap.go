@@ -44,9 +44,13 @@ const (
 	actionInsert               = "insert"
 	actionInsertBelow          = "insert_below"
 	actionInsertAbove          = "insert_above"
+	actionDraftScene           = "draft_scene"
 	actionCommand              = "command"
 	actionEnterReview          = "enter_review"
 	actionNewScene             = "new_scene"
+	actionNewChapter           = "new_chapter"
+	actionRenameChapter        = "rename_chapter"
+	actionRenameScene          = "rename_scene"
 	actionNewNote              = "new_note"
 	actionLinkAsset            = "link_asset"
 	actionPreviewAsset         = "preview_asset"
@@ -259,7 +263,11 @@ type studioKeyMap struct {
 	Edit                 key.Binding
 	InsertBelow          key.Binding
 	InsertAbove          key.Binding
+	DraftScene           key.Binding
 	NewItem              key.Binding
+	NewChapter           key.Binding
+	RenameChapter        key.Binding
+	RenameScene          key.Binding
 	NewNote              key.Binding
 	AddComment           key.Binding
 	ResolveComment       key.Binding
@@ -461,6 +469,11 @@ func editingAndViewActions() []ActionSpec {
 			ID: "insert_above", Category: catEditing, Title: "Insert Paragraph Above",
 			Keywords:     actionKeywords("new paragraph prepend"),
 			ModalDefault: []string{"O"}, ClassicDef: []string{"O"},
+		},
+		{
+			ID: actionDraftScene, Category: catEditing, Title: "Continuous Scene Drafting",
+			Keywords: actionKeywords("draft write continuous prose scene blank breaks"), Command: ":draft",
+			ModalDefault: []string{"A", "<leader> b d"}, ClassicDef: []string{"A"},
 		},
 		{
 			ID: actionEnterReview, Category: catReview, Title: "Toggle Quick Review Mode",
@@ -720,6 +733,21 @@ func commentNewBufferActions() []ActionSpec {
 			ID: actionNewScene, Category: catNew, Title: "New Scene",
 			Keywords: actionKeywords("create chapter add item"), Command: ":new-scene",
 			ModalDefault: []string{"<leader> n s"}, ClassicDef: []string{"S"},
+		},
+		{
+			ID: actionNewChapter, Category: catNew, Title: "New Chapter",
+			Keywords: actionKeywords("create chapter add blank section"), Command: ":new-chapter",
+			ModalDefault: []string{"<leader> n c"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionRenameChapter, Category: catNew, Title: "Rename Chapter",
+			Keywords: actionKeywords("rename chapter title heading"), Command: ":rename",
+			ModalDefault: []string{"<leader> n r"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionRenameScene, Category: catNew, Title: "Rename Scene",
+			Keywords: actionKeywords("rename scene title heading"), Command: ":rename-scene",
+			ModalDefault: []string{"<leader> n t"}, ClassicDef: []string{},
 		},
 		{
 			ID: actionNewNote, Category: catNew, Title: "New Story Bible Note",
@@ -1191,7 +1219,11 @@ func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 		{actionInsert, &k.Edit, "↵/i", "E/C-e", "edit"},
 		{"insert_below", &k.InsertBelow, "o/O", "o/O", "insert ¶"},
 		{"insert_above", &k.InsertAbove, "O", "O", "insert above"},
+		{actionDraftScene, &k.DraftScene, "A", "A", "draft scene"},
 		{actionNewScene, &k.NewItem, "S", "S", "new scene"},
+		{actionNewChapter, &k.NewChapter, "", "", "new chapter"},
+		{actionRenameChapter, &k.RenameChapter, "", "", "rename chapter"},
+		{actionRenameScene, &k.RenameScene, "", "", "rename scene"},
 		{actionNewNote, &k.NewNote, "", "", "new note"},
 		{"add_comment", &k.AddComment, "C", "C", cmdNameComment},
 		{"resolve_comment", &k.ResolveComment, "R", "R", "resolve"},
@@ -1429,8 +1461,17 @@ func inferLeaderGroupLabel(groupKey string, children []ActionSpec) string {
 }
 
 func shortWhichKeyLabel(sp ActionSpec) string {
-	if sp.ID == actionCommandPalette {
+	switch sp.ID {
+	case actionCommandPalette:
 		return catPalette
+	case actionDraftScene:
+		return "Draft Scene"
+	case actionNewChapter:
+		return "New Chapter"
+	case actionRenameChapter:
+		return "Rename Ch"
+	case actionRenameScene:
+		return "Rename Sc"
 	}
 	if sp.Title != "" {
 		return sp.Title
