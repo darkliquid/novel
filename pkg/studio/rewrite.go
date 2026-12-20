@@ -114,24 +114,27 @@ type ResolvedBaseline struct {
 
 // RefPaneRenderOpts configures a single render pass of the shared reference pane.
 type RefPaneRenderOpts struct {
-	Tab            RefTab
-	Resolved       ResolvedBaseline
-	LivePlain      string
-	DiffEnabled    bool
-	AutoSync       bool
-	ScrollOffset   int
-	FeedbackIdx    int
-	ParaIdx        int
-	ColumnWidth    int
-	Layers         []DisplayLayer
-	MentionsByPara map[int][]linker.Mention
-	Focused        bool
-	SceneIdx       int
-	ActiveDarlings []core.Darling
-	OtherDarlings  []core.Darling
-	ZenMode        bool
-	Filter         lofi.Mode
-	Filtered       []lofi.Result
+	Tab              RefTab
+	Resolved         ResolvedBaseline
+	LivePlain        string
+	DiffEnabled      bool
+	AutoSync         bool
+	ScrollOffset     int
+	FeedbackIdx      int
+	ParaIdx          int
+	ColumnWidth      int
+	Layers           []DisplayLayer
+	MentionsByPara   map[int][]linker.Mention
+	Focused          bool
+	SceneIdx         int
+	ActiveDarlings   []core.Darling
+	OtherDarlings    []core.Darling
+	ZenMode          bool
+	Filter           lofi.Mode
+	Filtered         []lofi.Result
+	HasSelectedRange bool
+	SelectedRange    [2]int
+	CanvasSel        canvasDragState
 }
 
 // SplitRewriteWidths computes left and right pane widths for dual-pane rewrite mode.
@@ -437,6 +440,11 @@ func renderRefProseBody(
 	bodyLines, spans, activePara, scrollItems := buildRefProseContent(pal, opts, diffRes, proseWidth)
 
 	hasParas := opts.Resolved.HasScene && len(opts.Resolved.Scene.Paragraphs) > 0
+	if hasParas {
+		bodyLines = highlightCanvasSelectionLines(
+			pal, bodyLines, 0, proseGutterWidth, proseWidth, opts.CanvasSel, canvasSurfaceReference,
+		)
+	}
 	availLines := bodyH
 	showScrollFooter := false
 	if !opts.ZenMode && len(bodyLines) > bodyH && bodyH > 1 && hasParas {
@@ -493,9 +501,11 @@ func buildRefProseContent(
 
 	activePara := clampIndex(opts.ParaIdx, len(paras))
 	buildOpts := proseBuildOpts{
-		Paragraphs: paras,
-		ActiveIdx:  activePara,
-		ProseWidth: proseWidth,
+		Paragraphs:       paras,
+		ActiveIdx:        activePara,
+		ProseWidth:       proseWidth,
+		HasSelectedRange: opts.HasSelectedRange,
+		SelectedRange:    opts.SelectedRange,
 	}
 	switch {
 	case opts.Filter.Active():

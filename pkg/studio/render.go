@@ -202,6 +202,9 @@ type ViewState struct {
 	ShowFullHelp         bool
 	Layers               []DisplayLayer
 	QuickReview          bool
+	VisualActive         bool
+	VisualAnchorPara     int
+	CanvasSel            canvasDragState
 	ZenMode              bool
 	SpineOpen            bool
 	OutlineCorkboard     bool
@@ -392,6 +395,8 @@ func effectiveStudioMode(st ViewState) StudioMode {
 		return ModeCommand
 	case st.QuickReview && st.View == ViewManuscript:
 		return ModeReview
+	case st.VisualActive && (st.View == ViewManuscript || st.View == ViewReference):
+		return ModeVisual
 	case st.Mode != ModeNormal:
 		return st.Mode
 	default:
@@ -416,6 +421,8 @@ func renderModePill(pal studioPalette, mode StudioMode) string {
 		return pal.reviewActive.Render(label)
 	case ModeCommand:
 		return pal.widthBadge.Render(label)
+	case ModeVisual:
+		return pal.layerOn.Render(label)
 	case ModeNormal:
 		return pal.brand.Render(label)
 	default:
@@ -603,25 +610,36 @@ func refOptsFromState(snap *DataSnapshot, st ViewState, focused bool) RefPaneRen
 			mentionsByPara = resolveBaselineMentions(snap.Graph, nil, resolved.Scene.Paragraphs)
 		}
 	}
+	var selRange [2]int
+	hasSelRange := false
+	if focused && st.RefTab == RefTabProse && resolved.HasScene {
+		if s, e, ok := visualSelectionRange(st, true, len(resolved.Scene.Paragraphs)); ok {
+			selRange = [2]int{s, e}
+			hasSelRange = true
+		}
+	}
 	return RefPaneRenderOpts{
-		Tab:            st.RefTab,
-		Resolved:       resolved,
-		LivePlain:      activeLivePlain(snap, st),
-		ZenMode:        st.ZenMode,
-		DiffEnabled:    st.RefDiff,
-		AutoSync:       st.RefAutoSync,
-		ScrollOffset:   st.RefScrollOffset,
-		FeedbackIdx:    st.RefFeedbackIdx,
-		ParaIdx:        st.RefParaIdx,
-		ColumnWidth:    st.ColumnWidth,
-		Layers:         st.Layers,
-		MentionsByPara: mentionsByPara,
-		Filter:         st.RefFilter,
-		Filtered:       st.RefFiltered,
-		Focused:        focused,
-		SceneIdx:       st.SceneIdx,
-		ActiveDarlings: activeDarlings,
-		OtherDarlings:  otherDarlings,
+		Tab:              st.RefTab,
+		Resolved:         resolved,
+		LivePlain:        activeLivePlain(snap, st),
+		ZenMode:          st.ZenMode,
+		DiffEnabled:      st.RefDiff,
+		AutoSync:         st.RefAutoSync,
+		ScrollOffset:     st.RefScrollOffset,
+		FeedbackIdx:      st.RefFeedbackIdx,
+		ParaIdx:          st.RefParaIdx,
+		ColumnWidth:      st.ColumnWidth,
+		Layers:           st.Layers,
+		MentionsByPara:   mentionsByPara,
+		Filter:           st.RefFilter,
+		Filtered:         st.RefFiltered,
+		Focused:          focused,
+		SceneIdx:         st.SceneIdx,
+		ActiveDarlings:   activeDarlings,
+		OtherDarlings:    otherDarlings,
+		HasSelectedRange: hasSelRange,
+		SelectedRange:    selRange,
+		CanvasSel:        st.CanvasSel,
 	}
 }
 
@@ -704,6 +722,17 @@ func centerColumnBlock(block string, colWidth, termWidth int) string {
 	}
 	aligned := lipgloss.PlaceHorizontal(colWidth, lipgloss.Left, block)
 	return lipgloss.PlaceHorizontal(termWidth, lipgloss.Center, aligned)
+}
+
+func centerBlockLeftPad(termWidth, colWidth int) int {
+	if termWidth <= colWidth+1 {
+		return 0
+	}
+	sample := lipgloss.PlaceHorizontal(termWidth, lipgloss.Center, strings.Repeat("x", max(1, colWidth)))
+	if idx := strings.IndexByte(sample, 'x'); idx >= 0 {
+		return idx
+	}
+	return centeredSpanLeftPad(termWidth, colWidth)
 }
 
 func renderTopBar(pal studioPalette, title string, snap *DataSnapshot, st ViewState, width int) string {
@@ -942,7 +971,7 @@ func formatCompactWords(words int) string {
 func shouldShowOnboardingTip(st ViewState) bool {
 	return st.ShowOnboardingTip && effectiveKeymapPreset(st) == KeymapPresetModal &&
 		!st.ShowFullHelp && !st.PaletteOpen && !st.AssetPreviewOpen && len(st.LeaderPrefix) == 0 &&
-		st.EditMode == EditNone && st.PromptMode == PromptNone && !st.QuickReview &&
+		st.EditMode == EditNone && st.PromptMode == PromptNone && !st.QuickReview && !st.VisualActive &&
 		!st.JumpInputActive && !st.SearchInputActive && !st.BibleFilterActive
 }
 
@@ -999,14 +1028,7 @@ func renderFooterContent(
 		return fullWidthRow(left, right, width)
 	}
 	if st.EditMode != EditNone && !st.DraftPaused {
-		left := modePill + " " + pal.sectionHdr.Render("EDIT MODE: "+nonEmpty(st.EditorTitle, "Draft"))
-		rightText := "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Cancel"
-		if isSceneRewriteMode(st.EditMode) {
-			rightText = "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Pause"
-		} else if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
-			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
-		}
-		return fullWidthRow(left, pal.muted.Render(rightText), width)
+		return renderInsertFooterRow(pal, st, modePill, width)
 	}
 	if st.DraftPaused && st.EditorDirty {
 		modePill = modePill + " " + pal.tagSlow.Render(modifiedPillText)
@@ -1015,6 +1037,9 @@ func renderFooterContent(
 		return row
 	}
 	right := renderFooterRight(pal, snap, st)
+	if st.VisualActive && (st.View == ViewManuscript || st.View == ViewReference) && !st.ShowFullHelp {
+		return renderVisualFooterRow(pal, st, modePill, right, width)
+	}
 	if st.QuickReview && st.View == ViewManuscript && !st.ShowFullHelp {
 		left := modePill + " " + pal.sectionHdr.Render("QUICK REVIEW") + " " +
 			pal.muted.Render(quickReviewFooterHint(st))
@@ -1030,6 +1055,32 @@ func renderFooterContent(
 	pal.help.SetWidth(avail)
 	helpText := pal.help.View(km)
 	return fullWidthRow(modePill+" "+helpText, right, width)
+}
+
+func renderInsertFooterRow(pal studioPalette, st ViewState, modePill string, width int) string {
+	left := modePill + " " + pal.sectionHdr.Render("EDIT MODE: "+nonEmpty(st.EditorTitle, "Draft"))
+	hintText := "Shift+arrows:sel  Ctrl+C/X/V:clip  Ctrl+Z/Y:undo  Ctrl+S:save  Esc:cancel"
+	if isSceneRewriteMode(st.EditMode) {
+		hintText = "Shift+arrows:sel  Ctrl+C/X/V:clip  Ctrl+Z/Y:undo  Ctrl+S:save  Esc:pause"
+	} else if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
+		hintText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
+	}
+	if st.StatusBanner != "" {
+		right := pal.followOn.Render("● " + st.StatusBanner)
+		return fullWidthRow(left+"  "+pal.muted.Render(hintText), right, width)
+	}
+	return fullWidthRow(left, pal.muted.Render(hintText), width)
+}
+
+func renderVisualFooterRow(pal studioPalette, st ViewState, modePill, right string, width int) string {
+	isRefVisual := st.View == ViewReference ||
+		(st.View == ViewManuscript && isSplitLayoutActive(st, width) && st.FocusPane == PaneLeft)
+	hint := "j/k:extend  y:copy  Y:scene  d/x:cut  p/P:replace  Esc/V:exit"
+	if isRefVisual {
+		hint = "j/k:extend  y:copy  Y:scene  Esc/V:exit"
+	}
+	left := modePill + " " + pal.muted.Render(hint)
+	return fullWidthRow(left, right, width)
 }
 
 func renderFooterInputPrompt(
@@ -1228,6 +1279,7 @@ func buildModalCheatsheetModes(pal studioPalette, km studioKeyMap) []string {
 		pal.sectionHdr.Render("Modes"),
 		formatCheatsheetModeLine(pal, ModeNormal, strings.Join(normalParts, " · ")),
 		formatCheatsheetModeLine(pal, ModeInsert, editKey+" edit · o/O ¶ · Ctrl+S · Esc"),
+		formatCheatsheetModeLine(pal, ModeVisual, "V range · y copy · d/x cut · p/P paste · Esc"),
 		formatCheatsheetModeLine(pal, ModeReview, reviewKey+" mode · s/u/y tag · x clear"),
 		formatCheatsheetModeLine(pal, ModeCommand, cmdKey+" cmd/jump · "+searchKey+" search · "+paletteKey+" palette"),
 	}
@@ -1883,6 +1935,14 @@ func buildManuscriptViewportWithSpans(
 	return vp, totalLines, availLines, leftPad, sideAnnotations, spans
 }
 
+func manuscriptProseWidth(colWidth int, zenMode, sideAnnotations bool) int {
+	proseWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
+	if !zenMode && !sideAnnotations {
+		proseWidth = max(minProseWidth-proseGutterWidth-scrollbarGutter, proseWidth-scrollbarGutter)
+	}
+	return proseWidth
+}
+
 func buildManuscriptViewportWithLayout(
 	pal studioPalette,
 	sv SceneViewData,
@@ -1890,10 +1950,7 @@ func buildManuscriptViewportWithLayout(
 	colWidth, innerHeight, headerLines, drawerLines, rightMargin int,
 	sideAnnotations bool,
 ) (viewport.Model, int, int, []paraLineSpan) {
-	proseWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
-	if !st.ZenMode && !sideAnnotations {
-		proseWidth = max(minProseWidth-proseGutterWidth-scrollbarGutter, proseWidth-scrollbarGutter)
-	}
+	proseWidth := manuscriptProseWidth(colWidth, st.ZenMode, sideAnnotations)
 	allLines, activeStart, activeEnd, spans := buildManuscriptProseLines(
 		pal, sv, st, proseWidth, colWidth, rightMargin, sideAnnotations,
 	)
@@ -1915,6 +1972,9 @@ func buildManuscriptViewportWithLayout(
 	)
 	vp.SoftWrap = false
 	vp.FillHeight = false
+	allLines = highlightCanvasSelectionLines(
+		pal, allLines, 0, proseGutterWidth, proseWidth, st.CanvasSel, canvasSurfaceManuscript,
+	)
 	vp.SetContentLines(allLines)
 
 	yOffset := clampRange(st.ScrollOffset, 0, max(0, len(allLines)-availLines))
@@ -1975,13 +2035,18 @@ func buildManuscriptProseLines(
 		return nil, 0, 0, nil
 	}
 	pCursor := clampIndex(st.ParaIdx, len(sv.Scene.Paragraphs))
+	selStart, selEnd, hasSel := visualSelectionRange(st, false, len(sv.Scene.Paragraphs))
+	if hasSel && isSplitLayoutActive(st, st.Width) && st.FocusPane == PaneLeft {
+		hasSel = false
+	}
 	var allLines []string
 	spans := make([]paraLineSpan, 0, len(sv.Scene.Paragraphs))
 	activeStart, activeEnd := 0, 0
 	for i, p := range sv.Scene.Paragraphs {
 		active := i == pCursor
+		selected := hasSel && i >= selStart && i <= selEnd
 		block := strings.TrimRight(
-			renderManuscriptPara(pal, sv, p, active, st, proseWidth, sideAnnotations), "\n",
+			renderManuscriptPara(pal, sv, p, active, selected, st, proseWidth, sideAnnotations), "\n",
 		)
 		pLines := strings.Split(block, "\n")
 		if sideAnnotations {
@@ -2142,6 +2207,7 @@ func renderManuscriptPara(
 	sv SceneViewData,
 	p core.Paragraph,
 	active bool,
+	selected bool,
 	st ViewState,
 	proseWidth int,
 	sideAnnotations bool,
@@ -2157,6 +2223,7 @@ func renderManuscriptPara(
 	pLines := renderProseParagraphBlock(pal, proseBlockOpts{
 		Paragraph:     p,
 		Active:        active,
+		Selected:      selected,
 		ProseWidth:    proseWidth,
 		Mentions:      mentions,
 		HighlightText: highlight,
@@ -2676,6 +2743,9 @@ func buildBibleViewport(
 	innerWidth := max(minProseWidth-proseGutterWidth, colWidth-proseGutterWidth)
 	contentWidth := max(minProseWidth-cardBorderPad-scrollbarGutter, innerWidth-cardBorderPad-scrollbarGutter)
 	lines := buildBibleFormLines(pal, snap, st, n, contentWidth)
+	lines = highlightCanvasSelectionLines(
+		pal, lines, 0, 0, contentWidth, st.CanvasSel, canvasSurfaceBible,
+	)
 	availLines := maxCardLines
 	if len(lines) > maxCardLines {
 		availLines = max(minBibleViewportLines, maxCardLines-1)

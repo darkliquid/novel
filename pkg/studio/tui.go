@@ -80,6 +80,11 @@ type Model struct {
 	paletteDynamic        []PaletteEntry
 	editor                textarea.Model
 	editorOriginal        string
+	editorSel             editorSelection
+	editorUndo            editorUndoStack
+	editorMouseDragging   bool
+	pendingCanvasClick    *tea.MouseClickMsg
+	pendingCanvasRect     canvasSurfaceRect
 	draftSceneID          string
 	confirmEscSingle      bool
 	confirmDiscard        bool
@@ -98,6 +103,8 @@ type Model struct {
 	activeLeaseToken      string
 	sessionSnapTaken      bool
 	media                 *mediaCache
+	clipboard             ClipboardProvider
+	manuscriptUndo        manuscriptUndoStack
 }
 
 func resolveModelPreset(snap *DataSnapshot, opts Options) string {
@@ -229,6 +236,7 @@ func NewModel(snap *DataSnapshot, opts Options) *Model {
 		keys:             km,
 		lofiCache:        lofi.NewCacheWithSummarizer(resolveModelBeatsSummarizer(snap, opts)),
 		media:            newMediaCache(os.Getenv("TMUX") != ""),
+		clipboard:        newHybridClipboard(),
 		state: ViewState{
 			View:              view,
 			Mode:              ModeNormal,
@@ -299,6 +307,22 @@ func (m *Model) State() ViewState {
 	return m.state
 }
 
+// SetClipboard overrides the model's clipboard provider (used for isolated testing).
+func (m *Model) SetClipboard(p ClipboardProvider) {
+	if p == nil {
+		m.clipboard = newHybridClipboard()
+		return
+	}
+	m.clipboard = p
+}
+
+func (m *Model) activeClipboard() ClipboardProvider {
+	if m.clipboard == nil {
+		m.clipboard = newHybridClipboard()
+	}
+	return m.clipboard
+}
+
 // Init starts the periodic file/focus synchronization ticker.
 func (m *Model) Init() tea.Cmd {
 	return batchNonNilCmds(scheduleTick(), m.syncAssetPreviews())
@@ -314,6 +338,7 @@ func scheduleTick() tea.Cmd {
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch ev := msg.(type) {
 	case tea.WindowSizeMsg:
+		m.clearCanvasSelection()
 		m.state.Width = ev.Width
 		m.state.Height = ev.Height
 		if m.state.SplitOpen && ev.Width < minSplitWidth {
@@ -344,22 +369,128 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, scheduleTick()
 	case tea.MouseClickMsg:
 		return m.handleMouseClick(ev)
+	case tea.MouseMotionMsg:
+		return m.handleMouseMotion(ev)
+	case tea.MouseReleaseMsg:
+		return m.handleMouseRelease(ev)
 	case tea.MouseWheelMsg:
 		return m.handleMouseWheelMsg(ev)
+	case tea.PasteMsg:
+		return m.handlePasteMsg(ev)
 	case tea.KeyPressMsg:
 		return m.handleKey(ev)
 	default:
-		if m.state.PaletteOpen {
-			var cmd tea.Cmd
-			m.paletteInput, cmd = m.paletteInput.Update(msg)
-			m.state.PaletteView = m.paletteInput.View()
-			return m, cmd
-		}
-		if m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet {
-			return m, m.updateActiveFormMsg(msg)
-		}
+		return m, m.forwardAuxMsgToFocusedInput(msg)
 	}
-	return m, nil
+}
+
+func (m *Model) handlePasteMsg(ev tea.PasteMsg) (tea.Model, tea.Cmd) {
+	clean := sanitizeClipboardText(ev.Content)
+	if clean == "" {
+		return m, nil
+	}
+	paste := tea.PasteMsg{Content: clean}
+	switch {
+	case m.state.PaletteOpen:
+		prevQuery := m.paletteInput.Value()
+		var cmd tea.Cmd
+		m.paletteInput, cmd = m.paletteInput.Update(paste)
+		if m.paletteInput.Value() != prevQuery {
+			m.state.PaletteIdx = 0
+		}
+		m.refreshPaletteEntries()
+		return m, cmd
+	case m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet:
+		return m, m.updateActiveFormMsg(paste)
+	case isManuscriptEditMode(m.state.EditMode) && !m.state.DraftPaused:
+		m.insertEditorPastedText(clean)
+		return m, nil
+	case m.state.PromptMode != PromptNone:
+		var cmd tea.Cmd
+		m.promptInput, cmd = m.promptInput.Update(paste)
+		m.state.PromptView = m.promptInput.View()
+		return m, cmd
+	case m.bibleFilterInput.Focused():
+		var cmd tea.Cmd
+		m.bibleFilterInput, cmd = m.bibleFilterInput.Update(paste)
+		m.syncBibleFilterState()
+		m.snapToFirstFilteredNote()
+		return m, batchNonNilCmds(cmd, m.syncAssetPreviews())
+	case m.searchInput.Focused():
+		var cmd tea.Cmd
+		m.searchInput, cmd = m.searchInput.Update(paste)
+		m.state.SearchIdx = 0
+		m.syncSearchState()
+		return m, cmd
+	case m.jumpInput.Focused():
+		var cmd tea.Cmd
+		m.jumpInput, cmd = m.jumpInput.Update(paste)
+		m.syncJumpState()
+		return m, cmd
+	default:
+		if m.state.View == ViewManuscript && !m.isRefPaneFocused() &&
+			!m.state.AssetPreviewOpen && !m.confirmDiscard &&
+			!m.isReviewMode() && !m.state.ShowFullHelp &&
+			len(m.state.LeaderPrefix) == 0 && m.state.EditMode == EditNone {
+			return m, m.pasteTextIntoManuscript(clean, false)
+		}
+		return m, nil
+	}
+}
+
+func (m *Model) forwardAuxMsgToFocusedInput(msg tea.Msg) tea.Cmd {
+	switch {
+	case m.state.PaletteOpen:
+		prevQuery := m.paletteInput.Value()
+		var cmd tea.Cmd
+		m.paletteInput, cmd = m.paletteInput.Update(msg)
+		if m.paletteInput.Value() != prevQuery {
+			m.state.PaletteIdx = 0
+			m.refreshPaletteEntries()
+		} else {
+			m.state.PaletteView = m.paletteInput.View()
+		}
+		return cmd
+	case m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet:
+		return m.updateActiveFormMsg(msg)
+	case isManuscriptEditMode(m.state.EditMode) && !m.state.DraftPaused && m.editor.Focused():
+		prev := m.editor.Value()
+		var cmd tea.Cmd
+		m.editor, cmd = m.editor.Update(msg)
+		if m.editor.Value() != prev {
+			m.updateEditorLivePreview()
+		} else {
+			m.state.EditorView = m.renderActiveEditorView()
+		}
+		return cmd
+	case m.state.PromptMode != PromptNone && m.promptInput.Focused():
+		var cmd tea.Cmd
+		m.promptInput, cmd = m.promptInput.Update(msg)
+		m.state.PromptView = m.promptInput.View()
+		return cmd
+	case m.bibleFilterInput.Focused():
+		prevFilter := m.bibleFilterInput.Value()
+		var cmd tea.Cmd
+		m.bibleFilterInput, cmd = m.bibleFilterInput.Update(msg)
+		m.syncBibleFilterState()
+		if m.bibleFilterInput.Value() != prevFilter {
+			m.snapToFirstFilteredNote()
+			return batchNonNilCmds(cmd, m.syncAssetPreviews())
+		}
+		return cmd
+	case m.searchInput.Focused():
+		var cmd tea.Cmd
+		m.searchInput, cmd = m.searchInput.Update(msg)
+		m.syncSearchState()
+		return cmd
+	case m.jumpInput.Focused():
+		var cmd tea.Cmd
+		m.jumpInput, cmd = m.jumpInput.Update(msg)
+		m.syncJumpState()
+		return cmd
+	default:
+		return nil
+	}
 }
 
 // View returns the Bubble Tea v2 View rendered from the current DataSnapshot and ViewState.
@@ -418,6 +549,10 @@ func (m *Model) isReviewMode() bool {
 	return m.state.QuickReview && m.state.View == ViewManuscript
 }
 
+func (m *Model) isVisualMode() bool {
+	return m.state.VisualActive && (m.state.View == ViewManuscript || m.state.View == ViewReference)
+}
+
 func (m *Model) hasActiveSingleLineInput() bool {
 	return m.state.PromptMode != PromptNone ||
 		m.bibleFilterInput.Focused() ||
@@ -435,16 +570,20 @@ func (m *Model) syncMode() {
 		m.state.Mode = ModeCommand
 	case m.isReviewMode():
 		m.state.Mode = ModeReview
+	case m.isVisualMode():
+		m.state.Mode = ModeVisual
 	default:
 		m.state.Mode = ModeNormal
 	}
 }
 
 func (m *Model) openCommandPalette() tea.Cmd {
+	m.editorMouseDragging = false
+	m.clearCanvasSelection()
 	m.palettePrevMode = effectiveStudioMode(m.state)
 	if isManuscriptEditMode(m.state.EditMode) && m.editor.Focused() {
 		m.editor.Blur()
-		m.state.EditorView = m.editor.View()
+		m.state.EditorView = m.renderActiveEditorView()
 	}
 	m.state.LeaderPrefix = nil
 	m.state.ShowOnboardingTip = false
@@ -510,7 +649,7 @@ func (m *Model) closeCommandPalette(restoreFocus bool) tea.Cmd {
 	if restoreFocus && m.state.Mode == ModeInsert && m.state.EditMode != EditNone &&
 		!m.state.DraftPaused && isManuscriptEditMode(m.state.EditMode) {
 		cmd := m.editor.Focus()
-		m.state.EditorView = m.editor.View()
+		m.state.EditorView = m.renderActiveEditorView()
 		return cmd
 	}
 	return nil
@@ -546,7 +685,7 @@ func (m *Model) runSelectedPaletteEntry() tea.Cmd {
 	if m.state.Mode == ModeInsert && !m.state.DraftPaused &&
 		isManuscriptEditMode(m.state.EditMode) && !m.editor.Focused() {
 		focusCmd := m.editor.Focus()
-		m.state.EditorView = m.editor.View()
+		m.state.EditorView = m.renderActiveEditorView()
 		return tea.Batch(actionCmd, focusCmd)
 	}
 	return actionCmd
@@ -626,6 +765,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.syncMode()
 		return m, cmd
 	}
+	if m.isVisualMode() {
+		cmd := m.handleVisualModeKey(msg)
+		m.syncMode()
+		return m, cmd
+	}
 	cmd, handled := m.handleNormalKey(msg)
 	if !handled {
 		if hint, ok := m.keys.RetiredClassicHint(msg.String()); ok {
@@ -661,6 +805,7 @@ func (m *Model) handleSingleLineInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cm
 func (m *Model) shouldStartLeader(msg tea.KeyPressMsg) bool {
 	return m.keys.LeaderKey != "" &&
 		!m.isReviewMode() &&
+		!m.isVisualMode() &&
 		normalizeKeyToken(msg.String()) == m.keys.LeaderKey &&
 		m.keys.HasLeaderPrefix([]string{m.keys.LeaderKey})
 }
@@ -718,6 +863,7 @@ func (m *Model) handleReviewModeKey(msg tea.KeyPressMsg) tea.Cmd {
 func (m *Model) handleReviewTagOrCommentKey(keyStr string) (tea.Cmd, bool) {
 	switch {
 	case keyStr == keyNameEsc || m.keys.MatchesDirect(actionEnterReview, keyStr):
+		m.clearCanvasSelection()
 		m.state.QuickReview = false
 		m.state.Mode = ModeNormal
 		m.state.StatusBanner = "quick review OFF"
@@ -750,6 +896,11 @@ func (m *Model) handleReviewTagOrCommentKey(keyStr string) (tea.Cmd, bool) {
 }
 
 func (m *Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if normalizeKeyToken(msg.String()) == keyNameEsc &&
+		(m.state.CanvasSel.active || m.pendingCanvasClick != nil) {
+		m.clearCanvasSelection()
+		return nil, true
+	}
 	if m.keys.Preset == KeymapPresetModal && normalizeKeyToken(msg.String()) == "p" && m.canPreviewAssetWithP() {
 		return m.openAssetLightbox(), true
 	}
@@ -827,14 +978,21 @@ func (m *Model) executeRewriteAction(id string) (tea.Cmd, bool) {
 	switch id {
 	case actionFocusLeft:
 		if isSplitLayoutActive(m.state, m.state.Width) {
+			if m.state.FocusPane != PaneLeft {
+				m.exitVisualMode()
+			}
 			m.state.FocusPane = PaneLeft
 		}
 	case actionFocusRight:
 		if isSplitLayoutActive(m.state, m.state.Width) {
+			if m.state.FocusPane != PaneRight {
+				m.exitVisualMode()
+			}
 			m.state.FocusPane = PaneRight
 		}
 	case actionTogglePaneFocus:
 		if m.state.View == ViewManuscript && isSplitLayoutActive(m.state, m.state.Width) {
+			m.exitVisualMode()
 			if m.state.FocusPane == PaneLeft {
 				m.state.FocusPane = PaneRight
 			} else {
@@ -896,6 +1054,8 @@ func (m *Model) executeLayerOrToggleAction(id string) bool {
 	case actionToggleZen:
 		m.toggleZenMode()
 	case actionToggleSpine:
+		m.clearCanvasSelection()
+		m.exitVisualMode()
 		m.state.SpineOpen = !m.state.SpineOpen
 		if m.state.SpineOpen && m.state.SplitOpen {
 			m.state.SplitOpen = false
@@ -921,6 +1081,7 @@ func (m *Model) executeLayerOrToggleAction(id string) bool {
 		if m.state.View == ViewStats {
 			m.state.StatsExpandChaps = !m.state.StatsExpandChaps
 		} else {
+			m.clearCanvasSelection()
 			m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
 		}
 	case actionToggleCorkboard:
@@ -1015,6 +1176,32 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 		m.broadcastFocus()
 		return nil, true
 	default:
+		return m.executeClipboardOrUndoAction(id)
+	}
+}
+
+func (m *Model) executeClipboardOrUndoAction(id string) (tea.Cmd, bool) {
+	switch id {
+	case actionEnterVisual:
+		m.enterOrToggleVisualMode()
+		return nil, true
+	case actionYankPara:
+		return m.yankActiveSelection(), true
+	case actionYankScene:
+		return m.yankActiveSceneOrNote(), true
+	case actionCutPara:
+		return m.cutActiveSelection(), true
+	case actionPasteBelow:
+		return m.pasteIntoManuscript(false), true
+	case actionPasteAbove:
+		return m.pasteIntoManuscript(true), true
+	case actionUndoEdit:
+		m.undoManuscriptEdit()
+		return nil, true
+	case actionRedoEdit:
+		m.redoManuscriptEdit()
+		return nil, true
+	default:
 		return nil, false
 	}
 }
@@ -1088,6 +1275,8 @@ func movementForActionID(id string) (int, moveScope, bool) {
 }
 
 func (m *Model) setView(v ViewMode) {
+	m.clearCanvasSelection()
+	m.exitVisualMode()
 	m.state.View = v
 	if v != ViewManuscript {
 		m.state.QuickReview = false
@@ -1127,6 +1316,7 @@ func (m *Model) afterViewChange() {
 }
 
 func (m *Model) toggleDisplayLayer(layer DisplayLayer) {
+	m.clearCanvasSelection()
 	m.state.Layers = ToggleLayer(m.state.Layers, layer)
 	if layer == LayerLint && HasLayer(m.state.Layers, LayerLint) && m.snap != nil {
 		m.snap.EnsureLint(m.state.SceneIdx)
@@ -1140,6 +1330,7 @@ func (m *Model) toggleDisplayLayer(layer DisplayLayer) {
 }
 
 func (m *Model) applyWidthChange() {
+	m.clearCanvasSelection()
 	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
 	m.realignOrClampRefScroll()
 	m.keepManuscriptCursorVisible()
@@ -1207,6 +1398,7 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case m.state.View == ViewBible && key.Matches(msg, m.keys.FilterBible, m.keys.Search):
 		return m.beginBibleFilterPrompt(), true
 	case m.state.View == ViewBible && key.Matches(msg, m.keys.ToggleLinks):
+		m.clearCanvasSelection()
 		m.state.BibleLinksExpanded = !m.state.BibleLinksExpanded
 		return nil, true
 	case m.state.View == ViewStats && key.Matches(msg, m.keys.ToggleLinks):
@@ -1237,6 +1429,31 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return m.handleLayoutAndScrollKey(msg)
 }
 
+func (m *Model) handleClipboardAndUndoKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	inLiveManuscript := m.state.View == ViewManuscript && !m.isRefPaneFocused()
+	switch {
+	case key.Matches(msg, m.keys.EnterVisual):
+		return m.executeActionID(actionEnterVisual), true
+	case key.Matches(msg, m.keys.YankPara) && (inLiveManuscript || m.state.View == ViewBible):
+		return m.executeActionID(actionYankPara), true
+	case key.Matches(msg, m.keys.YankScene) &&
+		(m.state.View == ViewManuscript || m.state.View == ViewReference || m.state.View == ViewBible):
+		return m.executeActionID(actionYankScene), true
+	case key.Matches(msg, m.keys.CutPara) && inLiveManuscript:
+		return m.executeActionID(actionCutPara), true
+	case key.Matches(msg, m.keys.PasteBelow) && inLiveManuscript:
+		return m.executeActionID(actionPasteBelow), true
+	case key.Matches(msg, m.keys.PasteAbove) && inLiveManuscript:
+		return m.executeActionID(actionPasteAbove), true
+	case key.Matches(msg, m.keys.UndoEdit) && inLiveManuscript:
+		return m.executeActionID(actionUndoEdit), true
+	case key.Matches(msg, m.keys.RedoEdit) && inLiveManuscript:
+		return m.executeActionID(actionRedoEdit), true
+	default:
+		return nil, false
+	}
+}
+
 func (m *Model) stepTaggedParagraph(dir int, filterTag core.ReviewTag) {
 	scIdx, pIdx, tag, ok := m.snap.NextTaggedParagraph(m.state.SceneIdx, m.state.ParaIdx, dir, filterTag)
 	if !ok {
@@ -1258,6 +1475,7 @@ func (m *Model) stepTaggedParagraph(dir int, filterTag core.ReviewTag) {
 }
 
 func (m *Model) toggleZenMode() {
+	m.clearCanvasSelection()
 	m.state.ZenMode = !m.state.ZenMode
 	if m.state.ZenMode {
 		zenKey := nonEmpty(m.keys.DisplayShortcut(actionToggleZen), ":zen")
@@ -1273,6 +1491,9 @@ func (m *Model) toggleZenMode() {
 }
 
 func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if cmd, handled := m.handleClipboardAndUndoKey(msg); handled {
+		return cmd, true
+	}
 	switch {
 	case m.state.View == ViewManuscript && isSplitLayoutActive(m.state, m.state.Width) &&
 		key.Matches(msg, m.keys.TogglePaneFocus):
@@ -1444,6 +1665,7 @@ func (m *Model) syncBibleFilterState() {
 func (m *Model) snapToFirstFilteredNote() {
 	filtered := m.snap.FilterNoteIndices(m.state.BibleFilter)
 	if len(filtered) > 0 && !slices.Contains(filtered, m.state.NoteIdx) {
+		m.clearCanvasSelection()
 		m.state.NoteIdx = filtered[0]
 		m.state.BibleLinkIdx = 0
 		m.state.BibleScrollOffset = 0
@@ -1451,6 +1673,7 @@ func (m *Model) snapToFirstFilteredNote() {
 }
 
 func (m *Model) toggleLayerKey(msg tea.KeyPressMsg) {
+	m.clearCanvasSelection()
 	switch {
 	case key.Matches(msg, m.keys.ToggleEntity):
 		m.state.Layers = ToggleLayer(m.state.Layers, LayerEntities)
@@ -1556,6 +1779,7 @@ func (m *Model) moveBibleCursor(delta int, scope moveScope) {
 		return
 	}
 	if scope == scopeSceneEdge || scope == scopeNovelEdge {
+		m.clearCanvasSelection()
 		m.state.NoteIdx = filtered[edgeIndex(delta, len(filtered))]
 		m.state.BibleLinkIdx = 0
 		m.state.BibleScrollOffset = 0
@@ -1563,6 +1787,9 @@ func (m *Model) moveBibleCursor(delta int, scope moveScope) {
 	}
 	curPos := max(0, slices.Index(filtered, m.state.NoteIdx))
 	nextPos := clampIndex(curPos+delta, len(filtered))
+	if filtered[nextPos] != m.state.NoteIdx {
+		m.clearCanvasSelection()
+	}
 	m.state.NoteIdx = filtered[nextPos]
 	m.state.BibleLinkIdx = 0
 	m.state.BibleScrollOffset = 0
@@ -1601,6 +1828,9 @@ func (m *Model) moveOutlineCursor(delta int, scope moveScope) {
 		return
 	}
 	sceneChanged := next != m.state.SceneIdx
+	if sceneChanged {
+		m.clearCanvasSelection()
+	}
 	m.state.OutlineIdx = next
 	m.state.SceneIdx = next
 	m.state.ParaIdx = 0
@@ -1668,6 +1898,7 @@ func (m *Model) stepChapter(delta int) {
 	if len(m.snap.Scenes) == 0 {
 		return
 	}
+	m.exitVisualMode()
 	cur := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	curChap := m.snap.Scenes[cur].ChapterNum
 	if delta > 0 {
@@ -1696,6 +1927,7 @@ func (m *Model) stepAct(delta int) {
 	if len(m.snap.Scenes) == 0 {
 		return
 	}
+	m.exitVisualMode()
 	cur := clampIndex(m.state.SceneIdx, len(m.snap.Scenes))
 	curAct := m.snap.Scenes[cur].ActNum
 	if delta > 0 {
@@ -1751,6 +1983,8 @@ func (m *Model) jumpToSceneIndex(sceneIdx, paraIdx int) bool {
 		m.state.StatusBanner = dirtyRewriteGuardBanner
 		return false
 	}
+	m.clearCanvasSelection()
+	m.exitVisualMode()
 	sceneChanged := idx != m.state.SceneIdx
 	m.state.SceneIdx = idx
 	m.state.OutlineIdx = idx
@@ -1885,6 +2119,29 @@ func colonRewriteActionID(q string) (string, bool) {
 		return actionSaveDraft, true
 	case "q!":
 		return actionDiscardDraft, true
+	default:
+		return colonBufferActionID(q)
+	}
+}
+
+func colonBufferActionID(q string) (string, bool) {
+	switch q {
+	case "visual":
+		return actionEnterVisual, true
+	case "yank":
+		return actionYankPara, true
+	case "yank-scene":
+		return actionYankScene, true
+	case "cut":
+		return actionCutPara, true
+	case "paste":
+		return actionPasteBelow, true
+	case "paste-above":
+		return actionPasteAbove, true
+	case "undo":
+		return actionUndoEdit, true
+	case "redo":
+		return actionRedoEdit, true
 	default:
 		return "", false
 	}
@@ -2078,6 +2335,8 @@ func (m *Model) stepScene(delta int) {
 		m.state.StatusBanner = dirtyRewriteGuardBanner
 		return
 	}
+	m.clearCanvasSelection()
+	m.exitVisualMode()
 	m.state.SceneIdx = next
 	m.state.OutlineIdx = next
 	m.state.ParaIdx = 0
@@ -2215,6 +2474,7 @@ func (m *Model) activateBibleLink() {
 	}
 	target := links[clampIndex(m.state.BibleLinkIdx, len(links))]
 	if idx := m.snap.FindNoteIndex(target.NoteID); idx >= 0 {
+		m.clearCanvasSelection()
 		m.state.NoteHistory = append(m.state.NoteHistory, clampIndex(m.state.NoteIdx, len(m.snap.Notes)))
 		m.state.NoteIdx = idx
 		m.state.BibleLinkIdx = 0
@@ -2243,6 +2503,9 @@ func (m *Model) stepBibleLink(delta int) {
 	if m.snap == nil || len(m.snap.Notes) == 0 {
 		return
 	}
+	if !m.state.BibleLinksExpanded {
+		m.clearCanvasSelection()
+	}
 	m.state.BibleLinksExpanded = true
 	cur := m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))]
 	links := m.snap.LinkedEntitiesForNote(cur.ID)
@@ -2256,6 +2519,7 @@ func (m *Model) popNoteHistory() {
 	if len(m.state.NoteHistory) == 0 {
 		return
 	}
+	m.clearCanvasSelection()
 	last := m.state.NoteHistory[len(m.state.NoteHistory)-1]
 	m.state.NoteHistory = m.state.NoteHistory[:len(m.state.NoteHistory)-1]
 	m.state.NoteIdx = clampIndex(last, len(m.snap.Notes))
@@ -2281,6 +2545,7 @@ func (m *Model) cycleView(delta int) {
 
 // ApplyFocus applies an external FocusState (from MCP or a sibling studio pane) to this pane.
 func (m *Model) ApplyFocus(st FocusState, applyView bool) {
+	m.clearCanvasSelection()
 	prevSceneIdx := m.state.SceneIdx
 	if applyView && st.View != "" && m.state.View != ViewReference {
 		m.state.View = st.View
@@ -2408,6 +2673,7 @@ func (m *Model) syncExternal() bool {
 	}
 	if diskStamp != m.snap.DiskStamp {
 		m.reloadAndRefreshRef(false)
+		m.pruneStaleManuscriptUndo("")
 		changed = true
 	}
 	if !m.state.Follow {
@@ -2472,6 +2738,7 @@ func (m *Model) reloadSnapshot() {
 		return
 	}
 	if fresh.ModSignature != m.snap.ModSignature {
+		m.clearCanvasSelection()
 		m.snap = fresh
 		m.invalidateBaselineMentions(true)
 		m.state.SceneIdx = clampIndex(m.state.SceneIdx, len(fresh.Scenes))
@@ -2968,6 +3235,8 @@ func (m *Model) toggleSplitPane() {
 }
 
 func (m *Model) openSplitPane() {
+	m.clearCanvasSelection()
+	m.exitVisualMode()
 	m.state.View = ViewManuscript
 	if m.state.Width < minSplitWidth {
 		m.state.StatusBanner = fmt.Sprintf("split requires terminal width >= %d", minSplitWidth)
@@ -2983,6 +3252,8 @@ func (m *Model) openSplitPane() {
 }
 
 func (m *Model) closeSplitPane() {
+	m.clearCanvasSelection()
+	m.exitVisualMode()
 	m.state.SplitOpen = false
 	m.state.FocusPane = PaneRight
 	m.configureEditorSize(m.state.Width, m.state.Height, m.state.ColumnWidth)
@@ -2991,6 +3262,7 @@ func (m *Model) closeSplitPane() {
 }
 
 func (m *Model) toggleRefDiff() {
+	m.clearCanvasSelection()
 	m.state.RefDiff = !m.state.RefDiff
 	m.refreshRefMentions()
 	m.refreshRefFiltered()
@@ -3016,6 +3288,7 @@ func (m *Model) setRefFilterFromQuery(raw string) {
 }
 
 func (m *Model) setRefFilter(mode RefFilter) {
+	m.clearCanvasSelection()
 	if mode == "" {
 		mode = RefFilterFull
 	}
@@ -3053,6 +3326,8 @@ func (m *Model) toggleRefAutoSync() {
 }
 
 func (m *Model) cycleRefBaseline(dir int) {
+	m.clearCanvasSelection()
+	m.exitVisualMode()
 	var proj *storage.Project
 	if m.snap != nil {
 		proj = m.snap.Project
@@ -3066,6 +3341,10 @@ func (m *Model) cycleRefBaseline(dir int) {
 }
 
 func (m *Model) setRefTab(tab RefTab) {
+	m.clearCanvasSelection()
+	if tab != RefTabProse {
+		m.exitVisualMode()
+	}
 	m.state.RefTab = tab
 	m.state.RefScrollOffset = 0
 	m.state.StatusBanner = ""
@@ -3082,6 +3361,8 @@ func (m *Model) setRefTab(tab RefTab) {
 }
 
 func (m *Model) executeCompareRef(rawRef string) {
+	m.clearCanvasSelection()
+	m.exitVisualMode()
 	m.state.RefBaseline = ParseBaselineRef(rawRef)
 	if m.state.View == ViewManuscript && !m.state.SplitOpen && m.state.Width >= minSplitWidth {
 		m.state.SplitOpen = true
@@ -3188,6 +3469,7 @@ func (m *Model) currentAssetItems() []core.AssetMeta {
 }
 
 func (m *Model) openAssetLightbox() tea.Cmd {
+	m.clearCanvasSelection()
 	targetID, title, items := m.activeAssetTarget()
 	if len(items) == 0 {
 		m.state.StatusBanner = "No linked assets for active item"

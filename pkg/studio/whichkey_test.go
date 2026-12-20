@@ -1912,3 +1912,271 @@ func verifyLinkAssetPromptEndToEnd(t *testing.T) {
 		t.Fatalf("empty ViewBible inferLinkAssetTarget() = (%q, %v), want (\"\", false)", targetID, ok)
 	}
 }
+
+func TestVisualModeAndClipboardUndoKeymapDefaults(t *testing.T) {
+	t.Parallel()
+
+	// 1. ModeVisual label.
+	if got := ModeVisual.Label(); got != "VISUAL" {
+		t.Fatalf("ModeVisual.Label() = %q, want %q", got, "VISUAL")
+	}
+
+	// 2. All 26 canonical actions exist with expected modal direct bindings, leader sequences,
+	//    classic defaults, categories, commands, and studioKeyMap key.Binding fields.
+	kmModal := NewKeyMapWithPreset(KeymapPresetModal, nil)
+	kmClassic := NewKeyMapWithPreset(KeymapPresetClassic, nil)
+	specs := actionSpecMap()
+
+	clipboardCases := []struct {
+		id         string
+		category   string
+		command    string
+		modalKeys  []string
+		leaderSeq  []string
+		classicDef []string
+		field      []string
+	}{
+		{
+			id:         actionEnterVisual,
+			category:   catEditing,
+			command:    ":visual",
+			modalKeys:  []string{"V"},
+			classicDef: []string{"V"},
+			field:      kmModal.EnterVisual.Keys(),
+		},
+		{
+			id:         actionYankPara,
+			category:   catBuffer,
+			command:    ":yank",
+			modalKeys:  []string{"y"},
+			leaderSeq:  []string{"space", "b", "y"},
+			classicDef: []string{"<leader> b y"},
+			field:      kmModal.YankPara.Keys(),
+		},
+		{
+			id:         actionYankScene,
+			category:   catBuffer,
+			command:    ":yank-scene",
+			modalKeys:  []string{"Y"},
+			leaderSeq:  []string{"space", "b", "Y"},
+			classicDef: []string{"<leader> b Y"},
+			field:      kmModal.YankScene.Keys(),
+		},
+		{
+			id:         actionCutPara,
+			category:   catBuffer,
+			command:    ":cut",
+			modalKeys:  []string{"d", "x"},
+			leaderSeq:  []string{"space", "b", "d"},
+			classicDef: []string{"<leader> b d"},
+			field:      kmModal.CutPara.Keys(),
+		},
+		{
+			id:         actionPasteBelow,
+			category:   catBuffer,
+			command:    ":paste",
+			modalKeys:  []string{"p"},
+			leaderSeq:  []string{"space", "b", "p"},
+			classicDef: []string{"<leader> b p"},
+			field:      kmModal.PasteBelow.Keys(),
+		},
+		{
+			id:         actionPasteAbove,
+			category:   catBuffer,
+			command:    ":paste-above",
+			modalKeys:  []string{"P"},
+			leaderSeq:  []string{"space", "b", "P"},
+			classicDef: []string{"<leader> b P"},
+			field:      kmModal.PasteAbove.Keys(),
+		},
+		{
+			id:         actionUndoEdit,
+			category:   catBuffer,
+			command:    ":undo",
+			modalKeys:  []string{"u"},
+			leaderSeq:  []string{"space", "b", "u"},
+			classicDef: []string{"u"},
+			field:      kmModal.UndoEdit.Keys(),
+		},
+		{
+			id:         actionRedoEdit,
+			category:   catBuffer,
+			command:    ":redo",
+			modalKeys:  []string{"ctrl+r"},
+			leaderSeq:  []string{"space", "b", "R"},
+			classicDef: []string{"ctrl+r"},
+			field:      kmModal.RedoEdit.Keys(),
+		},
+	}
+
+	for _, tc := range clipboardCases {
+		sp, ok := specs[tc.id]
+		if !ok {
+			t.Fatalf("missing canonical action %q", tc.id)
+		}
+		if sp.Category != tc.category {
+			t.Fatalf("action %q category = %q, want %q", tc.id, sp.Category, tc.category)
+		}
+		if sp.Command != tc.command {
+			t.Fatalf("action %q command = %q, want %q", tc.id, sp.Command, tc.command)
+		}
+		for _, k := range tc.modalKeys {
+			if !kmModal.MatchesDirect(tc.id, k) {
+				t.Fatalf("modal %q expected direct match for %q", tc.id, k)
+			}
+		}
+		if !slices.Equal(tc.field, tc.modalKeys) {
+			t.Fatalf("modal field keys for %q = %v, want %v", tc.id, tc.field, tc.modalKeys)
+		}
+		if len(tc.leaderSeq) > 0 {
+			gotAct, ok := kmModal.MatchLeaderSequence(tc.leaderSeq)
+			if !ok || gotAct != tc.id {
+				t.Fatalf("leader sequence %v -> (%q, %v), want (%q, true)", tc.leaderSeq, gotAct, ok, tc.id)
+			}
+		}
+		if !slices.Equal(sp.ClassicDef, tc.classicDef) {
+			t.Fatalf("action %q ClassicDef = %v, want %v", tc.id, sp.ClassicDef, tc.classicDef)
+		}
+	}
+
+	editorCases := []struct {
+		id    string
+		keys  []string
+		field []string
+	}{
+		{actionEditorSelectLeft, []string{"shift+left"}, kmModal.EditorSelectLeft.Keys()},
+		{actionEditorSelectRight, []string{"shift+right"}, kmModal.EditorSelectRight.Keys()},
+		{actionEditorSelectUp, []string{"shift+up"}, kmModal.EditorSelectUp.Keys()},
+		{actionEditorSelectDown, []string{"shift+down"}, kmModal.EditorSelectDown.Keys()},
+		{actionEditorSelectWordLeft, []string{"alt+shift+left"}, kmModal.EditorSelectWordLeft.Keys()},
+		{actionEditorSelectWordRight, []string{"alt+shift+right"}, kmModal.EditorSelectWordRight.Keys()},
+		{actionEditorSelectSentenceLeft, []string{"ctrl+shift+left"}, kmModal.EditorSelectSentenceLeft.Keys()},
+		{actionEditorSelectSentenceRight, []string{"ctrl+shift+right"}, kmModal.EditorSelectSentenceRight.Keys()},
+		{actionEditorSelectParaUp, []string{"ctrl+shift+up"}, kmModal.EditorSelectParaUp.Keys()},
+		{actionEditorSelectParaDown, []string{"ctrl+shift+down"}, kmModal.EditorSelectParaDown.Keys()},
+		{actionEditorSelectLineStart, []string{"shift+home"}, kmModal.EditorSelectLineStart.Keys()},
+		{actionEditorSelectLineEnd, []string{"shift+end"}, kmModal.EditorSelectLineEnd.Keys()},
+		{actionEditorSelectAll, []string{"ctrl+a"}, kmModal.EditorSelectAll.Keys()},
+		{actionEditorCopy, []string{"ctrl+c"}, kmModal.EditorCopy.Keys()},
+		{actionEditorCut, []string{"ctrl+x"}, kmModal.EditorCut.Keys()},
+		{actionEditorPaste, []string{"ctrl+v"}, kmModal.EditorPaste.Keys()},
+		{actionEditorUndo, []string{"ctrl+z"}, kmModal.EditorUndo.Keys()},
+		{actionEditorRedo, []string{"ctrl+y", "ctrl+shift+z"}, kmModal.EditorRedo.Keys()},
+	}
+
+	for _, tc := range editorCases {
+		sp, ok := specs[tc.id]
+		if !ok {
+			t.Fatalf("missing canonical editor action %q", tc.id)
+		}
+		if sp.Category != catEditor {
+			t.Fatalf("action %q category = %q, want %q", tc.id, sp.Category, catEditor)
+		}
+		if !slices.Equal(sp.ModalDefault, tc.keys) || !slices.Equal(sp.ClassicDef, tc.keys) {
+			t.Fatalf("action %q defaults modal=%v classic=%v, want %v", tc.id, sp.ModalDefault, sp.ClassicDef, tc.keys)
+		}
+		for _, k := range tc.keys {
+			if !kmModal.MatchesDirect(tc.id, k) || !kmClassic.MatchesDirect(tc.id, k) {
+				t.Fatalf("expected %q to match direct key %q in both modal and classic", tc.id, k)
+			}
+		}
+		if !slices.Equal(tc.field, tc.keys) {
+			t.Fatalf("modal field keys for %q = %v, want %v", tc.id, tc.field, tc.keys)
+		}
+	}
+
+	// Verify Which-Key labels under <leader> b for all new clipboard/undo leader bindings.
+	bHints := kmModal.LeaderHintsForPrefix([]string{"space", "b"})
+	bLabels := make(map[string]string, len(bHints))
+	for _, h := range bHints {
+		if !h.IsGroup {
+			bLabels[h.Key] = h.Label
+		}
+	}
+	for _, keyTok := range []string{"y", "Y", "d", "p", "P", "u", "R"} {
+		if strings.TrimSpace(bLabels[keyTok]) == "" {
+			t.Fatalf("expected non-empty Which-Key label for <leader> b %s, got %+v", keyTok, bLabels)
+		}
+	}
+
+	// 3. Classic preset retains p/P for prev_scene/prev_chapter and does NOT bind p/P directly to paste.
+	if !kmClassic.MatchesDirect("prev_scene", "p") || !kmClassic.MatchesDirect("prev_chapter", "P") {
+		t.Fatalf("classic preset must retain p/P for prev_scene/prev_chapter")
+	}
+	if kmClassic.MatchesDirect(actionPasteBelow, "p") || kmClassic.MatchesDirect(actionPasteAbove, "P") {
+		t.Fatalf("classic preset must not bind p/P directly to paste_below/paste_above")
+	}
+
+	// 4. MigrateStudioKeybindings on default modal config produces 0 collisions.
+	_, rep := MigrateStudioKeybindings(core.StudioConfig{
+		KeymapPreset: KeymapPresetModal,
+		Keybindings:  DefaultKeybindings(),
+	}, KeymapPresetModal)
+	if len(rep.Collisions) != 0 {
+		t.Fatalf("expected 0 collisions migrating default modal keybindings, got %+v", rep.Collisions)
+	}
+	for _, actionID := range []string{actionYankPara, actionCutPara, actionPasteBelow, actionPasteAbove} {
+		if !isModalNonGlobalAction(actionID) {
+			t.Fatalf("expected isModalNonGlobalAction(%q) = true", actionID)
+		}
+	}
+
+	// 5. editor_* actions are NOT in BuildPaletteEntries.
+	for _, entry := range BuildPaletteEntries(kmModal, nil) {
+		if strings.HasPrefix(entry.ActionID, "editor_") {
+			t.Fatalf("expected editor_* action %q omitted from BuildPaletteEntries", entry.ActionID)
+		}
+	}
+
+	// 6. RenderFrame with VisualActive: true renders "VISUAL" mode pill, and modal cheatsheet includes VISUAL.
+	snap := makeMinimalRenderSnapshot()
+	visualFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:             ViewManuscript,
+		KeymapPreset:     KeymapPresetModal,
+		VisualActive:     true,
+		VisualAnchorPara: 0,
+		Width:            110,
+		Height:           28,
+	}))
+	if !strings.Contains(visualFrame, "VISUAL") {
+		t.Fatalf("expected VISUAL mode pill when VisualActive=true:\n%s", visualFrame)
+	}
+
+	helpFrame := ansi.Strip(RenderFrame(snap, ViewState{
+		View:         ViewManuscript,
+		KeymapPreset: KeymapPresetModal,
+		ShowFullHelp: true,
+		Width:        110,
+		Height:       28,
+	}))
+	if !strings.Contains(helpFrame, "VISUAL") {
+		t.Fatalf("expected VISUAL mode line in modal cheatsheet:\n%s", helpFrame)
+	}
+
+	// 7. effectiveStudioMode() and Model.syncMode() both restrict ModeVisual to Manuscript and Reference views.
+	if got := effectiveStudioMode(ViewState{View: ViewManuscript, VisualActive: true}); got != ModeVisual {
+		t.Fatalf("effectiveStudioMode(Manuscript, VisualActive=true) = %v, want ModeVisual", got)
+	}
+	if got := effectiveStudioMode(ViewState{View: ViewReference, VisualActive: true}); got != ModeVisual {
+		t.Fatalf("effectiveStudioMode(Reference, VisualActive=true) = %v, want ModeVisual", got)
+	}
+	if got := effectiveStudioMode(ViewState{View: ViewBible, VisualActive: true}); got != ModeNormal {
+		t.Fatalf("effectiveStudioMode(Bible, VisualActive=true) = %v, want ModeNormal", got)
+	}
+
+	m := &Model{state: ViewState{View: ViewManuscript, VisualActive: true}}
+	m.syncMode()
+	if m.state.Mode != ModeVisual {
+		t.Fatalf("syncMode() in Manuscript with VisualActive=true: got %v, want ModeVisual", m.state.Mode)
+	}
+	m.state.View = ViewReference
+	m.syncMode()
+	if m.state.Mode != ModeVisual {
+		t.Fatalf("syncMode() in Reference with VisualActive=true: got %v, want ModeVisual", m.state.Mode)
+	}
+	m.state.View = ViewBible
+	m.syncMode()
+	if m.state.Mode != ModeNormal {
+		t.Fatalf("syncMode() in Bible with VisualActive=true: got %v, want ModeNormal", m.state.Mode)
+	}
+}
