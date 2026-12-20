@@ -488,11 +488,18 @@ func (p *Project) LoadChapter(chapterID string, number int) (core.Chapter, error
 		return core.Chapter{}, err
 	}
 
-	// Merge any scene sheet titles.
+	// Merge any scene sheet titles and pad empty scenes tracked by scene sheets.
 	sheets, _ := p.LoadSceneSheets(chapterID)
 	sheetMap := make(map[int]core.SceneSheet, len(sheets))
+	maxSheetScene := 0
 	for _, sh := range sheets {
 		sheetMap[sh.SceneInChap] = sh
+		if sh.SceneInChap > maxSheetScene {
+			maxSheetScene = sh.SceneInChap
+		}
+	}
+	for len(scenes) < maxSheetScene {
+		scenes = append(scenes, newScene(chapterID, number, len(scenes)+1))
 	}
 
 	totalWords := 0
@@ -721,29 +728,171 @@ func (p *Project) SaveSceneSheets(chapterID string, sheets []core.SceneSheet) er
 
 // CreateChapter appends or inserts a new chapter and creates its file.
 func (p *Project) CreateChapter(title string, beforeChapterID string) (string, error) {
-	title, _ = SanitizeText(title)
-	id := "ch-" + shortID()
-	if beforeChapterID == "" {
-		p.Manifest.ChapterOrder = append(p.Manifest.ChapterOrder, id)
-	} else {
+	insertIdx := len(p.Manifest.ChapterOrder)
+	if beforeChapterID != "" {
 		idx := slices.Index(p.Manifest.ChapterOrder, beforeChapterID)
 		if idx < 0 {
 			return "", fmt.Errorf("storage: target chapter %q not found", beforeChapterID)
 		}
-		p.Manifest.ChapterOrder = slices.Insert(p.Manifest.ChapterOrder, idx, id)
+		insertIdx = idx
 	}
-	if title == "" {
-		title = fmt.Sprintf("Chapter %d", len(p.Manifest.ChapterOrder))
+	return p.insertChapterAt(insertIdx, title)
+}
+
+// InsertChapterAfter creates a new empty chapter immediately after afterChapterID
+// (or appends at the end when afterChapterID is empty).
+func (p *Project) InsertChapterAfter(afterChapterID, title string) (string, error) {
+	insertIdx := len(p.Manifest.ChapterOrder)
+	if afterChapterID != "" {
+		idx := slices.Index(p.Manifest.ChapterOrder, afterChapterID)
+		if idx < 0 {
+			return "", fmt.Errorf("storage: target chapter %q not found", afterChapterID)
+		}
+		insertIdx = idx + 1
 	}
-	p.Manifest.ChapterTitles[id] = title
-	p.Manifest.ChapterNotes[id] = ""
+	return p.insertChapterAt(insertIdx, title)
+}
+
+func (p *Project) insertChapterAt(insertIdx int, title string) (string, error) {
+	title, _ = SanitizeText(title)
+	title = strings.TrimSpace(title)
+	id := "ch-" + shortID()
+
 	if err := WriteFileAtomic(p.ChapterPath(id), []byte(""), filePerm); err != nil {
 		return "", err
 	}
+
+	p.Manifest.ChapterOrder = slices.Insert(p.Manifest.ChapterOrder, insertIdx, id)
+	if title == "" {
+		title = fmt.Sprintf("Chapter %d", insertIdx+1)
+	}
+	if p.Manifest.ChapterTitles == nil {
+		p.Manifest.ChapterTitles = map[string]string{}
+	}
+	if p.Manifest.ChapterNotes == nil {
+		p.Manifest.ChapterNotes = map[string]string{}
+	}
+	p.Manifest.ChapterTitles[id] = title
+	p.Manifest.ChapterNotes[id] = ""
 	if err := p.SaveManifest(); err != nil {
 		return "", err
 	}
 	return id, nil
+}
+
+// InsertSceneAfter inserts a new empty scene into chapterID after afterSceneInChap
+// (clamped to 0..len(scenes)), renumbers subsequent scenes and scene sheets, and
+// persists both chapter content and scene sheets.
+func (p *Project) InsertSceneAfter(chapterID string, afterSceneInChap int, title string) (core.Scene, error) {
+	chIdx := slices.Index(p.Manifest.ChapterOrder, chapterID)
+	if chIdx < 0 {
+		return core.Scene{}, fmt.Errorf("storage: chapter %q not found", chapterID)
+	}
+	ch, err := p.LoadChapter(chapterID, chIdx+1)
+	if err != nil {
+		return core.Scene{}, err
+	}
+	sheets, err := p.LoadSceneSheets(chapterID)
+	if err != nil {
+		return core.Scene{}, err
+	}
+	title, _ = SanitizeText(title)
+	title = strings.TrimSpace(title)
+
+	insertIdx := max(0, min(afterSceneInChap, len(ch.Scenes)))
+	inserted := core.Scene{
+		ChapterID:  chapterID,
+		ChapterNum: ch.Number,
+		Title:      title,
+	}
+	scenes := slices.Insert(ch.Scenes, insertIdx, inserted)
+	for i := range scenes {
+		scenes[i].SceneInChap = i + 1
+		scenes[i].ID = sceneID(chapterID, i+1)
+	}
+	if _, err := p.SaveChapter(chapterID, scenes); err != nil {
+		return core.Scene{}, err
+	}
+
+	for i := range sheets {
+		if sheets[i].SceneInChap > insertIdx {
+			sheets[i].SceneInChap++
+			sheets[i].ID = sceneID(chapterID, sheets[i].SceneInChap)
+		}
+	}
+	if title != "" || p.ProseFormat() == core.ProseFormatMarkdown {
+		sheets = append(sheets, core.SceneSheet{
+			ID:          sceneID(chapterID, insertIdx+1),
+			ChapterID:   chapterID,
+			SceneInChap: insertIdx + 1,
+			Title:       title,
+		})
+	}
+	if len(sheets) > 0 {
+		if err := p.SaveSceneSheets(chapterID, sheets); err != nil {
+			return core.Scene{}, err
+		}
+	}
+	return scenes[insertIdx], nil
+}
+
+// RenameChapter updates the display title of an existing chapter and saves book.json.
+func (p *Project) RenameChapter(chapterID, title string) error {
+	if !slices.Contains(p.Manifest.ChapterOrder, chapterID) {
+		return fmt.Errorf("storage: chapter %q not found", chapterID)
+	}
+	title, _ = SanitizeText(title)
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return errors.New("storage: chapter title cannot be empty")
+	}
+	if p.Manifest.ChapterTitles == nil {
+		p.Manifest.ChapterTitles = map[string]string{}
+	}
+	p.Manifest.ChapterTitles[chapterID] = title
+	return p.SaveManifest()
+}
+
+// RenameScene updates or clears the display title of a scene in its scene sheet.
+func (p *Project) RenameScene(chapterID string, sceneInChap int, title string) error {
+	chIdx := slices.Index(p.Manifest.ChapterOrder, chapterID)
+	if chIdx < 0 {
+		return fmt.Errorf("storage: chapter %q not found", chapterID)
+	}
+	ch, err := p.LoadChapter(chapterID, chIdx+1)
+	if err != nil {
+		return err
+	}
+	if sceneInChap < 1 || sceneInChap > len(ch.Scenes) {
+		return fmt.Errorf("storage: scene #%d out of range (1..%d)", sceneInChap, len(ch.Scenes))
+	}
+	title, _ = SanitizeText(title)
+	title = strings.TrimSpace(title)
+
+	sheets, err := p.LoadSceneSheets(chapterID)
+	if err != nil {
+		return err
+	}
+	updated := false
+	for i := range sheets {
+		if sheets[i].SceneInChap == sceneInChap {
+			sheets[i].Title = title
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		if title == "" {
+			return nil
+		}
+		sheets = append(sheets, core.SceneSheet{
+			ID:          sceneID(chapterID, sceneInChap),
+			ChapterID:   chapterID,
+			SceneInChap: sceneInChap,
+			Title:       title,
+		})
+	}
+	return p.SaveSceneSheets(chapterID, sheets)
 }
 
 // Slugify converts a title into a lowercase hyphenated identifier.

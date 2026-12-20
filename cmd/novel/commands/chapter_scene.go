@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,25 +27,49 @@ var chapterCmd = &cobra.Command{
 	Short: "Manage chapters (list, create, read)",
 }
 
-var chapterCreateTitle string
+var (
+	chapterCreateTitle  string
+	chapterCreateAfter  string
+	chapterCreateBefore string
+)
 
 var chapterCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new chapter",
-	RunE: func(_ *cobra.Command, _ []string) error {
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		if chapterCreateAfter != "" && chapterCreateBefore != "" {
+			return errors.New("chapter create: cannot combine --after and --before")
+		}
 		proj, err := openProj()
 		if err != nil {
 			return err
 		}
-		id, err := proj.CreateChapter(chapterCreateTitle, "")
+		var id string
+		switch {
+		case chapterCreateAfter != "":
+			afterID, _, resolveErr := proj.ResolveChapter(chapterCreateAfter)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			id, err = proj.InsertChapterAfter(afterID, chapterCreateTitle)
+		case chapterCreateBefore != "":
+			beforeID, _, resolveErr := proj.ResolveChapter(chapterCreateBefore)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			id, err = proj.CreateChapter(chapterCreateTitle, beforeID)
+		default:
+			id, err = proj.CreateChapter(chapterCreateTitle, "")
+		}
 		if err != nil {
 			return err
 		}
-		if flagJSON {
-			return printJSON(map[string]string{"id": id, "title": proj.Manifest.ChapterTitles[id]})
-		}
-		fmt.Printf("Created chapter %s (%s)\n", id, proj.Manifest.ChapterTitles[id])
-		return nil
+		title := proj.Manifest.ChapterTitles[id]
+		return writeCLIOutput(
+			cmd.OutOrStdout(),
+			map[string]string{"id": id, "title": title},
+			fmt.Sprintf("Created chapter %s (%s)\n", id, title),
+		)
 	},
 }
 
@@ -85,11 +110,67 @@ var sceneCmd = &cobra.Command{
 }
 
 var (
+	sceneCreateChapter   string
+	sceneCreateAfter     = -1
+	sceneCreateTitle     string
 	sceneReadAttribution bool
 	sceneWriteFile       string
 	sceneWriteAuthor     string
 	sceneWriteAI         bool
 )
+
+var sceneCreateCmd = &cobra.Command{
+	Use:   "create",
+	Short: "Create a new scene in a chapter",
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		proj, err := openProj()
+		if err != nil {
+			return err
+		}
+		if len(proj.Manifest.ChapterOrder) == 0 {
+			return errors.New("scene create: project has no chapters")
+		}
+		var (
+			chID  string
+			chNum int
+		)
+		if sceneCreateChapter != "" {
+			chID, chNum, err = proj.ResolveChapter(sceneCreateChapter)
+			if err != nil {
+				return err
+			}
+		} else {
+			chNum = len(proj.Manifest.ChapterOrder)
+			chID = proj.Manifest.ChapterOrder[chNum-1]
+		}
+		afterIdx := sceneCreateAfter
+		if afterIdx < 0 {
+			ch, loadErr := proj.LoadChapter(chID, chNum)
+			if loadErr != nil {
+				return loadErr
+			}
+			afterIdx = len(ch.Scenes)
+		}
+		sc, err := proj.InsertSceneAfter(chID, afterIdx, sceneCreateTitle)
+		if err != nil {
+			return err
+		}
+		text := fmt.Sprintf("Created scene %s\n", sc.ID)
+		if sc.Title != "" {
+			text = fmt.Sprintf("Created scene %s (%s)\n", sc.ID, sc.Title)
+		}
+		return writeCLIOutput(
+			cmd.OutOrStdout(),
+			map[string]any{
+				"id":          sc.ID,
+				"chapterId":   sc.ChapterID,
+				"sceneInChap": sc.SceneInChap,
+				"title":       sc.Title,
+			},
+			text,
+		)
+	},
+}
 
 var sceneReadCmd = &cobra.Command{
 	Use:   "read <scene>",
@@ -342,8 +423,22 @@ func collectUniqueMentionEntities(mentions []linker.Mention) []string {
 
 func init() {
 	chapterCreateCmd.Flags().StringVar(&chapterCreateTitle, "title", "", "Chapter title")
+	chapterCreateCmd.Flags().StringVar(
+		&chapterCreateAfter, "after", "", "Insert immediately after this chapter (number, ID, or title)",
+	)
+	chapterCreateCmd.Flags().StringVar(
+		&chapterCreateBefore, "before", "", "Insert immediately before this chapter (number, ID, or title)",
+	)
 	chapterCmd.AddCommand(chapterCreateCmd, chapterReadCmd)
 
+	sceneCreateCmd.Flags().StringVar(
+		&sceneCreateChapter, "chapter", "", "Target chapter (number, ID, or title; defaults to last chapter)",
+	)
+	sceneCreateCmd.Flags().IntVar(
+		&sceneCreateAfter, "after", -1,
+		"Insert after this 1-based scene number (0 = start of chapter, -1 = append at end)",
+	)
+	sceneCreateCmd.Flags().StringVar(&sceneCreateTitle, "title", "", "Optional scene title")
 	sceneReadCmd.Flags().
 		BoolVar(&sceneReadAttribution, "attribution", false, "Annotate each sentence with human vs. AI attribution")
 	sceneWriteCmd.Flags().StringVar(&sceneWriteFile, "file", "", "Markdown file to write into scene")
@@ -362,7 +457,7 @@ func init() {
 	sceneBeatsCmd.Flags().StringVar(
 		&sceneBeatsFlags.ortLib, "ort-lib", "", "Optional explicit path to libonnxruntime shared library",
 	)
-	sceneCmd.AddCommand(sceneReadCmd, sceneWriteCmd, sceneBeatsCmd)
+	sceneCmd.AddCommand(sceneCreateCmd, sceneReadCmd, sceneWriteCmd, sceneBeatsCmd)
 
 	rootCmd.AddCommand(chapterCmd, sceneCmd)
 }

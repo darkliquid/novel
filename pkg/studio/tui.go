@@ -583,7 +583,7 @@ func (m *Model) openCommandPalette() tea.Cmd {
 	m.palettePrevMode = effectiveStudioMode(m.state)
 	if isManuscriptEditMode(m.state.EditMode) && m.editor.Focused() {
 		m.editor.Blur()
-		m.state.EditorView = m.renderActiveEditorView()
+		m.state.EditorView = m.renderLiveEditorView()
 	}
 	m.state.LeaderPrefix = nil
 	m.state.ShowOnboardingTip = false
@@ -629,7 +629,7 @@ func isSafeDuringEdit(actionID string, editMode EditKind) bool {
 	case actionToggleZen, actionToggleSpine:
 		return isManuscriptEditMode(editMode)
 	case actionSaveDraft, actionDiscardDraft:
-		return isSceneRewriteMode(editMode)
+		return isFullSceneEditMode(editMode)
 	default:
 		return false
 	}
@@ -649,7 +649,7 @@ func (m *Model) closeCommandPalette(restoreFocus bool) tea.Cmd {
 	if restoreFocus && m.state.Mode == ModeInsert && m.state.EditMode != EditNone &&
 		!m.state.DraftPaused && isManuscriptEditMode(m.state.EditMode) {
 		cmd := m.editor.Focus()
-		m.state.EditorView = m.renderActiveEditorView()
+		m.state.EditorView = m.renderLiveEditorView()
 		return cmd
 	}
 	return nil
@@ -673,7 +673,7 @@ func (m *Model) runSelectedPaletteEntry() tea.Cmd {
 	idx := clampIndex(m.state.PaletteIdx, len(m.state.PaletteEntries))
 	entry := m.state.PaletteEntries[idx]
 	if m.state.EditMode != EditNone && !m.state.DraftPaused && !isSafeDuringEdit(entry.ActionID, m.state.EditMode) {
-		if isSceneRewriteMode(m.state.EditMode) {
+		if isFullSceneEditMode(m.state.EditMode) {
 			m.pauseSceneRewrite()
 		} else {
 			m.cancelActiveEdit()
@@ -685,7 +685,7 @@ func (m *Model) runSelectedPaletteEntry() tea.Cmd {
 	if m.state.Mode == ModeInsert && !m.state.DraftPaused &&
 		isManuscriptEditMode(m.state.EditMode) && !m.editor.Focused() {
 		focusCmd := m.editor.Focus()
-		m.state.EditorView = m.renderActiveEditorView()
+		m.state.EditorView = m.renderLiveEditorView()
 		return tea.Batch(actionCmd, focusCmd)
 	}
 	return actionCmd
@@ -1141,6 +1141,12 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 		return m.beginPrompt(PromptAddComment), true
 	case actionNewScene:
 		return m.beginPrompt(PromptNewScene), true
+	case actionNewChapter:
+		return m.beginPrompt(PromptNewChapter), true
+	case actionRenameChapter:
+		return m.beginPrompt(PromptRenameChapter), true
+	case actionRenameScene:
+		return m.beginPrompt(PromptRenameScene), true
 	case actionNewNote:
 		return m.beginPrompt(PromptNewNote), true
 	case actionLinkAsset:
@@ -1157,6 +1163,8 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 			m.state.View = ViewManuscript
 		}
 		return m.beginManuscriptEdit(EditInsertAbove), true
+	case actionDraftScene:
+		return m.beginSceneDraft(), true
 	case actionCommand:
 		return m.beginJumpPrompt(), true
 	case actionSearch:
@@ -1408,12 +1416,23 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return m.beginSearchPrompt(), true
 	case key.Matches(msg, m.keys.Jump):
 		return m.beginJumpPrompt(), true
+	}
+	if cmd, handled := m.handleEditAndCreationKey(msg); handled {
+		return cmd, true
+	}
+	return m.handleLayoutAndScrollKey(msg)
+}
+
+func (m *Model) handleEditAndCreationKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	switch {
 	case key.Matches(msg, m.keys.Edit):
 		return m.executeActionID(actionInsert), true
 	case key.Matches(msg, m.keys.InsertBelow) && m.state.View == ViewManuscript:
 		return m.beginManuscriptEdit(EditInsertBelow), true
 	case key.Matches(msg, m.keys.InsertAbove) && m.state.View == ViewManuscript:
 		return m.beginManuscriptEdit(EditInsertAbove), true
+	case key.Matches(msg, m.keys.DraftScene) && m.state.View == ViewManuscript:
+		return m.executeActionID(actionDraftScene), true
 	case key.Matches(msg, m.keys.NewNote):
 		return m.executeActionID(actionNewNote), true
 	case key.Matches(msg, m.keys.NewItem):
@@ -1421,12 +1440,18 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			return m.beginNewItemPrompt(), true
 		}
 		return m.executeActionID(actionNewScene), true
+	case key.Matches(msg, m.keys.NewChapter):
+		return m.executeActionID(actionNewChapter), true
+	case key.Matches(msg, m.keys.RenameChapter):
+		return m.executeActionID(actionRenameChapter), true
+	case key.Matches(msg, m.keys.RenameScene):
+		return m.executeActionID(actionRenameScene), true
 	case key.Matches(msg, m.keys.AddComment) && m.state.View == ViewManuscript:
 		return m.executeActionID(actionAddComment), true
 	case key.Matches(msg, m.keys.ResolveComment) && m.state.View == ViewManuscript:
 		return m.executeActionID(actionResolveComment), true
 	}
-	return m.handleLayoutAndScrollKey(msg)
+	return nil, false
 }
 
 func (m *Model) handleClipboardAndUndoKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
@@ -2037,6 +2062,9 @@ func colonCommandActionID(q string) (string, bool) {
 	if id, ok := colonRewriteActionID(q); ok {
 		return id, true
 	}
+	if id, ok := colonStructureActionID(q); ok {
+		return id, true
+	}
 	switch q {
 	case "entities":
 		return actionToggleEntities, true
@@ -2074,16 +2102,6 @@ func colonCommandActionID(q string) (string, bool) {
 		return actionAddComment, true
 	case "resolve":
 		return actionResolveComment, true
-	case "new-scene":
-		return actionNewScene, true
-	case "new-note":
-		return actionNewNote, true
-	case "link-asset":
-		return actionLinkAsset, true
-	case "asset":
-		return actionPreviewAsset, true
-	case "open-asset":
-		return actionOpenAsset, true
 	case "reload":
 		return actionReload, true
 	case "palette":
@@ -2092,6 +2110,31 @@ func colonCommandActionID(q string) (string, bool) {
 		return actionHelp, true
 	case "q", "quit":
 		return actionQuit, true
+	default:
+		return "", false
+	}
+}
+
+func colonStructureActionID(q string) (string, bool) {
+	switch q {
+	case "draft":
+		return actionDraftScene, true
+	case "new-scene":
+		return actionNewScene, true
+	case "new-chapter":
+		return actionNewChapter, true
+	case "rename", "rename-chapter":
+		return actionRenameChapter, true
+	case "rename-scene":
+		return actionRenameScene, true
+	case "new-note":
+		return actionNewNote, true
+	case "link-asset":
+		return actionLinkAsset, true
+	case "asset":
+		return actionPreviewAsset, true
+	case "open-asset":
+		return actionOpenAsset, true
 	default:
 		return "", false
 	}
@@ -2187,6 +2230,9 @@ func (m *Model) applyJumpQuery(raw string) (tea.Cmd, bool) {
 		m.state.StatusBanner = "theme:" + DeriveThemeColors(m.state.Theme).Preset
 		return nil, true
 	}
+	if cmd, handled := m.applyInlineStructureColonCommand(rawTrim, q); handled {
+		return cmd, true
+	}
 	if actionID, ok := colonCommandActionID(q); ok {
 		return m.executeActionID(actionID), true
 	}
@@ -2194,6 +2240,26 @@ func (m *Model) applyJumpQuery(raw string) (tea.Cmd, bool) {
 		return nil, false
 	}
 	return nil, m.applySceneJumpQuery(q)
+}
+
+func (m *Model) applyInlineStructureColonCommand(rawTrim, q string) (tea.Cmd, bool) {
+	switch {
+	case strings.HasPrefix(q, "new-scene "):
+		return m.submitNewScene(strings.TrimSpace(rawTrim[len("new-scene"):])), true
+	case strings.HasPrefix(q, "new-chapter "):
+		return m.submitNewChapter(strings.TrimSpace(rawTrim[len("new-chapter"):])), true
+	case strings.HasPrefix(q, "rename-chapter "):
+		m.submitRenameChapter(strings.TrimSpace(rawTrim[len("rename-chapter"):]))
+		return nil, true
+	case strings.HasPrefix(q, "rename-scene "):
+		m.submitRenameScene(strings.TrimSpace(rawTrim[len("rename-scene"):]))
+		return nil, true
+	case strings.HasPrefix(q, "rename "):
+		m.submitRenameChapter(strings.TrimSpace(rawTrim[len("rename"):]))
+		return nil, true
+	default:
+		return nil, false
+	}
 }
 
 func (m *Model) applySceneJumpQuery(q string) bool {
@@ -2781,7 +2847,7 @@ func snapshotNamesList(snaps []snapshot.Info) []string {
 }
 
 func (m *Model) hasDirtySceneRewrite() bool {
-	return isSceneRewriteMode(m.state.EditMode) && m.state.EditorDirty
+	return isFullSceneEditMode(m.state.EditMode) && m.state.EditorDirty
 }
 
 func (m *Model) isRefPaneFocused() bool {
@@ -2922,7 +2988,7 @@ func (m *Model) alignRefScrollIfSynced() {
 	liveIdx := m.state.ParaIdx
 	liveText := ""
 	liveTotal := len(sv.Scene.Paragraphs)
-	if isSceneRewriteMode(m.state.EditMode) && !m.state.DraftPaused {
+	if isFullSceneEditMode(m.state.EditMode) && !m.state.DraftPaused {
 		liveIdx, liveText, liveTotal = activeEditorParagraph(m.editor.Value(), m.editor.Line())
 	} else if len(sv.Scene.Paragraphs) > 0 {
 		liveText = sv.Scene.Paragraphs[clampIndex(m.state.ParaIdx, len(sv.Scene.Paragraphs))].PlainText
@@ -3382,8 +3448,8 @@ func (m *Model) executeCompareRef(rawRef string) {
 }
 
 func (m *Model) saveActiveRewriteDraft() {
-	if isSceneRewriteMode(m.state.EditMode) {
-		if m.commitSceneRewrite() {
+	if isManuscriptEditMode(m.state.EditMode) {
+		if m.commitManuscriptDraft() {
 			m.refreshRefPaneState(false)
 		}
 		return
@@ -3396,7 +3462,7 @@ func (m *Model) saveActiveRewriteDraft() {
 }
 
 func (m *Model) requestDiscardRewriteDraft() {
-	if !isSceneRewriteMode(m.state.EditMode) {
+	if !isFullSceneEditMode(m.state.EditMode) {
 		m.state.StatusBanner = "no active rewrite draft"
 		return
 	}
