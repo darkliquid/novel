@@ -41,6 +41,7 @@ type SceneViewData struct {
 	ChapterID        string
 	ChapterNum       int
 	ChapterTitle     string
+	ChapterEpigraph  *core.ChapterEpigraph
 	TotalChapters    int
 	ScenesInChap     int
 	ChapterWords     int
@@ -77,6 +78,10 @@ type SearchItem struct {
 type DataSnapshot struct {
 	Project             *storage.Project
 	Scenes              []SceneViewData
+	FrontMatter         []core.MatterSection
+	BackMatter          []core.MatterSection
+	Matter              []core.MatterSection
+	MatterWords         int
 	Graph               *bible.Graph
 	Notes               []core.Note
 	NoteBacklinks       map[string][]string
@@ -107,6 +112,14 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 	if err != nil {
 		return nil, err
 	}
+	frontMatter, backMatter, _ := proj.LoadAllMatter()
+	allMatter := make([]core.MatterSection, 0, len(frontMatter)+len(backMatter))
+	allMatter = append(allMatter, frontMatter...)
+	allMatter = append(allMatter, backMatter...)
+	matterWords := 0
+	for _, sec := range allMatter {
+		matterWords += sec.WordCount
+	}
 	g, err := bible.LoadGraph(proj)
 	if err != nil {
 		g = &bible.Graph{Notes: map[string]core.Note{}}
@@ -127,6 +140,10 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 	outPtr, beatByScene := loadActiveOutline(proj)
 	snap := &DataSnapshot{
 		Project:        proj,
+		FrontMatter:    frontMatter,
+		BackMatter:     backMatter,
+		Matter:         allMatter,
+		MatterWords:    matterWords,
 		Graph:          g,
 		Notes:          notes,
 		NoteBacklinks:  make(map[string][]string),
@@ -135,7 +152,7 @@ func BuildDataSnapshot(proj *storage.Project, includeLint bool) (*DataSnapshot, 
 		AssetPaths:     assetPaths,
 		ReviewTags:     make(map[string]int),
 		Outline:        outPtr,
-		ModSignature:   chaptersSignature(chapters, allComments, g, allAssets),
+		ModSignature:   chaptersSignature(chapters, allMatter, allComments, g, allAssets),
 		DiskStamp:      ComputeDiskStampForProject(proj),
 	}
 
@@ -235,6 +252,7 @@ func ComputeDiskStamp(projectRoot string) string {
 		descend bool
 	}{
 		{rel: "chapters", descend: false},
+		{rel: "matter", descend: false},
 		{rel: "notes", descend: true},
 		{rel: "comments", descend: false},
 		{rel: "attribution", descend: false},
@@ -418,19 +436,25 @@ func populateScenes(
 				rep := lint.AnalyzeNative(sc.PlainText, false)
 				lintRep = &rep
 			}
+			var chEpigraph *core.ChapterEpigraph
+			if ch.Epigraph != nil {
+				epCopy := *ch.Epigraph
+				chEpigraph = &epCopy
+			}
 			snap.Scenes = append(snap.Scenes, SceneViewData{
-				ChapterID:      ch.ID,
-				ChapterNum:     ch.Number,
-				ChapterTitle:   ch.Title,
-				Scene:          sc,
-				Sheet:          sh,
-				BeatID:         beatByScene[sc.ID],
-				MentionsByPara: mentions,
-				AttrSummary:    attrSum,
-				AttrSentences:  attrSents,
-				Comments:       scComments,
-				LintIssues:     scLint,
-				LintReport:     lintRep,
+				ChapterID:       ch.ID,
+				ChapterNum:      ch.Number,
+				ChapterTitle:    ch.Title,
+				ChapterEpigraph: chEpigraph,
+				Scene:           sc,
+				Sheet:           sh,
+				BeatID:          beatByScene[sc.ID],
+				MentionsByPara:  mentions,
+				AttrSummary:     attrSum,
+				AttrSentences:   attrSents,
+				Comments:        scComments,
+				LintIssues:      scLint,
+				LintReport:      lintRep,
 			})
 		}
 	}
@@ -574,6 +598,7 @@ func filterSceneComments(all []core.Comment, chID string, sc core.Scene) []core.
 
 func chaptersSignature(
 	chapters []core.Chapter,
+	matter []core.MatterSection,
 	cmts []core.Comment,
 	g *bible.Graph,
 	allAssets []core.AssetMeta,
@@ -583,8 +608,23 @@ func chaptersSignature(
 		sb.WriteString(ch.ID)
 		sb.WriteByte(':')
 		sb.WriteString(ch.ContentHash)
+		if ch.Epigraph != nil {
+			sb.WriteByte('|')
+			sb.WriteString(ch.Epigraph.Text)
+			sb.WriteByte('|')
+			sb.WriteString(ch.Epigraph.Attribution)
+		}
 		sb.WriteByte(';')
 	}
+	fmt.Fprintf(&sb, "m=%d:", len(matter))
+	for _, sec := range matter {
+		fmt.Fprintf(
+			&sb,
+			"%s|%s|%s|%s|%s|%t|%s,",
+			sec.ID, sec.Placement, sec.Kind, sec.Title, sec.Attribution, sec.IncludeInTOC, sec.ContentHash,
+		)
+	}
+	sb.WriteByte(';')
 	fmt.Fprintf(&sb, "c=%d;", len(cmts))
 	if g != nil {
 		fmt.Fprintf(&sb, "n=%d;e=%d;", len(g.Notes), len(g.Edges))
@@ -677,6 +717,19 @@ func (s *DataSnapshot) FindActFirstScene(actNum int) int {
 	}
 	for i, sv := range s.Scenes {
 		if sv.ActNum == actNum {
+			return i
+		}
+	}
+	return -1
+}
+
+// FindMatterIndex locates a front- or back-matter section index matching id.
+func (s *DataSnapshot) FindMatterIndex(id string) int {
+	if s == nil || strings.TrimSpace(id) == "" {
+		return -1
+	}
+	for i, sec := range s.Matter {
+		if sec.ID == id {
 			return i
 		}
 	}
@@ -1236,6 +1289,7 @@ func truncateRunes(s string, maxLen int) string {
 func IsProjectRelevantPath(relPath string) bool {
 	clean := filepath.ToSlash(relPath)
 	return strings.HasPrefix(clean, "chapters/") ||
+		strings.HasPrefix(clean, "matter/") ||
 		strings.HasPrefix(clean, "notes/") ||
 		strings.HasPrefix(clean, "comments/") ||
 		strings.HasPrefix(clean, "attribution/") ||

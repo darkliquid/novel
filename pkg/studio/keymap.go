@@ -63,6 +63,11 @@ const (
 	actionViewStats            = "view_stats"
 	actionViewSearch           = "view_search"
 	actionViewReference        = "view_reference"
+	actionViewMatter           = "view_matter"
+	actionNewMatter            = "new_matter"
+	actionEditMatterMeta       = "edit_matter_meta"
+	actionDeleteMatter         = "delete_matter"
+	actionChapterEpigraph      = "chapter_epigraph"
 	actionNextView             = "next_view"
 	actionPrevView             = "prev_view"
 	actionFocusLeft            = "focus_left"
@@ -149,6 +154,7 @@ const (
 	catRewrite    = "Rewrite"
 	catCompare    = "Compare"
 	catAssets     = "Assets"
+	catMatter     = "Matter"
 
 	minSequenceTokens = 2
 	minFKeyDigits     = 2
@@ -233,6 +239,11 @@ type studioKeyMap struct {
 	View4                key.Binding
 	View5                key.Binding
 	View6                key.Binding
+	View7                key.Binding
+	NewMatter            key.Binding
+	EditMatterMeta       key.Binding
+	DeleteMatter         key.Binding
+	ChapterEpigraph      key.Binding
 	ToggleEntity         key.Binding
 	ToggleAttr           key.Binding
 	ToggleComment        key.Binding
@@ -328,6 +339,7 @@ func CanonicalActions() []ActionSpec {
 		layerActions(),
 		rewriteActions(),
 		assetActions(),
+		matterActions(),
 		commentNewBufferActions(),
 		reviewAndViewLocalActions(),
 		editorMotionActions(),
@@ -528,6 +540,12 @@ func editingAndViewActions() []ActionSpec {
 			ModalDefault: []string{"<leader> v r"}, ClassicDef: []string{"6", "f6"},
 		},
 		{
+			ID: actionViewMatter, Category: catViews, Title: "Front & Back Matter View",
+			Keywords:     actionKeywords("matter paratext front back foreword copyright dedication epigraph afterword"),
+			Command:      ":matter",
+			ModalDefault: []string{"<leader> v p", "<leader> m m"}, ClassicDef: []string{"7", "f7"},
+		},
+		{
 			ID: actionNextView, Category: catViews, Title: "Next View",
 			Keywords:     actionKeywords("tab cycle"),
 			ModalDefault: []string{keyNameTab}, ClassicDef: []string{keyNameTab},
@@ -690,6 +708,35 @@ func assetActions() []ActionSpec {
 			ID: actionPrevAsset, Category: catAssets, Title: "Previous Asset",
 			Keywords:     actionKeywords("image asset previous back cycle"),
 			ModalDefault: []string{"<leader> a b"}, ClassicDef: []string{},
+		},
+	}
+}
+
+func matterActions() []ActionSpec {
+	return []ActionSpec{
+		{
+			ID: actionNewMatter, Category: catNew, Title: "New Front/Back Matter",
+			Keywords:     actionKeywords("create paratext front back foreword copyright dedication afterword"),
+			Command:      ":new-matter",
+			ModalDefault: []string{"<leader> m n"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionEditMatterMeta, Category: catEditing, Title: "Edit Matter Metadata",
+			Keywords:     actionKeywords("matter paratext title attribution toc placement kind"),
+			Command:      ":matter-meta",
+			ModalDefault: []string{"<leader> m e"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionDeleteMatter, Category: catEditing, Title: "Delete Matter Section",
+			Keywords:     actionKeywords("remove delete paratext front back matter"),
+			Command:      ":delete-matter",
+			ModalDefault: []string{"<leader> m x"}, ClassicDef: []string{},
+		},
+		{
+			ID: actionChapterEpigraph, Category: catNew, Title: "Edit Chapter Epigraph",
+			Keywords:     actionKeywords("epigraph quote chapter header attribution"),
+			Command:      ":epigraph",
+			ModalDefault: []string{"<leader> n e"}, ClassicDef: []string{},
 		},
 	}
 }
@@ -1159,12 +1206,17 @@ func keyFieldTargets(k *studioKeyMap) []keyFieldTarget {
 		{"narrow_col", &k.NarrowCol, "-", "-", "narrow"},
 		{actionNextView, &k.NextView, keyLabelTab, keyLabelTab, "view"},
 		{actionPrevView, &k.PrevView, "S-Tab", "S-Tab", "prev view"},
-		{"view_manuscript", &k.View1, "1-6", "1-6", "views"},
+		{"view_manuscript", &k.View1, "1-7", "1-7", "views"},
 		{"view_bible", &k.View2, "", "", ""},
 		{"view_outline", &k.View3, "", "", ""},
 		{"view_stats", &k.View4, "", "", ""},
 		{"view_search", &k.View5, "", "", ""},
 		{actionViewReference, &k.View6, "", "", ""},
+		{actionViewMatter, &k.View7, "", "", ""},
+		{actionNewMatter, &k.NewMatter, "", "", "new matter"},
+		{actionEditMatterMeta, &k.EditMatterMeta, "", "", "matter meta"},
+		{actionDeleteMatter, &k.DeleteMatter, "", "", "del matter"},
+		{actionChapterEpigraph, &k.ChapterEpigraph, "", "", "epigraph"},
 		{"toggle_entities", &k.ToggleEntity, "e/a/c/t/l", "e/a/c/t/l", "layers"},
 		{"toggle_attribution", &k.ToggleAttr, "", "", ""},
 		{"toggle_comments", &k.ToggleComment, "", "", ""},
@@ -1379,6 +1431,7 @@ func retiredClassicTable() map[string]retiredClassicSpec {
 		"4": {actionID: "view_stats", label: "Stats view"},
 		"5": {actionID: "view_search", label: "Search view"},
 		"6": {actionID: actionViewReference, label: "Reference view"},
+		"7": {actionID: actionViewMatter, label: "Matter view"},
 		"z": {actionID: "toggle_zen", label: "Zen mode"},
 		"r": {actionID: actionReload, label: "Reload"},
 		"C": {actionID: "add_comment", label: "Add comment"},
@@ -1392,6 +1445,9 @@ func retiredClassicTable() map[string]retiredClassicSpec {
 }
 
 func inferLeaderGroupLabel(groupKey string, children []ActionSpec) string {
+	if groupKey == "m" && hasMatterAction(children) {
+		return catMatter
+	}
 	counts := make(map[string]int, len(children))
 	bestCat := ""
 	bestCount := 0
@@ -1423,14 +1479,37 @@ func inferLeaderGroupLabel(groupKey string, children []ActionSpec) string {
 		return catRewrite
 	case "a":
 		return catAssets
+	case "m":
+		return catMatter
 	default:
 		return strings.ToUpper(groupKey)
 	}
 }
 
+func hasMatterAction(children []ActionSpec) bool {
+	for _, ch := range children {
+		switch ch.ID {
+		case actionViewMatter, actionNewMatter, actionEditMatterMeta, actionDeleteMatter:
+			return true
+		}
+	}
+	return false
+}
+
 func shortWhichKeyLabel(sp ActionSpec) string {
-	if sp.ID == actionCommandPalette {
+	switch sp.ID {
+	case actionCommandPalette:
 		return catPalette
+	case actionViewMatter:
+		return catMatter
+	case actionNewMatter:
+		return "New Matter"
+	case actionEditMatterMeta:
+		return "Matter Meta"
+	case actionDeleteMatter:
+		return "Del Matter"
+	case actionChapterEpigraph:
+		return "Epigraph"
 	}
 	if sp.Title != "" {
 		return sp.Title

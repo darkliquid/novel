@@ -36,6 +36,10 @@ const (
 	EditSceneClean
 	EditBibleNote
 	EditSceneSheet
+	EditMatterProse
+	EditMatterNew
+	EditMatterMeta
+	EditChapterEpigraph
 )
 
 // PromptKind identifies which single-line studio prompt bar is currently active.
@@ -73,6 +77,20 @@ func isManuscriptEditMode(k EditKind) bool {
 	return k == EditParagraph || k == EditInsertBelow || k == EditInsertAbove || isSceneRewriteMode(k)
 }
 
+func isTextareaEditMode(k EditKind) bool {
+	return isManuscriptEditMode(k) || k == EditMatterProse
+}
+
+func isFormEditMode(k EditKind) bool {
+	switch k {
+	case EditBibleNote, EditSceneSheet, EditMatterNew, EditMatterMeta, EditChapterEpigraph:
+		return true
+	case EditNone, EditParagraph, EditInsertBelow, EditInsertAbove, EditScene, EditSceneClean, EditMatterProse:
+		return false
+	}
+	return false
+}
+
 func (m *Model) initEditorAndPrompt(w, h, colW int) {
 	ed := textarea.New()
 	ed.Prompt = ""
@@ -102,23 +120,12 @@ func (m *Model) configureEditorSize(w, h, colW int) {
 	edH := max(editorMinHeight, h-editorHeightReserve)
 	m.editor.SetWidth(innerW)
 	m.editor.SetHeight(edH)
-	if isManuscriptEditMode(m.state.EditMode) || (m.state.DraftPaused && m.state.EditorView != "") {
+	if isTextareaEditMode(m.state.EditMode) || (m.state.DraftPaused && m.state.EditorView != "") {
 		m.state.EditorView = m.editor.View()
 	}
 
 	fw, fh := formDimensionsForState(m.snap, m.state)
-	if m.bibleForm != nil && m.bibleForm.form != nil {
-		m.bibleForm.form.WithWidth(fw).WithHeight(fh)
-		if m.state.EditMode == EditBibleNote {
-			m.state.EditorView = m.bibleForm.form.View()
-		}
-	}
-	if m.sceneSheetForm != nil && m.sceneSheetForm.form != nil {
-		m.sceneSheetForm.form.WithWidth(fw).WithHeight(fh)
-		if m.state.EditMode == EditSceneSheet {
-			m.state.EditorView = m.sceneSheetForm.form.View()
-		}
-	}
+	m.resizeActiveForms(fw, fh)
 }
 
 func (m *Model) acquireEditLease(resource string) bool {
@@ -176,6 +183,8 @@ func (m *Model) beginEditAction(kind EditKind) tea.Cmd {
 		return m.beginBibleNoteEdit()
 	case ViewOutline:
 		return m.beginSceneSheetEdit()
+	case ViewMatter:
+		return m.beginMatterProseEdit()
 	case ViewStats, ViewSearch, ViewReference:
 		return nil
 	}
@@ -433,6 +442,8 @@ func (m *Model) commitSceneRewrite() bool {
 func (m *Model) clearManuscriptEditorState() {
 	m.editorOriginal = ""
 	m.draftSceneID = ""
+	m.editingMatterID = ""
+	m.editingMatterBeforePlain = ""
 	m.confirmEscSingle = false
 	m.confirmDiscard = false
 	m.state.EditMode = EditNone
@@ -549,7 +560,8 @@ func editorPlainPreview(md string) string {
 
 func (m *Model) livePlainForEditorValue(raw string) string {
 	preview := editorPlainPreview(raw)
-	if isSceneRewriteMode(m.state.EditMode) || m.snap == nil || len(m.snap.Scenes) == 0 {
+	if isSceneRewriteMode(m.state.EditMode) || m.state.EditMode == EditMatterProse ||
+		m.snap == nil || len(m.snap.Scenes) == 0 {
 		return preview
 	}
 	sv := m.snap.Scenes[clampIndex(m.state.SceneIdx, len(m.snap.Scenes))]
@@ -666,7 +678,7 @@ func (m *Model) beginSceneSheetEdit() tea.Cmd {
 }
 
 func (m *Model) handleEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet {
+	if isFormEditMode(m.state.EditMode) {
 		return m.handleFormEditorKey(msg)
 	}
 	switch {
@@ -765,6 +777,14 @@ func (m *Model) commitActiveEdit() {
 		m.saveBibleNoteEdit()
 	case EditSceneSheet:
 		m.saveSceneSheetEdit()
+	case EditMatterProse:
+		m.saveMatterProseEdit()
+	case EditMatterNew:
+		m.saveMatterNewForm()
+	case EditMatterMeta:
+		m.saveMatterMetaForm()
+	case EditChapterEpigraph:
+		m.saveChapterEpigraphForm()
 	case EditNone:
 	}
 }
@@ -875,7 +895,8 @@ func applyParagraphSplice(
 		out = append(out, replacement...)
 		out = append(out, existing[pIdx:]...)
 		nextFocus = pIdx
-	case EditNone, EditScene, EditSceneClean, EditBibleNote, EditSceneSheet:
+	case EditNone, EditScene, EditSceneClean, EditBibleNote, EditSceneSheet,
+		EditMatterProse, EditMatterNew, EditMatterMeta, EditChapterEpigraph:
 		out = slices.Clone(existing)
 		nextFocus = curParaIdx
 	}
@@ -1489,11 +1510,13 @@ func (m *Model) forceReloadSnapshot() {
 	if err != nil {
 		return
 	}
+	prevMatterID := m.activeMatterID()
 	m.snap = fresh
 	m.invalidateBaselineMentions(true)
 	m.state.SceneIdx = clampIndex(m.state.SceneIdx, len(fresh.Scenes))
 	m.state.OutlineIdx = clampIndex(m.state.OutlineIdx, len(fresh.Scenes))
 	m.state.NoteIdx = clampIndex(m.state.NoteIdx, len(fresh.Notes))
+	m.restoreMatterSelection(prevMatterID)
 	if m.state.View == ViewReference || m.state.SplitOpen {
 		m.refreshRefMentions()
 		m.refreshRefFiltered()

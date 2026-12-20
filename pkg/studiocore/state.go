@@ -26,6 +26,7 @@ const (
 	ViewStats      ViewMode = "stats"
 	ViewSearch     ViewMode = "search"
 	ViewReference  ViewMode = "reference"
+	ViewMatter     ViewMode = "matter"
 )
 
 // DisplayLayer selects an optional prose overlay rendered on top of clean text.
@@ -48,6 +49,7 @@ type FocusState struct {
 	SceneNum      int            `json:"sceneNum,omitempty"`
 	ParagraphIdx  int            `json:"paragraphIdx,omitempty"`
 	NoteID        string         `json:"noteId,omitempty"`
+	MatterID      string         `json:"matterId,omitempty"`
 	HoveredEntity string         `json:"hoveredEntity,omitempty"`
 	SearchQuery   string         `json:"searchQuery,omitempty"`
 	Layers        []DisplayLayer `json:"layers,omitempty"`
@@ -74,8 +76,13 @@ func ParseViewMode(s string) (ViewMode, error) {
 		return ViewSearch, nil
 	case string(ViewReference), "ref", "compare":
 		return ViewReference, nil
+	case string(ViewMatter), "paratext", "frontmatter", "backmatter":
+		return ViewMatter, nil
 	default:
-		return "", fmt.Errorf("studio: unknown view %q (want manuscript|bible|outline|stats|search|reference)", s)
+		return "", fmt.Errorf(
+			"studio: unknown view %q (want manuscript|bible|outline|stats|search|reference|matter)",
+			s,
+		)
 	}
 }
 

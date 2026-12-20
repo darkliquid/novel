@@ -67,37 +67,43 @@ type tickMsg time.Time
 // Model implements the Bubble Tea v2 Elm-architecture state machine for one studio pane
 // using official Bubbles v2 viewport, textinput, textarea, key, and help components.
 type Model struct {
-	projectRoot           string
-	snap                  *DataSnapshot
-	state                 ViewState
-	viewport              viewport.Model
-	searchInput           textinput.Model
-	jumpInput             textinput.Model
-	promptInput           textinput.Model
-	bibleFilterInput      textinput.Model
-	paletteInput          textinput.Model
-	palettePrevMode       StudioMode
-	paletteDynamic        []PaletteEntry
-	editor                textarea.Model
-	editorOriginal        string
-	draftSceneID          string
-	confirmEscSingle      bool
-	confirmDiscard        bool
-	preEditCache          map[string][]core.Scene
-	snapCache             map[string][]core.Scene
-	baselineGazetteer     *linker.Gazetteer
-	baselineMentionsCache map[string]map[int][]linker.Mention
-	lofiCache             *lofi.Cache
-	lastSnapNames         []string
-	bibleForm             *bibleFormState
-	sceneSheetForm        *sceneSheetFormState
-	keys                  studioKeyMap
-	lastStateHash         string
-	lastStateMtime        int64
-	activeLeaseResource   string
-	activeLeaseToken      string
-	sessionSnapTaken      bool
-	media                 *mediaCache
+	projectRoot              string
+	snap                     *DataSnapshot
+	state                    ViewState
+	viewport                 viewport.Model
+	searchInput              textinput.Model
+	jumpInput                textinput.Model
+	promptInput              textinput.Model
+	bibleFilterInput         textinput.Model
+	paletteInput             textinput.Model
+	palettePrevMode          StudioMode
+	paletteDynamic           []PaletteEntry
+	editor                   textarea.Model
+	editorOriginal           string
+	draftSceneID             string
+	editingMatterID          string
+	editingMatterBeforePlain string
+	confirmEscSingle         bool
+	confirmDiscard           bool
+	preEditCache             map[string][]core.Scene
+	snapCache                map[string][]core.Scene
+	baselineGazetteer        *linker.Gazetteer
+	baselineMentionsCache    map[string]map[int][]linker.Mention
+	lofiCache                *lofi.Cache
+	lastSnapNames            []string
+	bibleForm                *bibleFormState
+	sceneSheetForm           *sceneSheetFormState
+	matterNewForm            *matterNewFormState
+	matterMetaForm           *matterMetaFormState
+	chapterEpigraphForm      *chapterEpigraphFormState
+	confirmDeleteMatterID    string
+	keys                     studioKeyMap
+	lastStateHash            string
+	lastStateMtime           int64
+	activeLeaseResource      string
+	activeLeaseToken         string
+	sessionSnapTaken         bool
+	media                    *mediaCache
 }
 
 func resolveModelPreset(snap *DataSnapshot, opts Options) string {
@@ -355,7 +361,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.state.PaletteView = m.paletteInput.View()
 			return m, cmd
 		}
-		if m.state.EditMode == EditBibleNote || m.state.EditMode == EditSceneSheet {
+		if isFormEditMode(m.state.EditMode) {
 			return m, m.updateActiveFormMsg(msg)
 		}
 	}
@@ -391,6 +397,8 @@ func (m *Model) buildCurrentManuscriptViewport() (viewport.Model, int, int, bool
 		_, headerLines = renderManuscriptHeader(pal, sv, m.state, colWidth)
 		drawerLines = countLines(renderManuscriptDrawers(pal, m.snap, m.state, sIdx, colWidth))
 	}
+	_, epLines := renderSceneEpigraphSection(pal, sv, colWidth)
+	headerLines += epLines
 	vp, totalLines, availLines, _, _ := buildManuscriptViewport(
 		pal, sv, m.state, width, colWidth, innerHeight, headerLines, drawerLines,
 	)
@@ -442,7 +450,7 @@ func (m *Model) syncMode() {
 
 func (m *Model) openCommandPalette() tea.Cmd {
 	m.palettePrevMode = effectiveStudioMode(m.state)
-	if isManuscriptEditMode(m.state.EditMode) && m.editor.Focused() {
+	if isTextareaEditMode(m.state.EditMode) && m.editor.Focused() {
 		m.editor.Blur()
 		m.state.EditorView = m.editor.View()
 	}
@@ -470,8 +478,7 @@ func (m *Model) cancelActiveEdit() {
 	m.editor.Blur()
 	m.editor.Placeholder = ""
 	m.releaseEditLease()
-	m.bibleForm = nil
-	m.sceneSheetForm = nil
+	m.clearAllForms()
 	m.clearManuscriptEditorState()
 }
 
@@ -508,7 +515,7 @@ func (m *Model) closeCommandPalette(restoreFocus bool) tea.Cmd {
 	m.state.Mode = m.palettePrevMode
 	m.syncMode()
 	if restoreFocus && m.state.Mode == ModeInsert && m.state.EditMode != EditNone &&
-		!m.state.DraftPaused && isManuscriptEditMode(m.state.EditMode) {
+		!m.state.DraftPaused && isTextareaEditMode(m.state.EditMode) {
 		cmd := m.editor.Focus()
 		m.state.EditorView = m.editor.View()
 		return cmd
@@ -544,7 +551,7 @@ func (m *Model) runSelectedPaletteEntry() tea.Cmd {
 	actionCmd := m.executeActionID(entry.ActionID)
 	m.syncMode()
 	if m.state.Mode == ModeInsert && !m.state.DraftPaused &&
-		isManuscriptEditMode(m.state.EditMode) && !m.editor.Focused() {
+		isTextareaEditMode(m.state.EditMode) && !m.editor.Focused() {
 		focusCmd := m.editor.Focus()
 		m.state.EditorView = m.editor.View()
 		return tea.Batch(actionCmd, focusCmd)
@@ -668,10 +675,12 @@ func (m *Model) shouldStartLeader(msg tea.KeyPressMsg) bool {
 func (m *Model) handleLeaderContinuationKey(msg tea.KeyPressMsg) tea.Cmd {
 	tok := normalizeKeyToken(msg.String())
 	if tok == keyNameEsc {
+		m.confirmDeleteMatterID = ""
 		m.state.LeaderPrefix = nil
 		return nil
 	}
 	if tok == "" {
+		m.confirmDeleteMatterID = ""
 		m.state.LeaderPrefix = nil
 		m.state.StatusBanner = unboundSequenceBanner
 		return nil
@@ -687,6 +696,7 @@ func (m *Model) handleLeaderContinuationKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.state.LeaderPrefix = nextSeq
 		return nil
 	}
+	m.confirmDeleteMatterID = ""
 	m.state.LeaderPrefix = nil
 	m.state.StatusBanner = unboundSequenceBanner
 	return nil
@@ -750,6 +760,10 @@ func (m *Model) handleReviewTagOrCommentKey(keyStr string) (tea.Cmd, bool) {
 }
 
 func (m *Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if m.state.View == ViewMatter && m.handleMatterLocalKey(msg) {
+		m.broadcastFocus()
+		return nil, true
+	}
 	if m.keys.Preset == KeymapPresetModal && normalizeKeyToken(msg.String()) == "p" && m.canPreviewAssetWithP() {
 		return m.openAssetLightbox(), true
 	}
@@ -760,6 +774,7 @@ func (m *Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return cmd, true
 	}
 	m.state.StatusBanner = ""
+	m.confirmDeleteMatterID = ""
 	if m.handleNavOrToggleKey(msg) {
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
@@ -784,7 +799,10 @@ func (m *Model) executeActionID(actionID string) tea.Cmd {
 		return nil
 	}
 	id := resolveCanonicalActionID(actionID)
-	if m.executeViewAction(id) || m.executeLayerOrToggleAction(id) {
+	if id != actionDeleteMatter {
+		m.confirmDeleteMatterID = ""
+	}
+	if m.executeViewAction(id) || m.executeLayerOrToggleAction(id) || m.executeMatterAction(id) {
 		return m.syncAssetPreviews()
 	}
 	if cmd, handled := m.executeRewriteAction(id); handled {
@@ -811,6 +829,8 @@ func (m *Model) executeViewAction(id string) bool {
 		m.switchView(ViewSearch)
 	case actionViewReference:
 		m.switchView(ViewReference)
+	case actionViewMatter:
+		m.switchView(ViewMatter)
 	case actionNextView:
 		m.cycleView(1)
 		m.afterViewChange()
@@ -1008,6 +1028,9 @@ func (m *Model) executePromptOrEditAction(id string) (tea.Cmd, bool) {
 				return nil, true
 			}
 			return m.beginManuscriptEdit(EditParagraph), true
+		}
+		if m.state.View == ViewMatter {
+			return m.beginMatterProseEdit(), true
 		}
 		m.state.StatusBanner = ""
 		m.activateCurrentItem(true)
@@ -1237,6 +1260,37 @@ func (m *Model) handleOverlayOrActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return m.handleLayoutAndScrollKey(msg)
 }
 
+func (m *Model) executeMatterAction(id string) bool {
+	switch id {
+	case actionNewMatter:
+		m.beginMatterNewForm()
+	case actionEditMatterMeta:
+		m.beginMatterMetaForm()
+	case actionDeleteMatter:
+		m.confirmOrDeleteActiveMatter()
+	case actionChapterEpigraph:
+		m.beginChapterEpigraphForm()
+	default:
+		return false
+	}
+	return true
+}
+
+func (m *Model) handleMatterActionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	switch {
+	case key.Matches(msg, m.keys.NewMatter):
+		return m.executeActionID(actionNewMatter), true
+	case key.Matches(msg, m.keys.EditMatterMeta):
+		return m.executeActionID(actionEditMatterMeta), true
+	case key.Matches(msg, m.keys.DeleteMatter):
+		return m.executeActionID(actionDeleteMatter), true
+	case key.Matches(msg, m.keys.ChapterEpigraph):
+		return m.executeActionID(actionChapterEpigraph), true
+	default:
+		return nil, false
+	}
+}
+
 func (m *Model) stepTaggedParagraph(dir int, filterTag core.ReviewTag) {
 	scIdx, pIdx, tag, ok := m.snap.NextTaggedParagraph(m.state.SceneIdx, m.state.ParaIdx, dir, filterTag)
 	if !ok {
@@ -1302,7 +1356,7 @@ func (m *Model) handleLayoutAndScrollKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case key.Matches(msg, m.keys.LineDown, m.keys.LineUp):
 		return m.handleLineScrollKey(msg), true
 	}
-	return nil, false
+	return m.handleMatterActionKey(msg)
 }
 
 func (m *Model) beginNewItemPrompt() tea.Cmd {
@@ -1311,6 +1365,9 @@ func (m *Model) beginNewItemPrompt() tea.Cmd {
 		return m.beginPrompt(PromptNewNote)
 	case ViewManuscript, ViewOutline:
 		return m.beginPrompt(PromptNewScene)
+	case ViewMatter:
+		m.beginMatterNewForm()
+		return nil
 	case ViewStats, ViewSearch, ViewReference:
 		return nil
 	}
@@ -1343,6 +1400,8 @@ func (m *Model) handleNavOrToggleKey(msg tea.KeyPressMsg) bool {
 		m.setView(ViewSearch)
 	case key.Matches(msg, m.keys.View6):
 		m.setView(ViewReference)
+	case key.Matches(msg, m.keys.View7):
+		m.setView(ViewMatter)
 	case key.Matches(msg, m.keys.ToggleEntity, m.keys.ToggleAttr, m.keys.ToggleComment, m.keys.ToggleTags, m.keys.ToggleLint):
 		m.toggleLayerKey(msg)
 	case m.isMovementKey(msg):
@@ -1505,6 +1564,8 @@ func (m *Model) moveCursor(delta int, scope moveScope) {
 	case ViewStats:
 		m.moveStatsCursor(delta, scope)
 	case ViewReference:
+	case ViewMatter:
+		m.moveMatterCursor(delta, scope)
 	}
 }
 
@@ -1803,6 +1864,9 @@ func colonCommandActionID(q string) (string, bool) {
 	if id, ok := colonRewriteActionID(q); ok {
 		return id, true
 	}
+	if id, ok := colonViewAndMatterActionID(q); ok {
+		return id, true
+	}
 	switch q {
 	case "entities":
 		return actionToggleEntities, true
@@ -1822,18 +1886,6 @@ func colonCommandActionID(q string) (string, bool) {
 		return actionCycleWidth, true
 	case "follow":
 		return actionToggleFollow, true
-	case "manuscript":
-		return actionViewManuscript, true
-	case "bible":
-		return actionViewBible, true
-	case "outline":
-		return actionViewOutline, true
-	case "stats":
-		return actionViewStats, true
-	case "search":
-		return actionViewSearch, true
-	case "reference", "ref":
-		return actionViewReference, true
 	case "inspect":
 		return actionInspect, true
 	case cmdNameComment:
@@ -1858,6 +1910,35 @@ func colonCommandActionID(q string) (string, bool) {
 		return actionHelp, true
 	case "q", "quit":
 		return actionQuit, true
+	default:
+		return "", false
+	}
+}
+
+func colonViewAndMatterActionID(q string) (string, bool) {
+	switch q {
+	case "manuscript":
+		return actionViewManuscript, true
+	case "bible":
+		return actionViewBible, true
+	case "outline":
+		return actionViewOutline, true
+	case "stats":
+		return actionViewStats, true
+	case "search":
+		return actionViewSearch, true
+	case "reference", "ref":
+		return actionViewReference, true
+	case "matter", "paratext":
+		return actionViewMatter, true
+	case "new-matter":
+		return actionNewMatter, true
+	case "matter-meta":
+		return actionEditMatterMeta, true
+	case "delete-matter":
+		return actionDeleteMatter, true
+	case "epigraph":
+		return actionChapterEpigraph, true
 	default:
 		return "", false
 	}
@@ -2182,7 +2263,7 @@ func (m *Model) activateCurrentItem(switchToBible bool) {
 		m.activateBibleLink()
 	case ViewStats:
 		m.activateStatsChapter()
-	case ViewReference:
+	case ViewReference, ViewMatter:
 	}
 }
 
@@ -2267,7 +2348,7 @@ func (m *Model) popNoteHistory() {
 }
 
 func (m *Model) cycleView(delta int) {
-	order := []ViewMode{ViewManuscript, ViewBible, ViewOutline, ViewStats, ViewSearch, ViewReference}
+	order := []ViewMode{ViewManuscript, ViewBible, ViewOutline, ViewStats, ViewSearch, ViewReference, ViewMatter}
 	idx := 0
 	for i, v := range order {
 		if v == m.state.View {
@@ -2337,6 +2418,12 @@ func (m *Model) applyNoteAndOverlayFocus(st FocusState) {
 			m.state.NoteIdx = idx
 		}
 	}
+	if st.MatterID != "" {
+		if idx := m.snap.FindMatterIndex(st.MatterID); idx >= 0 && idx != m.state.MatterIdx {
+			m.state.MatterIdx = idx
+			m.state.MatterParaIdx = 0
+		}
+	}
 	if len(st.Layers) > 0 {
 		m.state.Layers = slices.Clone(st.Layers)
 		if HasLayer(m.state.Layers, LayerLint) {
@@ -2383,6 +2470,11 @@ func (m *Model) broadcastFocus() {
 		}
 		if len(m.snap.Notes) > 0 {
 			f.NoteID = m.snap.Notes[clampIndex(m.state.NoteIdx, len(m.snap.Notes))].ID
+		}
+		if len(m.snap.Matter) > 0 {
+			f.MatterID = m.snap.Matter[clampIndex(m.state.MatterIdx, len(m.snap.Matter))].ID
+		} else {
+			f.MatterID = ""
 		}
 		f.Layers = slices.Clone(m.state.Layers)
 		f.QuickReview = m.state.QuickReview
@@ -2472,11 +2564,13 @@ func (m *Model) reloadSnapshot() {
 		return
 	}
 	if fresh.ModSignature != m.snap.ModSignature {
+		prevMatterID := m.activeMatterID()
 		m.snap = fresh
 		m.invalidateBaselineMentions(true)
 		m.state.SceneIdx = clampIndex(m.state.SceneIdx, len(fresh.Scenes))
 		m.state.OutlineIdx = clampIndex(m.state.OutlineIdx, len(fresh.Scenes))
 		m.state.NoteIdx = clampIndex(m.state.NoteIdx, len(fresh.Notes))
+		m.restoreMatterSelection(prevMatterID)
 		return
 	}
 	if fresh.DiskStamp != m.snap.DiskStamp {
@@ -2498,6 +2592,8 @@ func focusFingerprint(st FocusState) string {
 	b.WriteString(strconv.Itoa(st.ParagraphIdx))
 	b.WriteByte('|')
 	b.WriteString(st.NoteID)
+	b.WriteByte('|')
+	b.WriteString(st.MatterID)
 	b.WriteByte('|')
 	b.WriteString(st.HoveredEntity)
 	b.WriteByte('|')

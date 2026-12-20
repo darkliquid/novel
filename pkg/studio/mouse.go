@@ -420,6 +420,8 @@ func (m *Model) handleBodyClick(
 		return m.handleManuscriptClick(x, relY, pal, width, colWidth, innerHeight)
 	case ViewReference:
 		return m.handleReferenceBodyClick(x, relY, pal, width, innerHeight, true), true, nil
+	case ViewMatter:
+		return m.handleMatterClick(x, relY, pal, width, colWidth, innerHeight), false, nil
 	}
 	return false, false, nil
 }
@@ -841,6 +843,8 @@ func (m *Model) handleManuscriptClick(
 		_, headerLines = renderManuscriptHeader(pal, sv, m.state, colWidth)
 		drawerLines = countLines(renderManuscriptDrawers(pal, m.snap, m.state, sIdx, colWidth))
 	}
+	_, epLines := renderSceneEpigraphSection(pal, sv, colWidth)
+	headerLines += epLines
 	vp, _, availLines, _, _, spans := buildManuscriptViewportWithSpans(
 		pal, sv, m.state, proseTotalW, colWidth, innerHeight, headerLines, drawerLines,
 	)
@@ -1079,6 +1083,8 @@ func (m *Model) handleMouseWheelMsg(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) 
 		}
 	case ViewReference:
 		m.scrollRefPane(delta)
+	case ViewMatter:
+		m.handleMatterWheel(delta)
 	}
 	m.broadcastFocus()
 	return m, cmd

@@ -83,7 +83,7 @@ const (
 	cheatsheetMaxSubKeys       = 9
 	cheatsheetLeaderRowCap     = 4
 	onboardingTipPartsCap      = 6
-	topBarCompactMinWidth      = 124
+	topBarCompactMinWidth      = 136
 	modifiedPillText           = "[MODIFIED]"
 
 	inlineThumbMaxCols      = 28
@@ -119,6 +119,7 @@ func topBarTabs(width int) []topBarTab {
 			{ViewStats, "4:Stats"},
 			{ViewSearch, "5:Find"},
 			{ViewReference, "6:Ref"},
+			{ViewMatter, "7:Mat"},
 		}
 	}
 	return []topBarTab{
@@ -128,6 +129,7 @@ func topBarTabs(width int) []topBarTab {
 		{ViewStats, "4:Stats"},
 		{ViewSearch, "5:Search"},
 		{ViewReference, "6:Ref"},
+		{ViewMatter, "7:Matter"},
 	}
 }
 
@@ -188,6 +190,8 @@ type ViewState struct {
 	BibleFilterView      string
 	NoteHistory          []int
 	OutlineIdx           int
+	MatterIdx            int
+	MatterParaIdx        int
 	SearchIdx            int
 	SearchQuery          string
 	SearchInputActive    bool
@@ -558,6 +562,9 @@ func renderViewBody(
 	st ViewState,
 	width, colWidth, innerHeight int,
 ) string {
+	if st.EditMode == EditChapterEpigraph {
+		return centerColumnBlock(renderEditorCard(pal, st, colWidth, innerHeight), colWidth, width)
+	}
 	switch st.View {
 	case ViewManuscript:
 		return renderManuscript(pal, snap, st, width, colWidth, innerHeight)
@@ -574,6 +581,8 @@ func renderViewBody(
 			pal, snap, refOptsFromState(snap, st, true), width, innerHeight,
 		)
 		return refPane
+	case ViewMatter:
+		return renderMatter(pal, snap, st, width, colWidth, innerHeight)
 	default:
 		return ""
 	}
@@ -1003,7 +1012,7 @@ func renderFooterContent(
 		rightText := "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Cancel"
 		if isSceneRewriteMode(st.EditMode) {
 			rightText = "Alt+←/→: Word  •  Ctrl+←/→: Sent  •  Ctrl+↑/↓: ¶  •  Ctrl+S: Save  •  Esc: Pause"
-		} else if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
+		} else if isFormEditMode(st.EditMode) {
 			rightText = "Tab/Shift+Tab: Next/Prev Field  •  ←/→: Select/Toggle  •  Ctrl+S: Save Form  •  Esc: Cancel"
 		}
 		return fullWidthRow(left, pal.muted.Render(rightText), width)
@@ -1343,7 +1352,7 @@ func renderEditorCard(pal studioPalette, st ViewState, colWidth, innerHeight int
 		title += " " + pal.tagSlow.Render(modifiedPillText)
 	}
 	var content string
-	if st.EditMode == EditBibleNote || st.EditMode == EditSceneSheet {
+	if isFormEditMode(st.EditMode) {
 		content = title + "\n" + st.EditorView
 	} else {
 		hint := pal.muted.Render("Markdown supported: **bold**, *italic*, [[entity|alias]]  •  Blank line splits ¶")
@@ -1375,12 +1384,17 @@ func renderManuscript(
 	if isShowingManuscriptDraft(st) {
 		return renderContextualManuscriptEditor(pal, snap, sv, st, width, colWidth, innerHeight)
 	}
+	epBlock, epLines := renderSceneEpigraphSection(pal, sv, colWidth)
 	drawer := renderManuscriptDrawers(pal, snap, st, sIdx, colWidth)
 	drawerLines := countLines(drawer)
 
 	if len(sv.Scene.Paragraphs) == 0 {
 		var sb strings.Builder
 		sb.WriteString(headerStr)
+		if epBlock != "" {
+			sb.WriteString(epBlock)
+			sb.WriteString("\n\n")
+		}
 		sb.WriteString(pal.muted.Render(emptyScenePrompt(st)))
 		if drawer != "" {
 			sb.WriteByte('\n')
@@ -1396,7 +1410,7 @@ func renderManuscript(
 		proseTotalW = max(minProseWidth, width-spineW-proseGutterWidth)
 	}
 	vp, totalLines, availLines, leftPad, sideAnnotations := buildManuscriptViewport(
-		pal, sv, st, proseTotalW, colWidth, innerHeight, headerLines, drawerLines,
+		pal, sv, st, proseTotalW, colWidth, innerHeight, headerLines+epLines, drawerLines,
 	)
 	vpView := vp.View()
 	if !st.ZenMode {
@@ -1409,6 +1423,10 @@ func renderManuscript(
 	var sb strings.Builder
 	sb.WriteString(centerColumnBlock(strings.TrimRight(headerStr, "\n"), colWidth, proseTotalW))
 	sb.WriteByte('\n')
+	if epBlock != "" {
+		sb.WriteString(centerColumnBlock(epBlock, colWidth, proseTotalW))
+		sb.WriteString("\n\n")
+	}
 	if sideAnnotations {
 		sb.WriteString(indentBlock(vpView, leftPad))
 	} else {
@@ -1547,6 +1565,7 @@ func renderSplitRightEditor(
 
 type splitRightLayout struct {
 	headerStr       string
+	epBlock         string
 	headerLines     int
 	drawer          string
 	vp              viewport.Model
@@ -1571,6 +1590,8 @@ func buildSplitManuscriptViewport(
 		drawer = renderManuscriptDrawers(pal, snap, st, sIdx, rightColW)
 		drawerLines = countLines(drawer)
 	}
+	epBlock, epLines := renderSceneEpigraphSection(pal, sv, rightColW)
+	headerLines += epLines
 	// Reserve +1 line for the scroll indicator row when prose overflows.
 	if drawerLines > 0 && headerLines+minProseViewportLines+1+drawerLines > rightBodyH {
 		drawer = ""
@@ -1582,6 +1603,7 @@ func buildSplitManuscriptViewport(
 	)
 	return splitRightLayout{
 		headerStr:       headerStr,
+		epBlock:         epBlock,
 		headerLines:     headerLines,
 		drawer:          drawer,
 		vp:              vp,
@@ -1641,6 +1663,10 @@ func renderSplitRightProse(
 	if lay.headerStr != "" {
 		sb.WriteString(alignCol(strings.TrimRight(lay.headerStr, "\n")))
 		sb.WriteByte('\n')
+	}
+	if lay.epBlock != "" {
+		sb.WriteString(alignCol(lay.epBlock))
+		sb.WriteString("\n\n")
 	}
 	if lay.sideAnnotations {
 		sb.WriteString(indentBlock(vpView, lay.leftPad))
@@ -1724,15 +1750,27 @@ func renderZenManuscript(
 	if isShowingManuscriptDraft(st) {
 		return centerColumnBlock(renderEditorCard(pal, st, colWidth, innerHeight), colWidth, width)
 	}
+	epBlock, epLines := renderSceneEpigraphSection(pal, sv, colWidth)
 	if len(sv.Scene.Paragraphs) == 0 {
-		empty := pal.muted.Render(emptyScenePrompt(st))
-		return centerColumnBlock(empty, colWidth, width)
+		var sb strings.Builder
+		if epBlock != "" {
+			sb.WriteString(epBlock)
+			sb.WriteString("\n\n")
+		}
+		sb.WriteString(pal.muted.Render(emptyScenePrompt(st)))
+		return centerColumnBlock(sb.String(), colWidth, width)
 	}
-	vp, _, _, leftPad, sideAnnotations := buildManuscriptViewport(pal, sv, st, width, colWidth, innerHeight, 0, 0)
+	vp, _, _, leftPad, sideAnnotations := buildManuscriptViewport(pal, sv, st, width, colWidth, innerHeight, epLines, 0)
+	var body string
 	if sideAnnotations {
-		return indentBlock(vp.View(), leftPad)
+		body = indentBlock(vp.View(), leftPad)
+	} else {
+		body = centerColumnBlock(vp.View(), colWidth, width)
 	}
-	return centerColumnBlock(vp.View(), colWidth, width)
+	if epBlock == "" {
+		return body
+	}
+	return centerColumnBlock(epBlock, colWidth, width) + "\n\n" + body
 }
 
 func indentBlock(block string, spaces int) string {
@@ -2124,6 +2162,8 @@ func ComputeManuscriptScrollOffset(snap *DataSnapshot, st ViewState) int {
 		_, headerLines = renderManuscriptHeader(pal, sv, st, colWidth)
 		drawerLines = countLines(renderManuscriptDrawers(pal, snap, st, sIdx, colWidth))
 	}
+	_, epLines := renderSceneEpigraphSection(pal, sv, colWidth)
+	headerLines += epLines
 	vp, _, _, _, _ := buildManuscriptViewport(
 		pal, sv, st, width, colWidth, innerHeight, headerLines, drawerLines,
 	)
