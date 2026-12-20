@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>novel — Plain-Folder Literary Studio, Forensic Craft Engine &amp; MCP Server</title>
-  <meta name="description" content="A pure-Go, zero-CGO plain-folder novel repository, strict modal &amp; dual-pane rewrite terminal studio, deterministic multi-language forensic audit engine, shared settings &amp; cross-book name registry, NEO-styled EPUB/omnibus publisher, KOReader annotation sync, and optional 54-tool MCP server with 14 agent skills.">
+  <meta name="description" content="A pure-Go, zero-CGO plain-folder novel repository, strict modal &amp; dual-pane rewrite terminal studio, deterministic multi-language forensic audit engine, shared settings &amp; cross-book name registry, NEO-styled EPUB/omnibus publisher, KOReader annotation sync, and optional 59-tool MCP server with 14 agent skills.">
   <style>
     :root {
       color-scheme: light dark;
@@ -316,6 +316,7 @@
     }
     .pill-normal { background: var(--accent); color: var(--accent-ink); }
     .pill-insert { background: var(--accent-3); color: var(--accent-ink); }
+    .pill-visual { background: var(--accent-2); color: var(--accent-ink); }
     .pill-review { background: var(--accent-warn); color: var(--accent-ink); }
     .pill-command { background: var(--accent-purple); color: var(--accent-ink); }
 
@@ -1123,14 +1124,14 @@
         <div>
           <h1 class="wordmark"><span class="glyph" aria-hidden="true">✦</span>novel</h1>
           <p class="masthead-deck">
-            A local-first novel repository, strict modal &amp; dual-pane rewrite terminal studio, offline multi-language forensic audit engine, shared settings &amp; cross-book name registry, NEO-styled EPUB &amp; omnibus publisher, KOReader sync, and optional 54-tool MCP server with 14 bundled agent skills — built around clean folders you will still own in thirty years.
+            A local-first novel repository, strict modal &amp; dual-pane rewrite terminal studio, offline multi-language forensic audit engine, shared settings &amp; cross-book name registry, NEO-styled EPUB &amp; omnibus publisher, KOReader sync, and optional 59-tool MCP server with 14 bundled agent skills — built around clean folders you will still own in thirty years.
           </p>
         </div>
         <aside class="colophon-box" aria-label="Technical colophon">
           <div><strong>STACK:</strong> Pure Go · <code>CGO_ENABLED=0</code></div>
           <div><strong>STUDIO:</strong> Charm v2 · Modal UX · <code>Ctrl+P</code> · Dual-Pane Rewrite</div>
           <div><strong>FORENSIC:</strong> 17 ceilings · 6 dossiers · 19 Snowball stemmers · YAML packs</div>
-          <div><strong>COMPAT:</strong> NEO · MondoWrite · EPUB / KOReader · 54 MCP tools · 14 skills</div>
+          <div><strong>COMPAT:</strong> NEO · MondoWrite · EPUB / KOReader · 59 MCP tools · 14 skills</div>
         </aside>
       </div>
 
@@ -1143,7 +1144,7 @@
         <a href="#multi-author">§ VI. Multi-Author Sync</a>
         <a href="#settings">§ VII. Shared Settings &amp; Names</a>
         <a href="#compatibility">§ VIII. EPUB, KOReader &amp; Interop</a>
-        <a href="#docs">§ IX. Reference &amp; 54 MCP Tools</a>
+        <a href="#docs">§ IX. Reference &amp; 59 MCP Tools</a>
       </nav>
 
       <div class="studio-progress-strip" aria-label="4-level Studio progress strip">
@@ -1194,7 +1195,7 @@
           <img src="./assets/01-manuscript-centered.png" width="1428" height="708" alt="novel studio Manuscript view showing the NORMAL mode pill, tabs 1:Manuscript through 6:Ref, centered 80-column prose with active paragraph bar, entity highlights, 4-level progress strip, and scrollbar.">
         </div>
         <div class="plate-caption">
-          Clean prose stays centered at <code>80c</code>/<code>120c</code>/<code>full</code>. Strict modal navigation (<code>NORMAL</code> / <code>INSERT</code> / <code>REVIEW</code> / <code>COMMAND</code>) pairs ~15 universal keys with a dynamic <kbd>Space</kbd> Which-Key menu and global <kbd>Ctrl+P</kbd> Command Palette.
+          Clean prose stays centered at <code>80c</code>/<code>120c</code>/<code>full</code>. Strict modal navigation (<code>NORMAL</code> / <code>INSERT</code> / <code>VISUAL</code> / <code>REVIEW</code> / <code>COMMAND</code>) pairs ~15 universal keys with mouse/keyboard selection, OS clipboard + OSC 52, disk-backed undo/redo, a dynamic <kbd>Space</kbd> Which-Key menu, and global <kbd>Ctrl+P</kbd> Command Palette.
         </div>
       </figure>
     </section>
@@ -1223,12 +1224,12 @@
               <p>An Aho-Corasick trie matches <code>aliases</code> &amp; <code>contextualAliases</code> on load—prose stays free of brackets, attribution tags, or review markers.</p>
             </article>
             <article class="pillar-card">
-              <h3>03 · 6 UNIX SINGLE-VIEW PANES</h3>
-              <p>Each <code>novel studio</code> process renders one focused view (<code>manuscript</code>, <code>bible</code>, <code>outline</code>, <code>stats</code>, <code>search</code>, <code>reference</code>) synced atomically over <code>.novel/studio-state.json</code>.</p>
+              <h3>03 · 7 UNIX SINGLE-VIEW PANES</h3>
+              <p>Each <code>novel studio</code> process renders one focused view (<code>manuscript</code>, <code>bible</code>, <code>outline</code>, <code>stats</code>, <code>search</code>, <code>reference</code>, <code>matter</code>) synced atomically over <code>.novel/studio-state.json</code>.</p>
             </article>
             <article class="pillar-card">
               <h3>04 · AI STRICTLY OPTIONAL</h3>
-              <p>Work completely offline as a modal writer's studio, forensic craft auditor &amp; EPUB publisher, headless as a 54-tool MCP server + 14 skills, or side-by-side in a multiplexer.</p>
+              <p>Work completely offline as a modal writer's studio, forensic craft auditor &amp; EPUB publisher, headless as a 59-tool MCP server + 14 skills, or side-by-side in a multiplexer.</p>
             </article>
           </div>
         </div>
@@ -1280,7 +1281,8 @@
               <ul>
                 <li>Toggle margin layers cleanly via <kbd>Space l</kbd>: entities (<kbd>e</kbd>), attribution (<kbd>a</kbd>), comments (<kbd>c</kbd>), tags (<kbd>t</kbd>), craft lint (<kbd>l</kbd>), or keep legacy single-key bindings with <code>--keymap classic</code>.</li>
                 <li>Run offline <code>novel lint forensic --fail-on fail</code> and <code>novel clean</code> to catch syntactic tics, weather monoculture, POV head-hops, and invisible UTF-8 anomalies before publishing.</li>
-                <li>Export NEO-styled EPUBs &amp; series omnibuses and sync back KOReader highlights/notes via <code>novel comment import</code>.</li>
+                <li>Draft from a blank folder with continuous single-pane drafting (<kbd>A</kbd> / <kbd>Space b e</kbd> / <code>:draft</code>), NEO/Markdown inline breaks (<code>\n\n\n</code> / <code>***</code> scenes, <code>\n\n\n\n+</code> / <code># Title</code> chapters), <code>VISUAL</code> selection + OSC 52 clipboard (<kbd>V</kbd>), and disk-backed undo/redo (<kbd>u</kbd>/<kbd>Ctrl+R</kbd>).</li>
+                <li>Manage 15 front/back matter paratext kinds in <code>7:Matter</code> (<kbd>Space m</kbd>) and chapter epigraphs (<kbd>Space n e</kbd> / <code>:epigraph</code>), then export NEO-styled EPUB 3 editions (or <code>--no-matter</code>) and sync back KOReader highlights/notes via <code>novel comment import</code>.</li>
               </ul>
             </div>
             <div class="copyable">
@@ -1318,7 +1320,7 @@ $ novel comment import ./ash-clock.epub -p ./ash-clock</code></pre>
                 Prefer Neovim, VS Code, or NEO Editor for writing while giving Antigravity, Claude Code, Codex CLI, Cursor, or Claude Desktop structured continuity superpowers? Run <code>novel mcp</code> standalone without opening Studio.
               </p>
               <p>
-                When launched from your workspace root (<code>pwd</code>), <code>novel mcp</code> discovers <code>book.json</code> and <code>.novel.json</code> upward automatically. Connect agents with <strong>54 annotated MCP tools</strong> (31 read-only, 23 mutating — including <code>scene_beats</code>, <code>forensic_lint</code>, <code>setting_check</code>, <code>setting_audit_dossier</code>, and <code>denylist_check</code>) and export all <strong>14 bundled SOP skills</strong> (core drafting/editing workflows, prose hygiene &amp; voice profiling, plus multi-mode critique and deep continuity/experience/prose QA with disclosed <code>references/</code> files), governed by 3 write policies:
+                When launched from your workspace root (<code>pwd</code>), <code>novel mcp</code> discovers <code>book.json</code> and <code>.novel.json</code> upward automatically. Connect agents with <strong>59 annotated MCP tools</strong> (33 read-only, 26 mutating — including <code>matter_list</code>, <code>matter_read</code>, <code>matter_upsert</code>, <code>matter_delete</code>, <code>chapter_epigraph</code>, <code>scene_beats</code>, <code>forensic_lint</code>, <code>setting_check</code>, <code>setting_audit_dossier</code>, and <code>denylist_check</code>) and export all <strong>14 bundled SOP skills</strong> (core drafting/editing workflows, prose hygiene &amp; voice profiling, plus multi-mode critique and deep continuity/experience/prose QA with disclosed <code>references/</code> files), governed by 3 write policies:
               </p>
               <ul>
                 <li><code>ask</code> <em>(default)</em> — read &amp; analysis tools only; comments, review tags, and mutations blocked.</li>
@@ -1413,12 +1415,12 @@ $ novel studio stats</code></pre>
         <article class="sync-box">
           <h3>STRICT MODAL UX · WHICH-KEY &amp; GLOBAL <code>Ctrl+P</code> PALETTE</h3>
           <p style="margin: 0 0 0.65rem; font-size: 0.92rem; color: var(--fg-muted);">
-            A colored Mode Pill anchored on the footer (<span class="mode-pill pill-normal">NORMAL</span> <span class="mode-pill pill-insert">INSERT</span> <span class="mode-pill pill-review">REVIEW</span> <span class="mode-pill pill-command">COMMAND</span>) keeps every keystroke predictable across Linux, macOS, and Windows terminals with zero required <code>Alt+</code> chords.
+            A colored Mode Pill anchored on the footer (<span class="mode-pill pill-normal">NORMAL</span> <span class="mode-pill pill-insert">INSERT</span> <span class="mode-pill pill-visual">VISUAL</span> <span class="mode-pill pill-review">REVIEW</span> <span class="mode-pill pill-command">COMMAND</span>) keeps every keystroke predictable across Linux, macOS, and Windows terminals with zero required <code>Alt+</code> chords.
           </p>
           <ul style="margin: 0; padding-left: 1.15rem; font-family: var(--font-ui); font-size: 0.9rem; color: var(--fg-muted);">
-            <li><strong>Dynamic <kbd>Space</kbd> Which-Key bar:</strong> Groups Views (<code>v</code>), Layers (<code>l</code>), Rewrite (<code>r</code>), Comments (<code>c</code>), New (<code>n</code>), and Buffer (<code>b</code>)—auto-updating when you remap <code>&lt;leader&gt;</code>.</li>
-            <li><strong>Global <kbd>Ctrl+P</kbd> Fuzzy Command Palette:</strong> Works from any view and any mode (safe inside <code>INSERT</code> without losing edits), showing live resolved keybinds, themes, and dynamic <code>Compare Snapshot: &lt;name&gt;</code> entries.</li>
-            <li><strong>Zero-friction migration:</strong> Retired single keys show unobtrusive onboarding hints; opt into legacy flat bindings anytime with <code>--keymap classic</code> or migrate configs via <code>novel studio keys migrate</code>.</li>
+            <li><strong>Selection, Clipboard &amp; Disk-Backed Undo/Redo:</strong> Press <kbd>V</kbd> for paragraph-range <code>VISUAL</code> selection (<kbd>y</kbd>/<kbd>Y</kbd> copy, <kbd>d</kbd>/<kbd>x</kbd> cut, <kbd>p</kbd>/<kbd>P</kbd> paste-replace), drag with the mouse in reading columns for clean OS clipboard + OSC 52 copy, and step history with <kbd>u</kbd>/<kbd>Ctrl+R</kbd>.</li>
+            <li><strong>Blank-Slate Drafting &amp; Inline Breaks:</strong> Press <kbd>A</kbd> / <kbd>Space b e</kbd> / <code>:draft</code> to draft continuously in one pane; <code>\n\n\n</code> or <code>***</code> splits scenes and <code>\n\n\n\n+</code> or <code># Title</code> splits chapters on save with live ghost break dividers.</li>
+            <li><strong>Dynamic <kbd>Space</kbd> Which-Key bar &amp; <kbd>Ctrl+P</kbd> Palette:</strong> Groups Views (<code>v</code>), Layers (<code>l</code>), Rewrite (<code>r</code>), Comments (<code>c</code>), New (<code>n</code>), Matter (<code>m</code>), and Buffer (<code>b</code>); <kbd>Ctrl+P</kbd> runs actions, themes, and <code>Compare Snapshot:</code> targets from any mode.</li>
           </ul>
         </article>
 
@@ -2433,11 +2435,15 @@ $ novel note alias remove char-hero "Dad" "Eyes"</code></pre>
         <article class="sync-box">
           <h3>PUBLISHING · NEO-STYLED EPUB &amp; SERIES OMNIBUS</h3>
           <p style="margin-top: 0; font-size: 0.92rem; color: var(--fg-muted);">
-            Export valid EPUB 3/2 editions with 6 font presets (<code>serif</code>, <code>georgia</code>, <code>palatino</code>, <code>garamond</code>, <code>literata</code>, <code>sans</code>), embedded <code>.ttf</code>/<code>.otf</code>/<code>.woff2</code> fonts (<code>--font-file</code>), chapter-opener drop caps, flush-left opening &amp; smart dialogue indentation, justification, and hyphenation. Bundle multi-book series into a hierarchical omnibus with per-book cover openers and a pure-Go <code>1200&times;1800</code> mosaic composite cover (or typographic fallback) when <code>--cover</code> is omitted.
+            Export valid EPUB 3/2 editions with 6 font presets (<code>serif</code>, <code>georgia</code>, <code>palatino</code>, <code>garamond</code>, <code>literata</code>, <code>sans</code>), embedded <code>.ttf</code>/<code>.otf</code>/<code>.woff2</code> fonts (<code>--font-file</code>), chapter-opener drop caps, flush-left opening &amp; smart dialogue indentation, justification, and hyphenation. Front &amp; back matter (15 paratext kinds: pre-TOC prelims, post-TOC front matter, back matter) and chapter-opening epigraphs place cleanly around the <code>bodymatter</code> landmark—keeping narrative stats, lint, and RAG untouched (pass <code>--no-matter</code> for body-only output). Bundle multi-book series into a hierarchical omnibus with per-book cover openers and a pure-Go <code>1200&times;1800</code> mosaic composite cover (or typographic fallback) when <code>--cover</code> is omitted.
           </p>
-          <pre class="code-block"><code># Single novel with NEO typography &amp; embedded font
+          <pre class="code-block"><code># Single novel with NEO typography, embedded font &amp; paratext/epigraphs (--no-matter to omit)
 $ novel export epub ./ash-clock.epub --font garamond \
   --font-file ./fonts/EBGaramond.woff2 --drop-caps --cover ./cover.jpg
+
+# Manage front/back matter &amp; chapter epigraphs
+$ novel matter add --kind dedication --body "For everyone who reads past midnight."
+$ novel chapter epigraph 1 --text "Time is a debt we pay in ash." --attribution "Guild proverb"
 
 # Multi-book series omnibus with auto-generated mosaic composite cover
 $ novel series export epub ./ash-clock-omnibus.epub --books 1,2,3</code></pre>
@@ -2507,7 +2513,7 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
             <tr>
               <th>MCP Agents (Claude, Codex, Cursor, Antigravity)</th>
               <td data-label="Direction">Stdio MCP + <code>novel skills export</code></td>
-              <td data-label="Preserves">54 annotated tools + 14 skills gated by <code>ask</code> / <code>comment-only</code> / <code>autonomous</code></td>
+              <td data-label="Preserves">59 annotated tools + 14 skills gated by <code>ask</code> / <code>comment-only</code> / <code>autonomous</code></td>
               <td data-label="Notes"><code>pwd</code>-aware discovery, <code>forensic_lint</code> gate, and sharded <code>ai</code> attribution ledgers.</td>
             </tr>
           </tbody>
@@ -2519,7 +2525,7 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
     <section id="docs" class="folio-section" aria-labelledby="docs-heading">
       <div class="section-kicker">§ IX · MANUAL, MODAL KEYMAP &amp; TOOL REFERENCE</div>
       <div class="docs-header-row">
-        <h2 id="docs-heading" class="folio-heading" style="margin-bottom: 0;">Reference — Modal Keybindings, 54 MCP Tools &amp; Complete CLI Help</h2>
+        <h2 id="docs-heading" class="folio-heading" style="margin-bottom: 0;">Reference — Modal Keybindings, 59 MCP Tools &amp; Complete CLI Help</h2>
         <button type="button" class="btn-mono" command="--toggle-all" commandfor="docs-accordion-group" aria-expanded="false">
           <span class="expand-lbl">Expand all panels</span>
           <span class="collapse-lbl">Collapse all panels</span>
@@ -2549,7 +2555,9 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
                   <tr><th><kbd>Ctrl+H</kbd> / <kbd>Ctrl+L</kbd> · <kbd>1</kbd>–<kbd>3</kbd>, <kbd>d</kbd>, <kbd>y</kbd>, <kbd>[</kbd>/<kbd>]</kbd>, <kbd>r</kbd></th><td data-label="Mode">Reference Pane</td><td data-label="Action">Focus Left Reference / Right Manuscript pane (or click); switch <code>1·Prose</code>/<code>2·Feedback</code>/<code>3·Context</code>, toggle diff/sync, cycle baseline, resolve feedback</td></tr>
                   <tr><th><kbd>i</kbd> · <kbd>o</kbd>/<kbd>O</kbd> · <kbd>Ctrl+S</kbd> · <kbd>Esc</kbd></th><td data-label="Mode"><code>INSERT</code></td><td data-label="Action">In-place paragraph/form editor, insert ¶ below/above, save (<kbd>Ctrl+S</kbd>), format (<kbd>Ctrl+B</kbd>/<kbd>Ctrl+T</kbd>); <kbd>Esc</kbd> pauses scene rewrites as <code>[MODIFIED]</code> (<kbd>Space b w</kbd>/<kbd>x</kbd>)</td></tr>
                   <tr><th><kbd>v</kbd> + <kbd>s</kbd>/<kbd>u</kbd>/<kbd>y</kbd>/<kbd>c</kbd>/<kbd>r</kbd>/<kbd>x</kbd> · <kbd>n</kbd>/<kbd>p</kbd></th><td data-label="Mode"><code>REVIEW</code></td><td data-label="Action">Quick Review: tag <code>SLOW</code> (<kbd>s</kbd>), <code>CONFUSING</code> (<kbd>u</kbd>), <code>CLUNKY</code> (<kbd>y</kbd>), comment (<kbd>c</kbd>), resolve (<kbd>r</kbd>), clear (<kbd>x</kbd>), step tags (<kbd>n</kbd>/<kbd>p</kbd>); <kbd>Esc</kbd>/<kbd>v</kbd> exits</td></tr>
-                  <tr><th><kbd>Space c</kbd> · <kbd>Space n</kbd> · <kbd>Space b</kbd></th><td data-label="Mode">Which-Key · Ops</td><td data-label="Action">Comments (<code>a</code> add, <code>r</code> resolve, <code>v</code> review, <code>n</code>/<code>p</code> tags), New (<code>s</code> scene, <code>n</code> note), Buffer (<code>r</code> reload, <code>w</code> save draft, <code>x</code> discard draft)</td></tr>
+                  <tr><th><kbd>V</kbd> + <kbd>y</kbd>/<kbd>Y</kbd>/<kbd>d</kbd>/<kbd>x</kbd>/<kbd>p</kbd>/<kbd>P</kbd> · <kbd>u</kbd>/<kbd>Ctrl+R</kbd></th><td data-label="Mode"><code>VISUAL</code> · Undo</td><td data-label="Action">Paragraph-range select (or mouse drag-to-copy with OS clipboard + OSC 52), yank/cut/paste-replace, and disk-backed undo/redo across edits</td></tr>
+                  <tr><th><kbd>A</kbd> / <kbd>Space b e</kbd> / <code>:draft</code></th><td data-label="Mode"><code>INSERT</code> · Draft</td><td data-label="Action">Continuous single-pane scene drafter with live ghost break dividers (<code>\n\n\n</code>/<code>***</code> scenes, <code>\n\n\n\n+</code>/<code># Title</code> chapters on <kbd>Ctrl+S</kbd>)</td></tr>
+                  <tr><th><kbd>Space c</kbd> · <kbd>Space n</kbd> · <kbd>Space m</kbd> · <kbd>Space b</kbd></th><td data-label="Mode">Which-Key · Ops</td><td data-label="Action">Comments (<code>a</code> add, <code>r</code> resolve, <code>v</code> review, <code>n</code>/<code>p</code> tags), New (<code>s</code> scene, <code>c</code> chapter, <code>r</code> rename, <code>e</code> epigraph, <code>n</code> note), Matter (<code>7:Matter</code>), Buffer (<code>d</code> cut ¶, <code>e</code> draft, <code>r</code> reload, <code>w</code> save, <code>x</code> discard)</td></tr>
                   <tr><th><kbd>m</kbd> · <kbd>x</kbd> · <kbd>/</kbd> · <kbd>?</kbd></th><td data-label="Mode">View-Local</td><td data-label="Action">Toggle Outline Corkboard / Stats Trends (<kbd>m</kbd>), expand Bible tree or all chapter bars (<kbd>x</kbd>), search/filter (<kbd>/</kbd>), modal cheatsheet (<kbd>?</kbd>)</td></tr>
                 </tbody>
               </table>
@@ -2558,17 +2566,17 @@ $ novel comment import ./ash-clock.sdr/metadata.epub.lua --author "Clara"</code>
         </details>
 
         <details class="doc-item">
-          <summary><span>Complete 54-Tool MCP Server Reference (31 Read-Only, 23 Mutating &amp; 3 Write Policies)</span></summary>
+          <summary><span>Complete 59-Tool MCP Server Reference (33 Read-Only, 26 Mutating &amp; 3 Write Policies)</span></summary>
           <div class="doc-panel">
-            <div class="table-wrapper" tabindex="0" role="region" aria-label="Complete 54 MCP tools table">
+            <div class="table-wrapper" tabindex="0" role="region" aria-label="Complete 59 MCP tools table">
               <table>
                 <thead>
                   <tr><th>Tier</th><th>Tool Name</th><th>Purpose</th></tr>
                 </thead>
                 <tbody>
-                  <tr><th>Read-Only (31)</th><td data-label="Tool"><code>project_overview</code>, <code>read_chapter</code>, <code>read_scene</code>, <code>scene_beats</code>, <code>list_notes</code>, <code>read_note</code>, <code>search_hybrid</code>, <code>get_drafting_context</code>, <code>get_stats</code>, <code>get_granular_stats</code>, <code>compare_stats</code>, <code>lint_prose</code>, <code>forensic_lint</code>, <code>audit_project</code>, <code>list_comments</code>, <code>get_review_tags</code>, <code>visualize_graph</code>, <code>assemble_asset_prompt</code>, <code>list_snapshots</code>, <code>series_overview</code>, <code>series_search</code>, <code>series_stats</code>, <code>get_attribution</code>, <code>studio_status</code>, <code>setting_info</code>, <code>setting_check</code>, <code>setting_audit_dossier</code>, <code>names_list</code>, <code>names_lookup</code>, <code>names_collisions</code>, <code>denylist_check</code></td><td data-label="Purpose">Project metadata, scene/chapter ETags, zero-LLM SVO+dialogue scene beats (<code>scene_beats</code>), Bible notes, RRF hybrid RAG search, budgeted context packets, telemetry, native+Vale lint, offline multi-language forensic audit gate (<code>forensic_lint</code>), hygiene audits, comments &amp; quick-review tags, graphs, asset prompts, snapshots, series queries, 2D attribution reads, live Studio pane status, shared setting inspection/checks/dossiers, and Name Registry lookups, collision detection &amp; layered denylist evaluation.</td></tr>
+                  <tr><th>Read-Only (33)</th><td data-label="Tool"><code>project_overview</code>, <code>read_chapter</code>, <code>read_scene</code>, <code>scene_beats</code>, <code>list_notes</code>, <code>read_note</code>, <code>search_hybrid</code>, <code>get_drafting_context</code>, <code>get_stats</code>, <code>get_granular_stats</code>, <code>compare_stats</code>, <code>lint_prose</code>, <code>forensic_lint</code>, <code>audit_project</code>, <code>list_comments</code>, <code>get_review_tags</code>, <code>visualize_graph</code>, <code>assemble_asset_prompt</code>, <code>list_snapshots</code>, <code>series_overview</code>, <code>series_search</code>, <code>series_stats</code>, <code>get_attribution</code>, <code>studio_status</code>, <code>matter_list</code>, <code>matter_read</code>, <code>setting_info</code>, <code>setting_check</code>, <code>setting_audit_dossier</code>, <code>names_list</code>, <code>names_lookup</code>, <code>names_collisions</code>, <code>denylist_check</code></td><td data-label="Purpose">Project metadata, scene/chapter ETags, zero-LLM SVO+dialogue scene beats (<code>scene_beats</code>), Bible notes, RRF hybrid RAG search, budgeted context packets, telemetry, native+Vale lint, offline multi-language forensic audit gate (<code>forensic_lint</code>), hygiene audits, comments &amp; quick-review tags, graphs, asset prompts, snapshots, series queries, 2D attribution reads, live Studio pane status, front/back matter paratext inspection, shared setting inspection/checks/dossiers, and Name Registry lookups, collision detection &amp; layered denylist evaluation.</td></tr>
                   <tr><th>Annotate (3)</th><td data-label="Tool"><code>add_comment</code>, <code>resolve_comment</code>, <code>set_review_tag</code></td><td data-label="Purpose">Attach scoped todos, continuity flags, suggested replacements, and quick-review paragraph tags (<code>SLOW</code>, <code>CONFUSING</code>, <code>CLUNKY</code>) in <code>comments/comments.jsonl</code> without altering chapter prose (allowed in <code>comment-only</code>).</td></tr>
-                  <tr><th>Mutate (18)</th><td data-label="Tool"><code>studio_focus</code>, <code>apply_comment_suggestion</code>, <code>write_scene</code>, <code>replace_passage</code>, <code>set_scene_sheet</code>, <code>create_chapter</code>, <code>upsert_note</code>, <code>derive_bible</code>, <code>link_entities</code>, <code>assign_outline_beat</code>, <code>create_snapshot</code>, <code>stamp_attribution</code>, <code>sync_project</code>, <code>setting_build</code>, <code>setting_add</code>, <code>setting_promote</code>, <code>setting_fix</code>, <code>denylist_manage</code></td><td data-label="Purpose">Studio pane focus sync, revisions with automatic UTF-8 sanitization, pre-edit versions, darling archives, 3-way paragraph merge, Story Bible derivation/edges, outline beats, snapshots, explicit attribution stamping, hub/Git sync, shared setting creation/linking/promotion/remediation (<code>plan</code>/<code>comments</code>/<code>apply</code>), and layered denylist rule/allow management (mutating writes require <code>autonomous</code> policy; <code>setting_fix</code> in <code>comments</code> mode works under <code>comment-only</code>).</td></tr>
+                  <tr><th>Mutate (21)</th><td data-label="Tool"><code>studio_focus</code>, <code>apply_comment_suggestion</code>, <code>write_scene</code>, <code>replace_passage</code>, <code>set_scene_sheet</code>, <code>create_chapter</code>, <code>matter_upsert</code>, <code>matter_delete</code>, <code>chapter_epigraph</code>, <code>upsert_note</code>, <code>derive_bible</code>, <code>link_entities</code>, <code>assign_outline_beat</code>, <code>create_snapshot</code>, <code>stamp_attribution</code>, <code>sync_project</code>, <code>setting_build</code>, <code>setting_add</code>, <code>setting_promote</code>, <code>setting_fix</code>, <code>denylist_manage</code></td><td data-label="Purpose">Studio pane focus sync, revisions with automatic UTF-8 sanitization, pre-edit versions, darling archives, 3-way paragraph merge, front/back matter &amp; chapter epigraph CRUD (<code>chapter_epigraph</code> is read-only when no mutation arguments are passed), Story Bible derivation/edges, outline beats, snapshots, explicit attribution stamping, hub/Git sync, shared setting creation/linking/promotion/remediation (<code>plan</code>/<code>comments</code>/<code>apply</code>), and layered denylist rule/allow management (mutating writes require <code>autonomous</code> policy; <code>setting_fix</code> in <code>comments</code> mode works under <code>comment-only</code>).</td></tr>
                   <tr><th>Lease (2)</th><td data-label="Tool"><code>acquire_lock</code>, <code>release_lock</code></td><td data-label="Purpose">Cooperative time-bounded resource leases coordinated with OS <code>flock</code> and external <code>verrous/</code> locks.</td></tr>
                 </tbody>
               </table>
@@ -2591,7 +2599,7 @@ Commands:
   asset        Link media assets and assemble visual prompts
   attribution  Inspect 2-dimensional (Author x Mode: human/ai) word attribution
   audit        Audit link hygiene, uncarded proper nouns (--pos for sentence-initial), meta-card leaks, and orphan cards
-  chapter      Manage chapters (list, create, read)
+  chapter      Manage chapters (list, create --after|--before, read, epigraph)
   clean        Sanitize chapters, Bible notes, sheets, comments, and manifest of invisible/anomalous UTF-8 characters
   comment      Manage multi-granularity editorial todos, margin comments, and KOReader sync (import)
   config       Inspect and update layered config (.novel.json -&gt; ~/.config/novel/config.json -&gt; /etc/novel/config.json)
@@ -2604,12 +2612,13 @@ Commands:
   link         Link two Story Bible notes or scenes
   lint         Run native fiction/AI-tell linter, embedded Vale rules, and offline forensic audit gate (lint forensic)
   lock         Check external locks or manage cooperative agent leases
-  mcp          Run the stdio MCP server for the novel project (54 annotated tools)
+  matter       Manage front/back matter paratext (list, add, read, edit, move, delete, export)
+  mcp          Run the stdio MCP server for the novel project (59 annotated tools)
   names        Inspect cross-book name registries, collisions, denylists, and exceptions
   note         Manage Story Bible notes (list, get, upsert, delete, derive --ner)
   outline      Manage multi-framework outlines (templates, init, assign, audit)
   overview     Show project overview, chapters, scenes, and word counts
-  scene        Read, write, or extract zero-LLM SVO beats (scene beats) for individual scenes
+  scene        Read, write, create, or extract zero-LLM SVO beats (scene beats) for individual scenes
   search       Hybrid FTS5 + vector similarity + graph search across prose and Bible notes
   series       Manage multi-book series sharing a World Bible, assets, author, and omnibus EPUB export
   setting      Manage shared settings, cross-book continuity checks, and promotion plans

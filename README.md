@@ -37,7 +37,9 @@ Built to work cleanly alongside local-first writing apps—and heavily inspired 
   - [12. Multi-Agent Concurrency, Locks, Snapshots & Darlings](#12-multi-agent-concurrency-locks-snapshots--darlings)
   - [13. 2D Attribution (`Author × Human/AI`) & Multi-Author Sync](#13-2d-attribution-author--humanai--multi-author-sync)
   - [14. Shared Settings, Name Registry, Denylists & Compatibility Checking](#14-shared-settings-name-registry-denylists--compatibility-checking)
-- [MCP Tool Reference (54 Tools)](#mcp-tool-reference-54-tools)
+  - [15. Front & Back Matter, Paratext & Chapter Epigraphs](#15-front--back-matter-paratext--chapter-epigraphs)
+  - [16. Blank-Slate Drafting, Inline Breaks & Studio Editing](#16-blank-slate-drafting-inline-breaks--studio-editing)
+- [MCP Tool Reference (59 Tools)](#mcp-tool-reference-59-tools)
 - [Development](#development)
 
 ---
@@ -481,8 +483,10 @@ novel import markdown manuscript.md ./my-novel --derive-bible --ner
 # Run Story Bible & link derivation anytime on an existing project (--ner maps PERSON/GPE/LOC/FAC/ORG)
 novel note derive --ner --min-mentions 2 --link-prose
 
-# Export manuscript or Story Bible compendium to Markdown
-novel export markdown ./manuscript-export.md
+# Export manuscript, EPUB 3 (with paratext/epigraphs; --no-matter to omit), or Story Bible compendium
+novel export epub ./book.epub --font garamond --drop-caps
+novel export epub ./body-only.epub --no-matter
+novel export markdown ./manuscript-export.md --no-matter
 novel export bible ./bible-compendium.md
 ```
 
@@ -560,9 +564,38 @@ novel names exceptions add --scope setting --target @aethelgard \
 novel names exceptions list @aethelgard
 ```
 
+### 15. Front & Back Matter, Paratext & Chapter Epigraphs
+
+Keep front matter, back matter, and chapter-opening epigraphs cleanly separated from narrative prose so they never skew manuscript word counts, pacing stats, forensic lint ceilings, RAG search, or Story Bible audits—while rendering automatically in EPUB 3, omnibus, and Markdown exports:
+
+- **15 built-in paratext kinds:** `copyright`, `dedication`, `epigraph`, `foreword`, `preface`, `introduction`, `authors_note`, `dramatis_personae`, `afterword`, `acknowledgments`, `appendix`, `glossary`, `about_author`, `also_by`, and `custom` (stored as `matter/<id>.html` or `.md` and indexed under `novel.frontMatter` / `novel.backMatter` in `book.json`).
+- **EPUB 3 spine & landmarks:** Pre-TOC prelims (`copyright`, `dedication`, `epigraph`) appear before the table of contents, post-TOC front matter follows it, the first narrative chapter carries the `bodymatter` landmark, and back matter closes the book. Pass `--no-matter` to `novel export epub`, `novel export markdown`, or `novel series export epub` for body-only output.
+- **Chapter epigraphs & Studio integration:** Attach opening quotes to individual chapters via `novel chapter epigraph`, `chapter_epigraph` (MCP), or **`Space n e`** / **`:epigraph`** in `novel studio`. Epigraphs render directly above Scene `X.1` in Manuscript view and EPUB chapter openers, while **`7:Matter`** (`Space v m` / `Space m`) provides dedicated browsing, editing, reordering, and deletion for all front/back matter sections.
+
+```bash
+# Manage front & back matter sections
+novel matter list
+novel matter add --kind dedication --body "For everyone who reads past midnight."
+novel matter add --kind foreword --title "Foreword" --file ./foreword.md
+novel matter move <id> --up
+novel matter export --format md
+
+# Set or clear a chapter-opening epigraph
+novel chapter epigraph 1 --text "Time is a debt we pay in ash." --attribution "Old Guild proverb"
+novel chapter epigraph 1 --clear
+```
+
+### 16. Blank-Slate Drafting, Inline Breaks & Studio Editing
+
+Start a brand-new novel directly from an empty folder without juggling external tools:
+
+- **In-place chapter & scene creation:** Create scenes and chapters from CLI (`novel chapter create --after|--before <ref>`, `novel scene create <ch>`), Studio (`Space n s`, `Space n c`, `Space n r` / `:rename`), or continuous single-pane drafting (**`A`**, **`Space b e`**, or **`:draft`**).
+- **NEO & Markdown inline breaks:** Typing triple newlines (`\n\n\n`) or `***` splits scenes inline, and quadruple+ newlines (`\n\n\n\n+`) or `# Chapter Title` splits into new chapters on save (`Ctrl+S`), previewed live with ghost break dividers.
+- **Selection, Clipboard & Disk-Backed Undo/Redo:** Use **`VISUAL`** mode (`V`) for paragraph-range selection (`y`/`Y` yank, `d`/`x` cut, `p`/`P` paste-replace), mouse drag-to-copy inside reading columns (excluding gutters and margins) with OS clipboard + OSC 52 support, and disk-backed **`u`** / **`Ctrl+R`** undo/redo across edits and inline saves. *(Note: **`Space b d`** cuts the active paragraph, while **`Space b e`** opens the continuous scene drafter.)*
+
 ---
 
-## MCP Tool Reference (54 Tools)
+## MCP Tool Reference (59 Tools)
 
 | Tier | Tool Name | Description |
 | :--- | :--- | :--- |
@@ -590,6 +623,8 @@ novel names exceptions list @aethelgard
 | **Read** | `series_stats` | Cross-book stats breakdown, book-to-book deltas, and multi-book character presence |
 | **Read** | `get_attribution` | Inspect 2D (`Author × human/ai`) attribution overall or per scene/note |
 | **Read** | `studio_status` | Inspect what scene, paragraph, Story Bible note, and display layers the user is viewing in `novel studio` |
+| **Read** | `matter_list` | List front- and back-matter paratext sections (`foreword`, `dedication`, `copyright`, `epigraph`, `afterword`, etc.) |
+| **Read** | `matter_read` | Read a front- or back-matter section by ID, 1-based index, kind, or title with metadata, plain text, and Markdown |
 | **Read** | `setting_info` | Inspect linked shared settings or a specific setting path/`@alias` (members, tags, unresolved warnings) |
 | **Read** | `setting_check` | Run deterministic compatibility, geography, name-collision, and denylist checks on a book or setting |
 | **Read** | `setting_audit_dossier` | Build a token-budgeted prose-vs-setting dossier with canonical facts, spatial edges, and ranked excerpts |
@@ -601,6 +636,7 @@ novel names exceptions list @aethelgard
 | **Annotate** | `add_comment` | Add non-destructive todo, question, continuity note, or suggested replacement |
 | **Annotate** | `resolve_comment` | Update editorial comment status (`resolved`, `open`, `wontfix`, `in_progress`) |
 | **Annotate** | `set_review_tag` | Assign or clear a quick-review paragraph tag (`SLOW`, `CONFUSING`, `CLUNKY`) on a manuscript paragraph |
+| **Read / Mutate** | `chapter_epigraph` | Read, set, update, or clear a chapter's opening epigraph (read-only when no mutation arguments are supplied) |
 | **Read / Mutate** | `setting_promote` | Promote shared Story Bible candidates or explicit note IDs into a setting (`dry_run: true` is read-only) |
 | **Read / Annotate / Mutate** | `setting_fix` | Plan fixes (`mode=plan`), file `setting_drift` comments (`mode=comments`), or apply renames/canon syncs (`mode=apply`) |
 | **Read / Mutate** | `denylist_manage` | List (`action=list`), add, or remove rules and allow exemptions in global, setting, series, or book denylists |
@@ -611,6 +647,8 @@ novel names exceptions list @aethelgard
 | **Mutate** | `replace_passage` | Replace an exact single- or multi-paragraph quote cleanly |
 | **Mutate** | `set_scene_sheet` | Update scene dramaturgy metadata (POV, goal, conflict, turn, change, polarity, cast) |
 | **Mutate** | `create_chapter` | Create a new chapter in `book.json` and initialize its prose file |
+| **Mutate** | `matter_upsert` | Create or update a front- or back-matter section (metadata and/or Markdown prose) with AI attribution tracking |
+| **Mutate** | `matter_delete` | Delete a front- or back-matter section from `book.json` and remove its prose file on disk |
 | **Mutate** | `upsert_note` | Create or update a Story Bible card (writes to shared series World Bible when linked) |
 | **Mutate** | `derive_bible` | Scan manuscript prose to derive Bible notes, aliases, co-occurrence edges, and links |
 | **Mutate** | `link_entities` | Create or update a typed edge between Bible cards or scenes |
