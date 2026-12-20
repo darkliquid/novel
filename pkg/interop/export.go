@@ -1,6 +1,7 @@
 package interop
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -11,27 +12,67 @@ import (
 
 const exportFilePerm = 0o600
 
+// MarkdownExportOptions configures Markdown manuscript export.
+type MarkdownExportOptions struct {
+	ExcludeMatter bool
+}
+
 // ExportMarkdown renders the full manuscript as a clean Markdown document.
 func ExportMarkdown(proj *storage.Project, outPath string) (int, error) {
+	return ExportMarkdownWithOptions(proj, outPath, MarkdownExportOptions{})
+}
+
+// ExportMarkdownWithOptions renders the full manuscript as a clean Markdown document,
+// optionally omitting front/back matter and per-chapter epigraphs.
+func ExportMarkdownWithOptions(proj *storage.Project, outPath string, opts MarkdownExportOptions) (int, error) {
+	if proj == nil {
+		return 0, errors.New("interop: nil project")
+	}
 	chapters, err := proj.LoadAllChapters()
 	if err != nil {
 		return 0, err
 	}
+	var front, back []core.MatterSection
+	if !opts.ExcludeMatter {
+		front, back, err = proj.LoadAllMatter()
+		if err != nil {
+			return 0, err
+		}
+	}
+
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# %s\n\n", proj.Manifest.Title)
 	if proj.Manifest.Author != "" {
 		fmt.Fprintf(&sb, "*by %s*\n\n", proj.Manifest.Author)
 	}
+	for _, sec := range front {
+		format := resolveProseFormatForPath(proj.MatterPath(sec.ID), proj.ProseFormat())
+		if err := writeMarkdownMatterSection(&sb, sec, format); err != nil {
+			return 0, err
+		}
+	}
+
 	words := 0
 	for _, ch := range chapters {
 		fmt.Fprintf(&sb, "## %s\n\n", ch.Title)
-		md, mErr := storage.NEOHTMLToMarkdown(ch.RawContent)
+		if !opts.ExcludeMatter && ch.Epigraph != nil {
+			writeMarkdownChapterEpigraph(&sb, ch.Epigraph)
+		}
+		format := resolveProseFormatForPath(proj.ChapterPath(ch.ID), proj.ProseFormat())
+		md, mErr := proseToMarkdown(ch.RawContent, format)
 		if mErr != nil {
 			return 0, mErr
 		}
-		sb.WriteString(strings.TrimSpace(md))
+		sb.WriteString(md)
 		sb.WriteString("\n\n")
 		words += ch.WordCount
+	}
+
+	for _, sec := range back {
+		format := resolveProseFormatForPath(proj.MatterPath(sec.ID), proj.ProseFormat())
+		if err := writeMarkdownMatterSection(&sb, sec, format); err != nil {
+			return 0, err
+		}
 	}
 	if err := storage.WriteFileAtomic(outPath, []byte(sb.String()), exportFilePerm); err != nil {
 		return 0, err

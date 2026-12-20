@@ -89,6 +89,7 @@ func NewServer(projectRoot, version string, policyOverride core.WritePolicy) (*S
 	s.registerAnnotationTools()
 	s.registerProseTools()
 	s.registerBibleAndOutlineTools()
+	s.registerMatterTools()
 	return s, nil
 }
 

@@ -38,13 +38,14 @@ const (
 
 // EPUBExportOptions customizes EPUB export metadata and NEO-style typography.
 type EPUBExportOptions struct {
-	Title      string
-	Subtitle   string
-	Author     string
-	Series     string
-	BookNumber int
-	Language   string
-	Config     core.EPUBConfig
+	Title         string
+	Subtitle      string
+	Author        string
+	Series        string
+	BookNumber    int
+	Language      string
+	ExcludeMatter bool
+	Config        core.EPUBConfig
 }
 
 type epubResolvedConfig struct {
@@ -82,11 +83,12 @@ type epubMeta struct {
 }
 
 type epubChapterFile struct {
-	id       string
-	href     string
-	title    string
-	content  string
-	navLabel string
+	id           string
+	href         string
+	title        string
+	content      string
+	navLabel     string
+	includeInTOC bool
 }
 
 // ExportEPUB exports the novel manuscript as a styled, valid EPUB 3/2 archive with
@@ -108,11 +110,15 @@ func ExportEPUB(proj *storage.Project, outPath string, opts EPUBExportOptions) (
 		return 0, err
 	}
 	meta := resolveEPUBMeta(proj, opts, cfg)
-	chFiles, totalWords := buildEPUBChapterFiles(chapters, meta.language, cfg)
+	matterBundle, err := buildEPUBMatterFiles(proj, "", meta.language, opts.ExcludeMatter)
+	if err != nil {
+		return 0, err
+	}
+	chFiles, totalWords := buildEPUBChapterFiles(chapters, meta.language, cfg, opts.ExcludeMatter)
 
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	if err := writeEPUBEntries(zw, meta, cfg, chFiles); err != nil {
+	if err := writeEPUBEntries(zw, meta, cfg, matterBundle, chFiles); err != nil {
 		_ = zw.Close()
 		return 0, err
 	}
@@ -398,7 +404,12 @@ func firstNonEmptyStr(vals ...string) string {
 	return ""
 }
 
-func buildEPUBChapterFiles(chapters []core.Chapter, lang string, cfg epubResolvedConfig) ([]epubChapterFile, int) {
+func buildEPUBChapterFiles(
+	chapters []core.Chapter,
+	lang string,
+	cfg epubResolvedConfig,
+	excludeMatter bool,
+) ([]epubChapterFile, int) {
 	files := make([]epubChapterFile, 0, len(chapters))
 	totalWords := 0
 	for i, ch := range chapters {
@@ -408,19 +419,26 @@ func buildEPUBChapterFiles(chapters []core.Chapter, lang string, cfg epubResolve
 			chTitle = fmt.Sprintf("Chapter %d", num)
 		}
 		href := fmt.Sprintf("ch-%03d.xhtml", num)
+		isFirstChapter := i == 0
 		files = append(files, epubChapterFile{
-			id:       fmt.Sprintf("ch%03d", num),
-			href:     href,
-			title:    chTitle,
-			navLabel: chTitle,
-			content:  renderEPUBChapterXHTML(ch, chTitle, lang, cfg),
+			id:           fmt.Sprintf("ch%03d", num),
+			href:         href,
+			title:        chTitle,
+			navLabel:     chTitle,
+			includeInTOC: true,
+			content:      renderEPUBChapterXHTML(ch, chTitle, lang, cfg, isFirstChapter, excludeMatter),
 		})
 		totalWords += ch.WordCount
 	}
 	return files, totalWords
 }
 
-func renderEPUBChapterXHTML(ch core.Chapter, chTitle, lang string, cfg epubResolvedConfig) string {
+func renderEPUBChapterXHTML(
+	ch core.Chapter,
+	chTitle, lang string,
+	cfg epubResolvedConfig,
+	isFirstChapter, excludeMatter bool,
+) string {
 	var sb strings.Builder
 	sb.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	sb.WriteString(`<!DOCTYPE html>` + "\n")
@@ -435,8 +453,15 @@ func renderEPUBChapterXHTML(ch core.Chapter, chTitle, lang string, cfg epubResol
 	fmt.Fprintf(&sb, "  <title>%s</title>\n", stdhtml.EscapeString(chTitle))
 	sb.WriteString(`  <link rel="stylesheet" type="text/css" href="style.css"/>` + "\n")
 	sb.WriteString("</head>\n<body>\n")
-	sb.WriteString(`<section epub:type="chapter">` + "\n")
+	sectionType := "chapter"
+	if isFirstChapter {
+		sectionType = "chapter bodymatter"
+	}
+	fmt.Fprintf(&sb, "<section epub:type=\"%s\">\n", sectionType)
 	fmt.Fprintf(&sb, "  <h1>%s</h1>\n", stdhtml.EscapeString(chTitle))
+	if !excludeMatter && ch.Epigraph != nil {
+		sb.WriteString(renderEPUBChapterEpigraph(ch.Epigraph))
+	}
 
 	for sIdx, sc := range ch.Scenes {
 		if sIdx > 0 {
@@ -621,7 +646,13 @@ func writeCleanEPUBXHTML(sb *strings.Builder, n *xhtml.Node) {
 	}
 }
 
-func writeEPUBEntries(zw *zip.Writer, meta epubMeta, cfg epubResolvedConfig, chFiles []epubChapterFile) error {
+func writeEPUBEntries(
+	zw *zip.Writer,
+	meta epubMeta,
+	cfg epubResolvedConfig,
+	matter epubMatterBundle,
+	chFiles []epubChapterFile,
+) error {
 	mh := &zip.FileHeader{Name: "mimetype", Method: zip.Store}
 	mw, err := zw.CreateHeader(mh)
 	if err != nil {
@@ -637,9 +668,9 @@ func writeEPUBEntries(zw *zip.Writer, meta epubMeta, cfg epubResolvedConfig, chF
 	}{
 		{epubContainerPath, epubContainerXML()},
 		{epubStyleCSS, renderEPUBCSS(cfg)},
-		{epubNavXHTML, renderEPUBNavXHTML(meta, chFiles)},
-		{epubTOCNCX, renderEPUBNCX(meta, chFiles)},
-		{epubContentOPF, renderEPUBOPF(meta, cfg, chFiles)},
+		{epubNavXHTML, renderEPUBNavXHTML(meta, cfg, matter, chFiles)},
+		{epubTOCNCX, renderEPUBNCX(meta, matter, chFiles)},
+		{epubContentOPF, renderEPUBOPF(meta, cfg, matter, chFiles)},
 	}
 	if cfg.coverHref != "" {
 		entries = append(entries, struct {
@@ -658,6 +689,13 @@ func writeEPUBEntries(zw *zip.Writer, meta epubMeta, cfg epubResolvedConfig, chF
 			return err
 		}
 	}
+	if err := writeEPUBBinaryAssets(zw, cfg); err != nil {
+		return err
+	}
+	return writeEPUBContentFiles(zw, matter, chFiles)
+}
+
+func writeEPUBBinaryAssets(zw *zip.Writer, cfg epubResolvedConfig) error {
 	if cfg.coverHref != "" {
 		if err := writeZipBinaryEntry(zw, "OEBPS/"+cfg.coverHref, cfg.coverData); err != nil {
 			return err
@@ -668,9 +706,16 @@ func writeEPUBEntries(zw *zip.Writer, meta epubMeta, cfg epubResolvedConfig, chF
 			return err
 		}
 	}
-	for _, ch := range chFiles {
-		if err := writeZipTextEntry(zw, "OEBPS/"+ch.href, ch.content); err != nil {
-			return err
+	return nil
+}
+
+func writeEPUBContentFiles(zw *zip.Writer, matter epubMatterBundle, chFiles []epubChapterFile) error {
+	groups := [][]epubChapterFile{matter.preTOC, matter.postTOC, chFiles, matter.back}
+	for _, group := range groups {
+		for _, item := range group {
+			if err := writeZipTextEntry(zw, "OEBPS/"+item.href, item.content); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -752,7 +797,7 @@ nav#toc ol ol { padding-left: 1.5em; }
 		hyphens, hyphens, hyphens,
 		dialogueRule,
 		dropCapRule,
-	)
+	) + epubMatterCSS()
 }
 
 func renderEPUBCoverXHTML(meta epubMeta, cfg epubResolvedConfig) string {
@@ -802,7 +847,12 @@ func renderEPUBTitleXHTML(meta epubMeta) string {
 	return sb.String()
 }
 
-func renderEPUBNavXHTML(meta epubMeta, chFiles []epubChapterFile) string {
+func renderEPUBNavXHTML(
+	meta epubMeta,
+	cfg epubResolvedConfig,
+	matter epubMatterBundle,
+	chFiles []epubChapterFile,
+) string {
 	var sb strings.Builder
 	sb.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	sb.WriteString(`<!DOCTYPE html>` + "\n")
@@ -818,14 +868,20 @@ func renderEPUBNavXHTML(meta epubMeta, chFiles []epubChapterFile) string {
 		stdhtml.EscapeString(meta.title),
 	)
 	sb.WriteString("<body>\n<nav epub:type=\"toc\" id=\"toc\">\n  <h1>Contents</h1>\n  <ol>\n")
-	for _, ch := range chFiles {
-		fmt.Fprintf(&sb, "    <li><a href=\"%s\">%s</a></li>\n", ch.href, stdhtml.EscapeString(ch.navLabel))
+	for _, item := range collectEPUBTOCEntries(matter, chFiles) {
+		fmt.Fprintf(&sb, "    <li><a href=\"%s\">%s</a></li>\n", item.href, stdhtml.EscapeString(item.navLabel))
 	}
-	sb.WriteString("  </ol>\n</nav>\n</body>\n</html>\n")
+	sb.WriteString("  </ol>\n</nav>\n")
+	firstHref := ""
+	if len(chFiles) > 0 {
+		firstHref = chFiles[0].href
+	}
+	writeEPUBLandmarksNav(&sb, cfg, firstHref)
+	sb.WriteString("</body>\n</html>\n")
 	return sb.String()
 }
 
-func renderEPUBNCX(meta epubMeta, chFiles []epubChapterFile) string {
+func renderEPUBNCX(meta epubMeta, matter epubMatterBundle, chFiles []epubChapterFile) string {
 	var sb strings.Builder
 	sb.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	sb.WriteString(`<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">` + "\n")
@@ -834,23 +890,28 @@ func renderEPUBNCX(meta epubMeta, chFiles []epubChapterFile) string {
 	sb.WriteString("</head>\n")
 	fmt.Fprintf(&sb, "<docTitle><text>%s</text></docTitle>\n", stdhtml.EscapeString(meta.title))
 	sb.WriteString("<navMap>\n")
-	for i, ch := range chFiles {
+	for i, item := range collectEPUBTOCEntries(matter, chFiles) {
 		fmt.Fprintf(&sb, "  <navPoint id=\"nav-%d\" playOrder=\"%d\">\n", i+1, i+1)
-		fmt.Fprintf(&sb, "    <navLabel><text>%s</text></navLabel>\n", stdhtml.EscapeString(ch.navLabel))
-		fmt.Fprintf(&sb, "    <content src=\"%s\"/>\n", ch.href)
+		fmt.Fprintf(&sb, "    <navLabel><text>%s</text></navLabel>\n", stdhtml.EscapeString(item.navLabel))
+		fmt.Fprintf(&sb, "    <content src=\"%s\"/>\n", item.href)
 		sb.WriteString("  </navPoint>\n")
 	}
 	sb.WriteString("</navMap>\n</ncx>\n")
 	return sb.String()
 }
 
-func renderEPUBOPF(meta epubMeta, cfg epubResolvedConfig, chFiles []epubChapterFile) string {
+func renderEPUBOPF(
+	meta epubMeta,
+	cfg epubResolvedConfig,
+	matter epubMatterBundle,
+	chFiles []epubChapterFile,
+) string {
 	var sb strings.Builder
 	sb.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	sb.WriteString(`<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="bookid" version="3.0">` + "\n")
 	writeEPUBOPFMetadata(&sb, meta, cfg)
-	writeEPUBOPFManifest(&sb, cfg, chFiles)
-	writeEPUBOPFSpineAndGuide(&sb, cfg, chFiles)
+	writeEPUBOPFManifest(&sb, cfg, matter, chFiles)
+	writeEPUBOPFSpineAndGuide(&sb, cfg, matter, chFiles)
 	sb.WriteString("</package>\n")
 	return sb.String()
 }
@@ -904,7 +965,12 @@ func writeEPUBOPFMetadata(sb *strings.Builder, meta epubMeta, cfg epubResolvedCo
 	sb.WriteString("  </metadata>\n")
 }
 
-func writeEPUBOPFManifest(sb *strings.Builder, cfg epubResolvedConfig, chFiles []epubChapterFile) {
+func writeEPUBOPFManifest(
+	sb *strings.Builder,
+	cfg epubResolvedConfig,
+	matter epubMatterBundle,
+	chFiles []epubChapterFile,
+) {
 	sb.WriteString("  <manifest>\n")
 	if cfg.coverHref != "" {
 		fmt.Fprintf(
@@ -929,18 +995,25 @@ func writeEPUBOPFManifest(sb *strings.Builder, cfg epubResolvedConfig, chFiles [
 			stdhtml.EscapeString(cfg.embeddedFontMIME),
 		)
 	}
-	for _, ch := range chFiles {
-		fmt.Fprintf(
-			sb,
-			`    <item id="%s" href="%s" media-type="application/xhtml+xml"/>`+"\n",
-			ch.id,
-			ch.href,
-		)
+	for _, group := range [][]epubChapterFile{matter.preTOC, matter.postTOC, chFiles, matter.back} {
+		for _, item := range group {
+			fmt.Fprintf(
+				sb,
+				`    <item id="%s" href="%s" media-type="application/xhtml+xml"/>`+"\n",
+				item.id,
+				item.href,
+			)
+		}
 	}
 	sb.WriteString("  </manifest>\n")
 }
 
-func writeEPUBOPFSpineAndGuide(sb *strings.Builder, cfg epubResolvedConfig, chFiles []epubChapterFile) {
+func writeEPUBOPFSpineAndGuide(
+	sb *strings.Builder,
+	cfg epubResolvedConfig,
+	matter epubMatterBundle,
+	chFiles []epubChapterFile,
+) {
 	sb.WriteString("  <spine toc=\"ncx\">\n")
 	if cfg.coverHref != "" {
 		sb.WriteString(`    <itemref idref="cover" linear="no"/>` + "\n")
@@ -948,11 +1021,20 @@ func writeEPUBOPFSpineAndGuide(sb *strings.Builder, cfg epubResolvedConfig, chFi
 	if cfg.includeTitlePage {
 		sb.WriteString(`    <itemref idref="titlepage"/>` + "\n")
 	}
+	for _, fm := range matter.preTOC {
+		fmt.Fprintf(sb, `    <itemref idref="%s"/>`+"\n", fm.id)
+	}
 	if cfg.includeTOCPage {
 		sb.WriteString(`    <itemref idref="nav"/>` + "\n")
 	}
+	for _, fm := range matter.postTOC {
+		fmt.Fprintf(sb, `    <itemref idref="%s"/>`+"\n", fm.id)
+	}
 	for _, ch := range chFiles {
 		fmt.Fprintf(sb, `    <itemref idref="%s"/>`+"\n", ch.id)
+	}
+	for _, bm := range matter.back {
+		fmt.Fprintf(sb, `    <itemref idref="%s"/>`+"\n", bm.id)
 	}
 	sb.WriteString("  </spine>\n")
 	sb.WriteString("  <guide>\n")

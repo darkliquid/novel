@@ -11,10 +11,11 @@ import (
 )
 
 const (
-	subcmdList  = "list"
-	formatJSON  = "json"
-	formatText  = "text"
-	jsonKeyPath = "path"
+	subcmdList   = "list"
+	subcmdCreate = "create"
+	formatJSON   = "json"
+	formatText   = "text"
+	jsonKeyPath  = "path"
 )
 
 // Build metadata injected by GoReleaser.

@@ -43,7 +43,7 @@ func TestMCPToolAnnotationsCompleteAndValid(t *testing.T) {
 
 	ro := expectedToolHints{readOnly: true, destructive: false, idempotent: true, openWorld: false}
 	expected := map[string]expectedToolHints{
-		// Read-only tools (31).
+		// Read-only tools (33).
 		"project_overview":      ro,
 		"read_chapter":          ro,
 		"read_scene":            ro,
@@ -75,8 +75,10 @@ func TestMCPToolAnnotationsCompleteAndValid(t *testing.T) {
 		"names_lookup":          ro,
 		"names_collisions":      ro,
 		"denylist_check":        ro,
+		"matter_list":           ro,
+		"matter_read":           ro,
 
-		// Mutating / state-changing tools (23).
+		// Mutating / state-changing tools (26).
 		"studio_focus":    {readOnly: false, destructive: false, idempotent: true, openWorld: false},
 		"setting_build":   {readOnly: false, destructive: false, idempotent: true, openWorld: false},
 		"setting_add":     {readOnly: false, destructive: false, idempotent: true, openWorld: false},
@@ -104,6 +106,9 @@ func TestMCPToolAnnotationsCompleteAndValid(t *testing.T) {
 		"sync_project":        {readOnly: false, destructive: true, idempotent: false, openWorld: true},
 		"acquire_lock":        {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 		"release_lock":        {readOnly: false, destructive: false, idempotent: true, openWorld: false},
+		"matter_upsert":       {readOnly: false, destructive: true, idempotent: true, openWorld: false},
+		"matter_delete":       {readOnly: false, destructive: true, idempotent: false, openWorld: false},
+		"chapter_epigraph":    {readOnly: false, destructive: true, idempotent: true, openWorld: false},
 	}
 
 	if len(listRes.Tools) != len(expected) {

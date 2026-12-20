@@ -182,7 +182,7 @@ var snapshotCmd = &cobra.Command{
 var snapKind string
 
 var snapshotCreateCmd = &cobra.Command{
-	Use:   "create",
+	Use:   subcmdCreate,
 	Short: "Create a NEO-compatible snapshot",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		proj, err := openProj()

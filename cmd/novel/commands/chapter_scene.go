@@ -34,7 +34,7 @@ var (
 )
 
 var chapterCreateCmd = &cobra.Command{
-	Use:   "create",
+	Use:   subcmdCreate,
 	Short: "Create a new chapter",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		if chapterCreateAfter != "" && chapterCreateBefore != "" {
@@ -120,7 +120,7 @@ var (
 )
 
 var sceneCreateCmd = &cobra.Command{
-	Use:   "create",
+	Use:   subcmdCreate,
 	Short: "Create a new scene in a chapter",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		proj, err := openProj()

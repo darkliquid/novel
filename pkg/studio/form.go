@@ -44,7 +44,8 @@ type bibleFormState struct {
 func formDimensionsForState(snap *DataSnapshot, st ViewState) (int, int) {
 	_, width, colWidth, innerHeight := measureInnerHeight(snap, st)
 	targetW := colWidth
-	if st.View == ViewBible || st.View == ViewOutline {
+	if (st.View == ViewBible && st.EditMode == EditBibleNote) ||
+		(st.View == ViewOutline && st.EditMode == EditSceneSheet) {
 		targetW = wideSurfaceWidth(width, colWidth, st.CustomWidthSet)
 	}
 	innerW := max(formMinWidth, targetW-editorCardChrome)
@@ -407,9 +408,84 @@ func (m *Model) activeForm() *huh.Form {
 		if m.sceneSheetForm != nil {
 			return m.sceneSheetForm.form
 		}
-	case EditNone, EditParagraph, EditInsertBelow, EditInsertAbove, EditScene, EditSceneClean, EditSceneDraft:
+	case EditMatterNew:
+		if m.matterNewForm != nil {
+			return m.matterNewForm.form
+		}
+	case EditMatterMeta:
+		if m.matterMetaForm != nil {
+			return m.matterMetaForm.form
+		}
+	case EditChapterEpigraph:
+		if m.chapterEpigraphForm != nil {
+			return m.chapterEpigraphForm.form
+		}
+	case EditNone, EditParagraph, EditInsertBelow, EditInsertAbove, EditScene, EditSceneClean,
+		EditSceneDraft, EditMatterProse:
 	}
 	return nil
+}
+
+func (m *Model) setActiveForm(f *huh.Form) {
+	switch m.state.EditMode {
+	case EditBibleNote:
+		if m.bibleForm != nil {
+			m.bibleForm.form = f
+		}
+	case EditSceneSheet:
+		if m.sceneSheetForm != nil {
+			m.sceneSheetForm.form = f
+		}
+	case EditMatterNew:
+		if m.matterNewForm != nil {
+			m.matterNewForm.form = f
+		}
+	case EditMatterMeta:
+		if m.matterMetaForm != nil {
+			m.matterMetaForm.form = f
+		}
+	case EditChapterEpigraph:
+		if m.chapterEpigraphForm != nil {
+			m.chapterEpigraphForm.form = f
+		}
+	case EditNone, EditParagraph, EditInsertBelow, EditInsertAbove, EditScene, EditSceneClean,
+		EditSceneDraft, EditMatterProse:
+	}
+}
+
+func (m *Model) clearAllForms() {
+	m.bibleForm = nil
+	m.sceneSheetForm = nil
+	m.matterNewForm = nil
+	m.matterMetaForm = nil
+	m.chapterEpigraphForm = nil
+}
+
+func (m *Model) resizeActiveForms(fw, fh int) {
+	resizeOne := func(f *huh.Form, active bool) {
+		if f == nil {
+			return
+		}
+		f.WithWidth(fw).WithHeight(fh)
+		if active {
+			m.state.EditorView = f.View()
+		}
+	}
+	if m.bibleForm != nil {
+		resizeOne(m.bibleForm.form, m.state.EditMode == EditBibleNote)
+	}
+	if m.sceneSheetForm != nil {
+		resizeOne(m.sceneSheetForm.form, m.state.EditMode == EditSceneSheet)
+	}
+	if m.matterNewForm != nil {
+		resizeOne(m.matterNewForm.form, m.state.EditMode == EditMatterNew)
+	}
+	if m.matterMetaForm != nil {
+		resizeOne(m.matterMetaForm.form, m.state.EditMode == EditMatterMeta)
+	}
+	if m.chapterEpigraphForm != nil {
+		resizeOne(m.chapterEpigraphForm.form, m.state.EditMode == EditChapterEpigraph)
+	}
 }
 
 func (m *Model) handleFormEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -420,11 +496,9 @@ func (m *Model) handleFormEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch {
 	case key.Matches(msg, m.keys.EditorSave):
-		m.finishFormEdit(true)
-		return m, nil
+		return m, m.finishFormEdit(true)
 	case key.Matches(msg, m.keys.EditorCancel):
-		m.finishFormEdit(false)
-		return m, nil
+		return m, m.finishFormEdit(false)
 	}
 
 	curKey := activeFormKey(form)
@@ -438,7 +512,7 @@ func (m *Model) handleFormEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.state.EditorView = form.View()
 		return m, cmd
 	case keyNameEnter:
-		if curKey != formKeyBody && curKey != formKeySynopsis {
+		if curKey != formKeyBody && curKey != formKeySynopsis && curKey != formKeyEpigraphText {
 			cmd := form.NextField()
 			m.state.EditorView = form.View()
 			return m, cmd
@@ -452,11 +526,7 @@ func (m *Model) handleFormEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	updatedModel, cmd := form.Update(msg)
 	if f, ok := updatedModel.(*huh.Form); ok {
 		form = f
-		if m.state.EditMode == EditBibleNote && m.bibleForm != nil {
-			m.bibleForm.form = f
-		} else if m.state.EditMode == EditSceneSheet && m.sceneSheetForm != nil {
-			m.sceneSheetForm.form = f
-		}
+		m.setActiveForm(f)
 	}
 	if m.state.EditMode == EditBibleNote && m.bibleForm != nil && m.bibleForm.noteType != prevType {
 		w, h := formDimensionsForState(m.snap, m.state)
@@ -464,32 +534,40 @@ func (m *Model) handleFormEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		form = m.bibleForm.form
 	}
 	if form.State == huh.StateCompleted {
-		m.finishFormEdit(true)
-		return m, cmd
+		return m, batchNonNilCmds(cmd, m.finishFormEdit(true))
 	}
 	if form.State == huh.StateAborted {
-		m.finishFormEdit(false)
-		return m, cmd
+		return m, batchNonNilCmds(cmd, m.finishFormEdit(false))
 	}
 	m.state.EditorView = form.View()
 	return m, cmd
 }
 
-func (m *Model) finishFormEdit(commit bool) {
+func (m *Model) finishFormEdit(commit bool) tea.Cmd {
+	wasNewMatter := m.state.EditMode == EditMatterNew
+	createdMatter := false
 	if commit {
-		m.commitActiveEdit()
+		if wasNewMatter {
+			createdMatter = m.saveMatterNewForm()
+		} else {
+			m.commitActiveEdit()
+		}
 	} else {
 		m.state.StatusBanner = "edit canceled"
 	}
 	m.releaseEditLease()
-	m.bibleForm = nil
-	m.sceneSheetForm = nil
+	m.clearAllForms()
 	m.state.EditMode = EditNone
 	m.state.EditorView = ""
+	if commit && wasNewMatter && createdMatter {
+		m.broadcastFocus()
+		return m.beginMatterProseEdit()
+	}
 	if commit {
 		m.keepManuscriptCursorVisible()
 		m.broadcastFocus()
 	}
+	return nil
 }
 
 func (m *Model) updateActiveFormMsg(msg tea.Msg) tea.Cmd {
@@ -500,11 +578,7 @@ func (m *Model) updateActiveFormMsg(msg tea.Msg) tea.Cmd {
 	updated, cmd := form.Update(msg)
 	if f, ok := updated.(*huh.Form); ok {
 		form = f
-		if m.state.EditMode == EditBibleNote && m.bibleForm != nil {
-			m.bibleForm.form = f
-		} else if m.state.EditMode == EditSceneSheet && m.sceneSheetForm != nil {
-			m.sceneSheetForm.form = f
-		}
+		m.setActiveForm(f)
 	}
 	m.state.EditorView = form.View()
 	return cmd

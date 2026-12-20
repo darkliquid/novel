@@ -574,7 +574,8 @@ func splitSurroundingParagraphs(
 		return slices.Clone(orig[:pIdx+1]), slices.Clone(orig[pIdx+1:])
 	case EditInsertAbove:
 		return slices.Clone(orig[:pIdx]), slices.Clone(orig[pIdx:])
-	case EditNone, EditScene, EditSceneClean, EditSceneDraft, EditBibleNote, EditSceneSheet:
+	case EditNone, EditScene, EditSceneClean, EditSceneDraft, EditBibleNote, EditSceneSheet,
+		EditMatterProse, EditMatterNew, EditMatterMeta, EditChapterEpigraph:
 		return nil, nil
 	}
 	return nil, nil
@@ -989,7 +990,8 @@ func computePostSaveParaIdx(editMode EditKind, origParaCount, origParaIdx, newPa
 		return clampIndex(origParaIdx+1, newParaCount)
 	case EditParagraph, EditInsertAbove, EditScene, EditSceneClean, EditSceneDraft:
 		return clampIndex(origParaIdx, newParaCount)
-	case EditNone, EditBibleNote, EditSceneSheet:
+	case EditNone, EditBibleNote, EditSceneSheet,
+		EditMatterProse, EditMatterNew, EditMatterMeta, EditChapterEpigraph:
 		return clampIndex(origParaIdx, newParaCount)
 	}
 	return 0

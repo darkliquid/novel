@@ -303,20 +303,24 @@ var exportCmd = &cobra.Command{
 	Short: "Export manuscript or Story Bible",
 }
 
+var exportMarkdownNoMatter bool
+
 var exportMarkdownCmd = &cobra.Command{
 	Use:   "markdown <out-file>",
 	Short: "Export the manuscript as Markdown",
 	Args:  cobra.ExactArgs(1),
-	RunE: func(_ *cobra.Command, args []string) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		proj, err := openProj()
 		if err != nil {
 			return err
 		}
-		words, err := interop.ExportMarkdown(proj, args[0])
+		words, err := interop.ExportMarkdownWithOptions(proj, args[0], interop.MarkdownExportOptions{
+			ExcludeMatter: exportMarkdownNoMatter,
+		})
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Exported %d words to %s\n", words, args[0])
+		fmt.Fprintf(cmd.OutOrStdout(), "Exported %d words to %s\n", words, args[0])
 		return nil
 	},
 }
@@ -339,6 +343,7 @@ type epubCLIFlags struct {
 	includeCover   bool
 	titlePage      bool
 	tocPage        bool
+	noMatter       bool
 	compositeCover bool
 	bookCovers     bool
 	omnibus        bool
@@ -369,6 +374,7 @@ func registerEPUBExportFlags(cmd *cobra.Command, f *epubCLIFlags, includeSingleB
 	cmd.Flags().BoolVar(&f.includeCover, "include-cover", true, "Include cover image and page")
 	cmd.Flags().BoolVar(&f.titlePage, "title-page", true, "Include title page")
 	cmd.Flags().BoolVar(&f.tocPage, "toc-page", true, "Include table of contents in reading spine")
+	cmd.Flags().BoolVar(&f.noMatter, "no-matter", false, "Exclude front/back matter and chapter epigraphs")
 	if includeOmnibusFlags {
 		cmd.Flags().
 			BoolVar(&f.compositeCover, "composite-cover", true, "Auto-build composite cover when --cover is omitted")
@@ -411,13 +417,14 @@ func buildOmnibusOptsFromCLIFlags(
 	cliCfg, lang := buildEPUBConfigFromCLIFlags(cmd, f)
 	merged := storage.MergeEPUBConfig(cliCfg, baseCfg)
 	opts := interop.OmnibusExportOptions{
-		Title:      f.title,
-		Subtitle:   f.subtitle,
-		Author:     f.author,
-		Series:     f.series,
-		Language:   lang,
-		CoverImage: f.coverImage,
-		Config:     merged,
+		Title:         f.title,
+		Subtitle:      f.subtitle,
+		Author:        f.author,
+		Series:        f.series,
+		Language:      lang,
+		CoverImage:    f.coverImage,
+		ExcludeMatter: f.noMatter,
+		Config:        merged,
 	}
 	if cmd.Flags().Changed("composite-cover") {
 		v := f.compositeCover
@@ -469,13 +476,14 @@ var exportEPUBCmd = &cobra.Command{
 		}
 		cfg, lang := buildEPUBConfigFromCLIFlags(cmd, &exportEPUBFlags)
 		words, err := interop.ExportEPUB(proj, args[0], interop.EPUBExportOptions{
-			Title:      exportEPUBFlags.title,
-			Subtitle:   exportEPUBFlags.subtitle,
-			Author:     exportEPUBFlags.author,
-			Series:     exportEPUBFlags.series,
-			BookNumber: exportEPUBFlags.bookNum,
-			Language:   lang,
-			Config:     cfg,
+			Title:         exportEPUBFlags.title,
+			Subtitle:      exportEPUBFlags.subtitle,
+			Author:        exportEPUBFlags.author,
+			Series:        exportEPUBFlags.series,
+			BookNumber:    exportEPUBFlags.bookNum,
+			Language:      lang,
+			ExcludeMatter: exportEPUBFlags.noMatter,
+			Config:        cfg,
 		})
 		if err != nil {
 			return err
@@ -596,6 +604,8 @@ func init() {
 	importCmd.PersistentFlags().
 		IntVar(&importBookNum, "book-number", 0, "1-based book number when attaching to a series")
 	importCmd.AddCommand(importMondoCmd, importMarkdownCmd, importEPUBCmd)
+	exportMarkdownCmd.Flags().
+		BoolVar(&exportMarkdownNoMatter, "no-matter", false, "Exclude front/back matter and chapter epigraphs")
 	registerEPUBExportFlags(exportEPUBCmd, &exportEPUBFlags, true, true)
 	exportEPUBCmd.Flags().
 		BoolVar(&exportEPUBFlags.omnibus, "omnibus", false, "Export the linked series as a multi-book omnibus EPUB")

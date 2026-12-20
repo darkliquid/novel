@@ -27,9 +27,20 @@ func TestParseViewModeReference(t *testing.T) {
 	if err == nil {
 		t.Fatal("ParseViewMode(\"bogus-view\") expected error, got nil")
 	}
-	wantSubstr := "(want manuscript|bible|outline|stats|search|reference)"
+	wantSubstr := "(want manuscript|bible|outline|stats|search|reference|matter)"
 	if !strings.Contains(err.Error(), wantSubstr) {
 		t.Fatalf("ParseViewMode invalid error = %q, want substring %q", err.Error(), wantSubstr)
+	}
+
+	matterCases := []string{"matter", "paratext", "frontmatter", "backmatter", "  MATTER "}
+	for _, in := range matterCases {
+		got, mErr := studiocore.ParseViewMode(in)
+		if mErr != nil {
+			t.Fatalf("ParseViewMode(%q) returned unexpected error: %v", in, mErr)
+		}
+		if got != studiocore.ViewMatter {
+			t.Fatalf("ParseViewMode(%q) = %q, want %q", in, got, studiocore.ViewMatter)
+		}
 	}
 }
 

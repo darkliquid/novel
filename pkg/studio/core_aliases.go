@@ -30,6 +30,7 @@ const (
 	ViewStats      = studiocore.ViewStats
 	ViewSearch     = studiocore.ViewSearch
 	ViewReference  = studiocore.ViewReference
+	ViewMatter     = studiocore.ViewMatter
 
 	LayerEntities    = studiocore.LayerEntities
 	LayerAttribution = studiocore.LayerAttribution

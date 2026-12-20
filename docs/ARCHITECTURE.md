@@ -12,7 +12,7 @@
 ## Design Goals
 
 1. **Zero-CGO Cross-Platform Binary:** Single static Go binary (`CGO_ENABLED=0`) using `ncruces/go-sqlite3` (WASM via `wazero`) for embedded SQLite + FTS5 without native C toolchains.
-2. **NEO-Compatible Filesystem Source of Truth:** Projects default to NEO Editor's `book.json` + `chapters/ch-*.html` + `snapshots/` + `darlings.json` + `stickies.json`, while adding sharded, cloud-sync-friendly directories (`notes/`, `links/`, `scenes/`, `outlines/`, `comments/`, `assets/`) so concurrent agents never race on a monolithic manifest.
+2. **NEO-Compatible Filesystem Source of Truth:** Projects default to NEO Editor's `book.json` + `chapters/ch-*.html` + `snapshots/` + `darlings.json` + `stickies.json`, while adding sharded, cloud-sync-friendly directories (`matter/`, `notes/`, `links/`, `scenes/`, `outlines/`, `comments/`, `assets/`) so concurrent agents never race on a monolithic manifest.
 3. **Multi-Agent + Human Concurrency Safety:**
    - Sharded files per entity/chapter with atomic write-temp-fsync-rename.
    - Cross-process `flock` locks + resource lease tokens in `.novel/locks/` (locking against `seriesRoot/.novel/locks/` for shared Bible/edge mutations in a series).
@@ -44,6 +44,12 @@
    - Books link settings via `novel.settings` (relative/absolute paths or `@alias` shortcuts from global config), resolving `Project.BibleRoots()` in precedence order `[Setting_1..N, SeriesRoot, BookRoot]`. Series derive their settings automatically via `Series.EffectiveSettings()` as the deduplicated union of member books' settings.
    - `pkg/names` builds cross-book Name Registries (Bible titles/aliases + optional `--scan-prose` proper-noun extraction), detects exact and distinctive-token/surname collisions (respecting family edges and `names/exceptions.yaml`), and evaluates composable `global ∪ setting_1..N ∪ series ∪ book` denylists (`names/denylist.yaml`).
    - `pkg/setting` provides non-destructive candidate analysis (`setting build`), snapshot-backed promotion/merging (`setting promote`), deterministic compatibility checking (`setting check` for geography, `canonLock`, `settingScope: external`, cross-setting conflicts, collisions, and denylists), token-budgeted prose-vs-setting **Audit Dossiers** (`setting audit-dossier`), and write-policy-gated remediation (`setting fix`).
+12. **Front & Back Matter (Paratext) & Per-Chapter Epigraphs:**
+   - Paratext sections live in `matter/<id>.(html|md)` (matching the project's `proseFormat`) and are indexed in `book.json` under `novel.frontMatter`, `novel.backMatter`, and `novel.chapterEpigraphs` (supporting standard publishing kinds: `copyright`, `dedication`, `epigraph`, `foreword`, `preface`, `introduction`, `authors_note`, `dramatis_personae`, `afterword`, `acknowledgments`, `appendix`, `glossary`, `about_author`, `also_by`, and `custom`).
+   - **Strict Narrative Exclusion:** Paratext never enters `ChapterOrder` or `LoadAllChapters()`, keeping narrative `WordCount`, `stats`, `lint`, `forensic`, `outline`, and `rag` strictly pure fiction.
+   - **Snapshots (`pkg/snapshot`):** Snapshots archive `matter/` files alongside `frontMatter`, `backMatter`, `chapterEpigraphs`, `matterHashes`, and `hasParatext` in `snapshot.json` (restoring or clearing paratext cleanly while preserving backwards compatibility with legacy snapshots and keeping snapshot `TotalWords` strictly narrative).
+   - **Publishing-Grade Exports (`pkg/interop`):** EPUB 3 export orders the spine `cover → title → pre-TOC prelims (copyright, dedication, epigraph) → nav TOC → post-TOC front matter → chapters (with .chapter-epigraph) → back matter`, emits semantic `epub:type` attributes and `<nav epub:type="landmarks">` (pointing `bodymatter` to Chapter 1), and carries paratext through Omnibus EPUB and Markdown exports; `--no-matter` omits front/back matter and chapter epigraphs across all export paths.
+   - **CLI & MCP Surfaces:** Managed via CLI (`novel matter list|create|read|write|reorder|delete`, `novel chapter epigraph <chapter>`) and MCP tools (`matter_list`, `matter_read`, `matter_upsert`, `matter_delete`, `chapter_epigraph`) with manifest locking, cooperative lease checks, journal entries, and 2D attribution on `matter:<id>`.
 
 ## On-Disk Layout
 
@@ -51,9 +57,11 @@
 
 ```text
 my-novel/
-├── book.json                  # NEO-compatible manifest + novel metadata/policy/embed config
+├── book.json                  # NEO-compatible manifest + novel metadata/policy/embed/paratext (frontMatter, backMatter, chapterEpigraphs)
 ├── chapters/
 │   └── ch-<id>.html           # NEO HTML (<p>, <p class="scene-break">***</p>, <span data-entity="...">)
+├── matter/
+│   └── <id>.(html|md)         # Front/back paratext prose (excluded from ChapterOrder, WordCount, stats, lint, outline, rag)
 ├── scenes/
 │   └── <chapter-id>.json      # Per-scene dramaturgy sheets (POV, goal, conflict, turn, change, polarity)
 ├── notes/

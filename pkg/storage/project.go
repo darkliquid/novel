@@ -24,6 +24,8 @@ const (
 	defaultSceneGoal   = 1200
 	defaultEmbedDim    = 384
 	bibleBaseRootSlots = 2 // series root + book root
+	extHTML            = ".html"
+	extMD              = ".md"
 )
 
 // Project manages on-disk files for a novel project in NEO-compatible or
@@ -441,21 +443,36 @@ func (p *Project) sanitizeManifestText() {
 	for k, v := range p.Manifest.SectionNotes {
 		p.Manifest.SectionNotes[k], _ = SanitizeText(v)
 	}
+	if p.Manifest.Novel != nil {
+		for i := range p.Manifest.Novel.FrontMatter {
+			p.Manifest.Novel.FrontMatter[i].Title, _ = SanitizeText(p.Manifest.Novel.FrontMatter[i].Title)
+			p.Manifest.Novel.FrontMatter[i].Attribution, _ = SanitizeText(p.Manifest.Novel.FrontMatter[i].Attribution)
+		}
+		for i := range p.Manifest.Novel.BackMatter {
+			p.Manifest.Novel.BackMatter[i].Title, _ = SanitizeText(p.Manifest.Novel.BackMatter[i].Title)
+			p.Manifest.Novel.BackMatter[i].Attribution, _ = SanitizeText(p.Manifest.Novel.BackMatter[i].Attribution)
+		}
+		for k, ep := range p.Manifest.Novel.ChapterEpigraphs {
+			ep.Text, _ = SanitizeText(ep.Text)
+			ep.Attribution, _ = SanitizeText(ep.Attribution)
+			p.Manifest.Novel.ChapterEpigraphs[k] = ep
+		}
+	}
 }
 
 // ChapterPath resolves the file path for a chapter ID, checking both .html and .md.
 func (p *Project) ChapterPath(chapterID string) string {
-	ext := ".html"
+	ext := extHTML
 	if p.ProseFormat() == core.ProseFormatMarkdown {
-		ext = ".md"
+		ext = extMD
 	}
 	primary := filepath.Join(p.Root, "chapters", chapterID+ext)
 	if _, err := os.Stat(primary); err == nil {
 		return primary
 	}
-	altExt := ".md"
-	if ext == ".md" {
-		altExt = ".html"
+	altExt := extMD
+	if ext == extMD {
+		altExt = extHTML
 	}
 	alt := filepath.Join(p.Root, "chapters", chapterID+altExt)
 	if _, err := os.Stat(alt); err == nil {
@@ -476,9 +493,9 @@ func (p *Project) LoadChapter(chapterID string, number int) (core.Chapter, error
 		}
 	}
 	format := p.ProseFormat()
-	if strings.HasSuffix(chPath, ".md") {
+	if strings.HasSuffix(chPath, extMD) {
 		format = core.ProseFormatMarkdown
-	} else if strings.HasSuffix(chPath, ".html") {
+	} else if strings.HasSuffix(chPath, extHTML) {
 		format = core.ProseFormatNEOHTML
 	}
 
@@ -515,11 +532,20 @@ func (p *Project) LoadChapter(chapterID string, number int) (core.Chapter, error
 		title = fmt.Sprintf("Chapter %d", number)
 	}
 
+	var epigraph *core.ChapterEpigraph
+	if p.Manifest.Novel != nil {
+		if ep, ok := p.Manifest.Novel.ChapterEpigraphs[chapterID]; ok && strings.TrimSpace(ep.Text) != "" {
+			epCopy := ep
+			epigraph = &epCopy
+		}
+	}
+
 	return core.Chapter{
 		ID:          chapterID,
 		Number:      number,
 		Title:       title,
 		Notes:       p.Manifest.ChapterNotes[chapterID],
+		Epigraph:    epigraph,
 		RawContent:  raw,
 		ContentHash: ContentHash(rawBytes),
 		WordCount:   totalWords,
