@@ -1,13 +1,17 @@
 package studio
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/atotto/clipboard"
+	"golang.design/x/clipboard"
 )
+
+const clipboardTimeout = 2 * time.Second
 
 // ClipboardProvider abstracts clipboard writes (OS + OSC 52) and reads so studio
 // remains pure-Go, works over headless/SSH sessions, and can be isolated in tests.
@@ -25,9 +29,32 @@ type hybridClipboard struct {
 
 func newHybridClipboard() *hybridClipboard {
 	return &hybridClipboard{
-		writeOS: clipboard.WriteAll,
-		readOS:  clipboard.ReadAll,
+		writeOS: writeSystemClipboard,
+		readOS:  readSystemClipboard,
 	}
+}
+
+func writeSystemClipboard(text string) error {
+	if err := clipboard.Init(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), clipboardTimeout)
+	defer cancel()
+	_, err := clipboard.Write(ctx, clipboard.FmtText, []byte(text))
+	return err
+}
+
+func readSystemClipboard() (string, error) {
+	if err := clipboard.Init(); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), clipboardTimeout)
+	defer cancel()
+	data, err := clipboard.Read(ctx, clipboard.FmtText)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 func (c *hybridClipboard) Copy(text string) tea.Cmd {
