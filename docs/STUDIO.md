@@ -8,7 +8,7 @@
 
 Rather than turning `novel` into a monolithic multi-pane IDE, **`novel studio` embraces the Unix philosophy**:
 
-- **Each `novel studio` process renders one focused view** (`manuscript`, `bible`, `outline`, `stats`, `search`, or `reference`).
+- **Each `novel studio` process renders one focused view** (`manuscript`, `bible`, `outline`, `stats`, `search`, `reference`, or `matter`).
 - **Your multiplexer owns the pane layout**—run a 2-pane Companion (Agent + Manuscript), a 3-pane Writer's Room (Agent + Manuscript + Bible), or a 3-column Rewrite workspace (Agent + Reference + Manuscript).
 - **Zero-daemon coordination via `.novel/studio-state.json`**: MCP tool calls and studio panes read/write `.novel/studio-state.json` atomically so views stay in sync automatically without background sockets or tight coupling to your agent harness.
 
@@ -27,6 +27,7 @@ novel studio outline
 novel studio stats
 novel studio search
 novel studio reference
+novel studio matter
 
 # Dual-Pane Rewrite (manuscript + inline reference) or standalone Reference Pane
 novel studio manuscript --compare auto --diff
@@ -52,8 +53,8 @@ novel studio keys migrate --dry-run
 ## Layout, Centering & Progress Strip
 
 - **Full-Width UI Chrome & Centered Reading Column:** Top navigation tabs, layer pills, dividers, multi-level progress strip, and footer controls span the full terminal width. Your active reading viewport is **horizontally centered** on wide screens while keeping prose inside the column **left-aligned**.
-- **Dynamic Surface Width Scaling (`--column-width` / `Space l w` / `Space l +` / `Space l -`):** Split views (**Bible**, **Outline**, **Stats**, **Search**) dynamically scale to fill the terminal width by default, while **Manuscript** keeps your reading column centered (`80` or `120`). Pressing **`Space l w`** (cycles `80 → 120 → full`) or **`Space l +`** / **`Space l -`** (10-column increments) resizes the active view dynamically.
-- **Mouse Support & Scrollbars:** Left-click top tabs (`1:Manuscript`–`6:Ref`), Stats sub-tabs, Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), split panes (to switch Left/Right focus), any paragraph in Manuscript or Reference `1·Prose` (to move the `▌ ` cursor directly to it without jumping scroll), `col:` / `follow:` badges, layer toggles, list rows, Command Palette rows, Story Bible relationship branches, and Story Bible asset rows (click once to select and preview its inline thumbnail, click again to open the Lightbox; click outside the Lightbox to close); scroll with the mouse wheel over Manuscript prose, Reference panes, Story Bible directories/dossiers/relationship trees, Outline lists, Stats lists, Search results, and the Asset Lightbox—each scrollable region displays a right-edge `┃`/`│` scrollbar indicator.
+- **Dynamic Surface Width Scaling (`--column-width` / `Space l w` / `Space l +` / `Space l -`):** Split views (**Bible**, **Outline**, **Stats**, **Search**, **Matter**) dynamically scale to fill the terminal width by default, while **Manuscript** keeps your reading column centered (`80` or `120`). Pressing **`Space l w`** (cycles `80 → 120 → full`) or **`Space l +`** / **`Space l -`** (10-column increments) resizes the active view dynamically.
+- **Mouse Support & Scrollbars:** Left-click top tabs (`1:Manuscript`–`7:Matter`), Stats sub-tabs, Reference sub-tabs (`1·Prose`, `2·Feedback`, `3·Context`), split panes (to switch Left/Right focus), any paragraph in Manuscript or Reference `1·Prose` (to move the `▌ ` cursor directly to it without jumping scroll), `col:` / `follow:` badges, layer toggles, list rows (including wide-mode `7:Matter` index rows), Command Palette rows, Story Bible relationship branches, and Story Bible asset rows (click once to select and preview its inline thumbnail, click again to open the Lightbox; click outside the Lightbox to close); scroll with the mouse wheel over Manuscript prose, Reference panes, `7:Matter` sections, Story Bible directories/dossiers/relationship trees, Outline lists, Stats lists, Search results, and the Asset Lightbox—each scrollable region displays a right-edge `┃`/`│` scrollbar indicator.
 - **Borderless Surface Blocks & Configurable Derived Themes:** Panels and full-bleed toolbars use clean gutter separation and solid surface tones derived mathematically from a few seed colors (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`, or custom hex overrides via `studio.theme` in `.novel.json` / `config.json`). Switch themes live via the Command Palette (`Ctrl+P` → type `theme`) or unified command bar (`:theme:nord`).
 - **4-Level Progress Strip:** Always displays explicit completion across **`Scene`** (paragraph cursor), **`Chapter`** (words & scenes in chapter), **`Act`** (Act I / II / III progress), and **`Novel`** (global scene & cumulative word count).
 
@@ -66,7 +67,7 @@ novel studio keys migrate --dry-run
 | Mode Pill | Purpose | How to Enter / Exit |
 | :--- | :--- | :--- |
 | **`NORMAL`** | Default browsing, reading, navigation, and `Space` Which-Key menus. Keeps single-key bindings small and predictable (~15 core keys, zero required `Alt+` chords). | Default on launch · `Esc` from any other mode |
-| **`INSERT`** | In-place prose editor (`textarea`), full-scene / clean-sheet rewrite editor, or interactive Story Bible / Outline `huh` form. All printable keys go straight into your text buffer; `Ctrl+S` saves, `Esc` cancels (or pauses without discarding during a scene rewrite). | `Enter` / `i` (edit active paragraph or resume paused rewrite; `i` for Story Bible / Outline forms), `o` / `O` (insert ¶ below/above), `Space r w` / `Space r c` (scene rewrite) · `Esc` or `Ctrl+S` exits |
+| **`INSERT`** | In-place prose editor (`textarea`), full-scene / clean-sheet rewrite editor, Matter prose editor, or interactive Story Bible / Outline / Matter / Epigraph `huh` form. All printable keys go straight into your text buffer; `Ctrl+S` saves, `Esc` cancels (or pauses without discarding during a scene rewrite). | `Enter` / `i` (edit active paragraph, matter section, or resume paused rewrite; `i` for Story Bible / Outline forms), `o` / `O` (insert ¶ below/above), `Space r w` / `Space r c` (scene rewrite), `Space m n` / `Space m e` / `Space n e` · `Esc` or `Ctrl+S` exits |
 | **`REVIEW`** | Fast pacing & revision pass in Manuscript view with single-key paragraph tagging (`s` `SLOW`, `u` `CONFUSING`, `y` `CLUNKY`, `c` comment, `r` resolve, `x`/`Bksp` clear, `n`/`p` jump tags). Comments remain visible. | `v` (or `Space c v`) in Manuscript · `Esc` or `v` exits |
 | **`COMMAND`** | Active while typing in the unified `:` command/jump bar, `Ctrl+P` / `Space Space` Command Palette, `/` search or Bible filter input, or inline comment/creation prompts. | `:`, `Ctrl+P`, `Space Space`, `/`, or prompt actions · `Enter` submits, `Esc` cancels |
 
@@ -123,6 +124,7 @@ Every `NORMAL` binding works reliably across Linux, macOS, and Windows terminals
 - **Story Bible:** `x` expands/collapses the Relationships graph tree, `]` / `[` selects next/prev linked entity, `Enter` follows the link, `Backspace` steps back in link history, `/` filters entities, and `p` (modal mode) opens the Asset Lightbox for the selected asset.
 - **Outline:** `m` toggles between Split Dramaturgy and the 3-column Act Corkboard; `p` (modal mode) opens the Asset Lightbox for the selected scene.
 - **Stats:** `m` switches between `1·Overview & Pacing` and `2·Trends & Snapshots`; `x` expands/collapses all chapter bars; `Enter` opens the selected chapter in Manuscript view.
+- **Front & Back Matter (`7:Matter`):** `]` / `[` (or `→` / `←`) switches sections, `j` / `k` scrolls paragraphs, `n` creates a new section, `Enter` / `i` edits Markdown prose, `e` edits metadata, `J` / `K` reorders down / up, and `x` deletes (with two-step confirmation).
 
 ### 2. `Space` Which-Key Leader Tree
 
@@ -131,12 +133,13 @@ Pressing **`Space`** in `NORMAL` mode displays a live **Which-Key** footer bar g
 | Sequence | Group / Action |
 | :--- | :--- |
 | `Space Space` | Open global **Command Palette** |
-| **`Space v`** | **Views:** `m` Manuscript · `b` Story Bible · `o` Outline · `s` Stats · `f` Search · `r` Reference · `e` Inspect Entity in Paragraph |
+| **`Space v`** | **Views:** `m` Manuscript · `b` Story Bible · `o` Outline · `s` Stats · `f` Search · `r` Reference · `p` Front & Back Matter (`:matter`) · `e` Inspect Entity in Paragraph |
 | **`Space l`** | **Layers & Layout:** `e` Entities · `a` Attribution · `c` Comments · `t` Review Tags · `l` Craft Lint · `z` Zen Mode · `s` Chapter Spine Rail · `w` Cycle Width (`80→120→full`) · `+`/`=` Widen · `-` Narrow · `f` Toggle Follow |
+| **`Space m`** | **Matter:** `m` Open `7:Matter` (`:matter`) · `n` New Front/Back Matter (`:new-matter`) · `e` Edit Matter Metadata (`:matter-meta`) · `x` Delete Matter Section (`:delete-matter`) |
 | **`Space r`** | **Rewrite & Reference:** `s` Toggle Split · `w` Full-Scene Rewrite · `c` Clean-Sheet Rewrite · `d` Toggle Word Diff · `y` Toggle Auto-Sync · `b` Cycle Baseline · `k` Stash ¶ to Darlings · `1` Prose Tab · `2` Feedback Tab · `3` Context Tab |
 | **`Space a`** | **Assets:** `p` Preview Lightbox (`:asset`) · `o` Open Externally (`:open-asset`) · `n` Next Asset · `b` Previous Asset |
 | **`Space c`** | **Comments & Review:** `a` Add Comment · `r` Resolve Open Comment · `v` Toggle Quick Review · `n` Next Tagged ¶ · `p` Previous Tagged ¶ |
-| **`Space n`** | **New:** `s` New Scene · `n` New Story Bible Note · `a` Link Local Asset (`:link-asset`) |
+| **`Space n`** | **New:** `s` New Scene · `n` New Story Bible Note · `a` Link Local Asset (`:link-asset`) · `e` Edit Chapter Epigraph (`:epigraph`) |
 | **`Space b`** | **Buffer:** `r` Reload Project from Disk · `w` Save Active Rewrite Draft · `x` Discard Unsaved Rewrite Draft |
 
 ### 3. Global `Ctrl+P` Fuzzy Command Palette
@@ -154,8 +157,9 @@ Press **`Ctrl+P`** from **any view and any mode**—including `NORMAL`, `REVIEW`
 Pressing **`:`** opens the unified `COMMAND` bar, supporting both structural jumps and named commands:
 
 - **Navigation & Review Jumps:** `start`, `end`, `ch2` (or `c2`), `2.1` (chapter.scene), `#5` (or `5` / `s5`), `act2` (or `a2`), `p8` (or `¶8`, `:8`), `tag` / `next-tag` / `review` (next tagged ¶), `prev-tag`, `slow`, `confusing`, `clunky`.
-- **Views & Layout Commands:** `:manuscript`, `:bible`, `:outline`, `:stats`, `:search`, `:reference` (or `:ref`), `:corkboard`, `:entities`, `:attribution`, `:comments`, `:tags`, `:lint`, `:zen`, `:spine` (or `:toc`), `:width`, `:follow`.
+- **Views & Layout Commands:** `:manuscript`, `:bible`, `:outline`, `:stats`, `:search`, `:reference` (or `:ref`), `:matter` (or `:paratext`), `:corkboard`, `:entities`, `:attribution`, `:comments`, `:tags`, `:lint`, `:zen`, `:spine` (or `:toc`), `:width`, `:follow`.
 - **Rewrite & Reference Commands:** `:split`, `:nosplit`, `:rewrite`, `:clean`, `:diff`, `:sync`, `:baseline`, `:compare <auto|pre-edit|latest|<snapshot>>`, `:filter [full|blur|masked|beats]`, `:darling`, `:w` (save active draft), `:q!` (discard unsaved rewrite draft).
+- **Matter & Epigraph Commands:** `:matter` (alias `:paratext`), `:new-matter`, `:matter-meta`, `:delete-matter`, `:epigraph`.
 - **Actions & Themes:** `:inspect`, `:comment`, `:resolve`, `:new-scene`, `:new-note`, `:link-asset`, `:asset`, `:open-asset`, `:reload`, `:palette`, `:help`, `:theme:<preset>` (`midnight`, `catppuccin`, `nord`, `gruvbox`, `tokyo-night`, `rose-pine`), `:q` / `:quit`.
 
 ### 5. `INSERT` & `REVIEW` Mode Shortcuts
@@ -241,6 +245,33 @@ You can also switch any running `novel studio` window to the standalone Referenc
 
 ---
 
+## Front & Back Matter (7:Matter) & Chapter Epigraphs
+
+`7:Matter` gives paratext—copyright pages, dedications, epigraphs, forewords, prefaces, introductions, author's notes, dramatis personae, afterwords, acknowledgments, appendices, glossaries, author bios, backlists, and custom sections—its own dedicated view completely outside **`1:Manuscript`**. Because paratext never enters `ChapterOrder`, your narrative word goals, `4:Stats`, craft/forensic lint, and `3:Outline` stay strictly pure fiction.
+
+### Opening & Navigating `7:Matter`
+
+- **Open the View:** Switch via **`Space v p`**, **`Space m m`**, **`:matter`** (alias **`:paratext`**), clicking **`7:Matter`** in the top bar, Classic **`7`** / **`F7`**, or launch a dedicated pane with **`novel studio matter`**.
+- **Adaptive Layout:** On wide terminals (`>= 100` cols), `7:Matter` renders a left **Front Matter / Back Matter** index panel (with `[pre-TOC]` / `[TOC]` / `[no-TOC]` badges and word counts) beside a centered reading panel; narrow terminals collapse the index into a compact top selector strip.
+- **Local Controls (`7:Matter`):**
+
+| Key | Action |
+| :--- | :--- |
+| `]` / `→`, `[` / `←` *(or click index row)* | Switch next / previous matter section (`g`/`G` jumps to first / last section) |
+| `j` / `↓`, `k` / `↑` *(or mouse wheel)* | Scroll paragraphs inside the active section (`0`/`Home`, `$`/`End` for edges) |
+| `n` *(or `Space m n` / `:new-matter`)* | Open the new-matter `huh` form (kind, placement, title, attribution) → submits straight into the Markdown prose editor |
+| `Enter` / `i` | Open the Markdown prose editor (`Ctrl+S` saves with cooperative lock lease, session snapshot, and 2D `human` attribution on `matter:<id>`) |
+| `e` *(or `Space m e` / `:matter-meta`)* | Open the metadata `huh` form (placement, kind, title, attribution, TOC inclusion override) |
+| `J`, `K` | Reorder the active section **down** (`J`) or **up** (`K`) within its front/back placement group |
+| `x` *(or `Space m x` / `:delete-matter`)* | Two-step delete confirmation (prompts `"Press x again to delete …"`; any other key cancels) |
+
+### Per-Chapter Epigraphs
+
+- **Inline Rendering:** When a chapter defines an epigraph, `1:Manuscript` renders it italicized (with right-aligned `— Attribution` when set) directly beneath the **`Chapter X`** header on **`Scene X.1`**—in both normal and **Zen** modes (including Dual-Pane Split).
+- **Editing & Clearing (`Space n e` / `:epigraph`):** Opens a `huh` form for the active chapter's epigraph text and optional attribution (works from Manuscript or Outline). Submitting empty text clears the chapter's epigraph.
+
+---
+
 ## Linked Assets & Native Image Previews
 
 `novel studio` surfaces visual references, character portraits, location plates, scene illustrations, and companion files directly inside your reading and planning views—with zero CGO or external image-rendering binaries.
@@ -314,8 +345,8 @@ Every action keybinding, leader key, preset, column default, image preview mode,
 - **`<leader>` Expansion:** Any binding containing `<leader>` expands to your configured `"leader"` key (`"space"` by default). Remapping `"leader": [","]` automatically rewrites every `<leader> ...` sequence and updates the Which-Key bar and Command Palette live.
 - **Single-Key Promotion:** Assign a single key to any leader action (e.g., `"toggle_zen": ["Z"]`) to promote it directly into `NORMAL` mode.
 - **Explicit Unbinds:** Assign an empty array `[]` (e.g., `"toggle_lint": []`) to disable a binding completely (it remains accessible via `Ctrl+P` and `:lint`).
-- **Classic Preset (`"keymapPreset": "classic"` or `--keymap classic`):** Restores the legacy flat single-key shortcuts (`1`–`6`, `e`/`a`/`c`/`t`/`l`/`z`/`T`, `E`, `J`, `n`/`p`/`N`/`P`, `S`, `C`, `R`, `w`/`+`/`-`, `f`, `r`) without disabling `Ctrl+P` or `:`.
-- **Retired-Key Onboarding Hints:** In `modal` mode, pressing an unbound legacy single key (such as `e`, `a`, `T`, `E`, `J`, `1`–`6`, or `z`) displays a non-intrusive status hint showing the action's current binding (including your custom remaps), `Ctrl+P`, and `:command`. Promoting a key suppresses its hint.
+- **Classic Preset (`"keymapPreset": "classic"` or `--keymap classic`):** Restores the legacy flat single-key shortcuts (`1`–`7`, `e`/`a`/`c`/`t`/`l`/`z`/`T`, `E`, `J`, `n`/`p`/`N`/`P`, `S`, `C`, `R`, `w`/`+`/`-`, `f`, `r`) without disabling `Ctrl+P` or `:`.
+- **Retired-Key Onboarding Hints:** In `modal` mode, pressing an unbound legacy single key (such as `e`, `a`, `T`, `E`, `J`, `1`–`7`, or `z`) displays a non-intrusive status hint showing the action's current binding (including your custom remaps), `Ctrl+P`, and `:command`. Promoting a key suppresses its hint.
 
 ### `novel studio keys` CLI
 
